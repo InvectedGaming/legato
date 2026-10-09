@@ -149,7 +149,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** EQ of every channel that has one (game, chat, media, aux) */
+        /** EQ of every channel that has one (game, chat, media, aux, mic) */
         get: operations["listChannelEq"];
         put?: never;
         post?: never;
@@ -185,7 +185,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Apply a preset to a channel (copies its values; the channel then tracks 'modified') */
+        /** Apply a preset to a channel (copies its values; the channel then tracks 'modified'). Mic presets only on the mic, channel presets only on the others (409) */
         put: operations["applyChannelPreset"];
         post?: never;
         delete?: never;
@@ -290,7 +290,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reset every stage to its defaults (the global on/off switch is kept) */
+        /** Reset every stage to its defaults, including the mic EQ (mic Flat preset, on). The global on/off switch is kept */
         post: operations["resetMicProcessing"];
         delete?: never;
         options?: never;
@@ -305,10 +305,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All presets: built-in first, then user and imported ones. ?channel=game lists the ones meant for that channel or for any channel */
+        /** All presets: built-in first, then user and imported ones. ?channel=game lists the ones that can be applied to that channel and are meant for it or for any channel; ?channel=mic lists the mic presets */
         get: operations["listPresets"];
         put?: never;
-        /** Create a user preset from values or from a channel's current EQ */
+        /** Create a user preset from values or from a channel's current EQ (channel or fromChannel mic makes a mic preset) */
         post: operations["createPreset"];
         delete?: never;
         options?: never;
@@ -344,7 +344,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import SteelSeries Sonar EQ configs as presets (reads a private copy of Sonar's database; never writes to it) */
+        /** Import SteelSeries Sonar EQ configs as presets, mic configs as mic presets (reads a private copy of Sonar's database; never writes to it) */
         post: operations["importSonarPresets"];
         delete?: never;
         options?: never;
@@ -500,14 +500,19 @@ export interface components {
             settingsBackup: boolean;
             /** @description Per-channel EQ on game, chat, media and aux: 10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter. */
             eq: boolean;
-            /** @description EQ presets: built-in, user CRUD, apply to a channel, Sonar import. */
+            /** @description EQ presets: built-in, user CRUD, apply to a channel, Sonar import. Two categories: channel and mic. */
             presets: boolean;
-            /** @description Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing). */
+            /** @description Mic processing chain: input gain, high-pass, AI noise suppression, gate, EQ, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing). */
             micProcessing: boolean;
             /** @description Renaming Windows devices (not implemented; the mixer never renames Windows devices). */
             deviceRename: boolean;
             /** @description App icons for sessions (not implemented yet). */
             appIcons: boolean;
+            /**
+             * @description Mic EQ: the eq stage of the mic chain, with the same endpoints and shapes as the channel EQ
+             *                 (/api/v1/channels/mic/eq, .../eq/preset, .../eq/response), mic presets (category mic) and Sonar mic config import.
+             */
+            micEq: boolean;
         };
         /** @description An input channel strip. */
         Channel: {
@@ -532,9 +537,12 @@ export interface components {
             /** @description The cable behind the channel. */
             virtualDevice: components["schemas"]["VirtualDevice"];
         };
-        /** @description EQ of one channel. Applied before the monitoring/streaming split, so both mixes hear it. */
+        /**
+         * @description EQ of one channel. On game, chat, media and aux it is applied before the monitoring/streaming split, so both mixes hear
+         *                 it. On the mic it is the eq stage of the mic processing chain (after the gate, before the compressor).
+         */
         ChannelEq: {
-            /** @description game, chat, media or aux (limits.eq.channelIds). */
+            /** @description game, chat, media, aux or mic (limits.eq.channelIds). */
             channel: components["schemas"]["ChannelId"];
             /** @description Preset last applied to the channel, or null (custom). */
             presetId: string | null;
@@ -832,14 +840,17 @@ export interface components {
              * @description Presence peak at limits.eq.voiceClarityFrequency, dB.
              */
             voiceClarity: number;
-            /** @description Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip. */
+            /**
+             * @description Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip. Always false on the mic EQ and on
+             *                 mic presets: the mic chain ends in its own limiter (micProcessing.limiter), so the EQ never limits twice.
+             */
             limiter: boolean;
             /** @description Exactly limits.eq.bandCount bands, index 0 first. */
             bands: components["schemas"]["EqBand"][];
         };
         /** @description EQ ranges and fixed frequencies, so a UI never hardcodes them. */
         EqRanges: {
-            /** @description Channels that have an EQ. */
+            /** @description Channels that have an EQ: game, chat, media, aux and mic. */
             channelIds: components["schemas"]["ChannelId"][];
             /**
              * Format: int32
@@ -903,7 +914,7 @@ export interface components {
             voiceClarityFrequency: number;
             /**
              * Format: double
-             * @description Safety limiter ceiling (dBFS).
+             * @description Safety limiter ceiling (dBFS) of the channel EQ (the mic EQ has no limiter).
              */
             limiterCeilingDb: number;
             /**
@@ -968,7 +979,7 @@ export interface components {
              * @description dB.
              */
             voiceClarity?: number | null;
-            /** @description Safety limiter on/off. */
+            /** @description Safety limiter on/off. Must not be true for the mic EQ or a mic preset (400): the mic chain has its own limiter. */
             limiter?: boolean | null;
             /** @description Bands to change, each addressed by index (any subset, each index at most once). */
             bands?: components["schemas"]["EqBandUpdate"][] | null;
@@ -1464,15 +1475,21 @@ export interface components {
             engine: string;
             /** @description True if the denoiser library loaded. */
             available: boolean;
-            /** @description True if it is denoising now (chain and stage on, library available, mic running at 48 kHz). */
+            /** @description True if it is denoising now (chain and stage on, library available, mic running at a supported rate). */
             active: boolean;
             /** @description Why it is not active, for display; null when active. */
             status: string | null;
             /**
              * Format: double
-             * @description Delay the stage adds while active, in ms (20 ms: 10 ms framing + 10 ms model delay).
+             * @description Delay the stage adds while active, in ms: 20 ms at 48 kHz (10 ms framing + 10 ms model delay), plus the
+             *                 resampler delay at other rates (about 1.7 ms at 44.1 kHz, 1.5 ms at 96 kHz).
              */
             latencyMs: number;
+            /**
+             * @description True if the mic runs at another rate than 48 kHz, so the stage resamples to 48 kHz for the denoiser and
+             *                 back (supported mic rates: 8000..192000 Hz).
+             */
+            resampled: boolean;
         };
         /** @description Partial noise suppression update. */
         MicNoiseSuppressionUpdate: {
@@ -1500,11 +1517,14 @@ export interface components {
         MicProcessing: {
             /** @description Global switch. False = the whole chain is bypassed (the mic is untouched); stage settings are kept. */
             enabled: boolean;
-            /** @description Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, compressor, limiter. */
+            /**
+             * @description Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, eq, compressor, limiter.
+             *                 The eq stage is configured through /api/v1/channels/mic/eq (state.eq, channel mic), not here.
+             */
             order: components["schemas"]["MicStageId"][];
             /**
              * Format: double
-             * @description Total delay the chain adds right now, in ms (only noise suppression adds any).
+             * @description Total delay the chain adds right now, in ms (only noise suppression adds any; the EQ adds none).
              */
             latencyMs: number;
             /** @description Input gain (trim). */
@@ -1594,7 +1614,7 @@ export interface components {
          * @description Mic processing stages, in processing order.
          * @enum {string}
          */
-        MicStageId: "inputGain" | "highPass" | "noiseSuppression" | "gate" | "compressor" | "limiter";
+        MicStageId: "inputGain" | "highPass" | "noiseSuppression" | "gate" | "eq" | "compressor" | "limiter";
         /**
          * @description The two output mixes. Monitoring goes to your headphones; Streaming goes to the stream cable (OBS).
          * @enum {string}
@@ -1617,16 +1637,33 @@ export interface components {
             builtIn: boolean;
             /** @description builtIn, user or sonar (imported from SteelSeries Sonar). */
             origin: components["schemas"]["PresetOrigin"];
-            /** @description Channel the preset is meant for (a filter hint), or null for any. Any preset can be applied to any EQ channel. */
+            /**
+             * @description Channel the preset is meant for. For channel presets a filter hint (game, chat, media, aux) or null for any
+             *                 of them; a channel preset can be applied to any of the four. Always mic for mic presets.
+             */
             channel: components["schemas"]["ChannelId"] | null;
             /** @description The values. */
             eq: components["schemas"]["EqParameters"];
+            /** @description channel or mic. A preset can only be applied to a channel of its category. */
+            category: components["schemas"]["PresetCategory"];
         };
-        /** @description Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel's current EQ and links the channel to the new preset), not both. */
+        /**
+         * @description Preset category. Channel presets apply to game, chat, media and aux; mic presets apply only to the mic EQ (the EQ stage of the
+         *     mic processing chain). Applying a preset of the other category returns 409.
+         * @enum {string}
+         */
+        PresetCategory: "channel" | "mic";
+        /**
+         * @description Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel's current EQ and links the
+         *                 channel to the new preset), not both. The category follows channel, or fromChannel when channel is omitted: mic makes a mic preset.
+         */
         PresetCreate: {
             /** @description Display name (required, max limits.eq.presetNameMaxLength after trimming). */
             name: string;
-            /** @description Channel hint, or omit for any channel. */
+            /**
+             * @description Channel hint (game, chat, media, aux), mic for a mic preset, or omit for any app channel. Must be of the same
+             *                 category as fromChannel.
+             */
             channel?: components["schemas"]["ChannelId"] | null;
             /** @description Values, as changes to Flat. */
             eq?: components["schemas"]["EqUpdate"] | null;
@@ -1638,18 +1675,18 @@ export interface components {
          * @enum {string}
          */
         PresetOrigin: "builtIn" | "user" | "sonar";
-        /** @description Apply a preset to a channel (PUT). */
+        /** @description Apply a preset to a channel (PUT). The preset must be of the channel's category (mic presets on the mic only), else 409. */
         PresetSelection: {
             /** @description Preset id from GET /api/v1/presets. */
             presetId: string;
         };
-        /** @description Partial preset update (PATCH). Built-in presets cannot be changed (409). */
+        /** @description Partial preset update (PATCH). Built-in presets cannot be changed (409). The category cannot change (400). */
         PresetUpdate: {
             /** @description New name. */
             name?: string | null;
-            /** @description New channel hint. */
+            /** @description New channel hint (channel presets: game, chat, media or aux; mic presets: only mic). */
             channel?: components["schemas"]["ChannelId"] | null;
-            /** @description True to make the preset apply to any channel (channel = null). */
+            /** @description True to make a channel preset apply to any app channel (channel = null). Not allowed for mic presets. */
             clearChannel?: boolean | null;
             /** @description Changes to the preset's values. */
             eq?: components["schemas"]["EqUpdate"] | null;
@@ -2407,6 +2444,15 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -29,14 +29,15 @@ Tests generate both spec files from the code and fail if the committed copies di
 | **Channel** | An input strip. Ids: `game`, `chat`, `media`, `aux` (apps play into them through a virtual cable) and `mic` (your real microphone). The ids are stable. Display names are separate and can be changed. |
 | **Mix** | An output. `monitoring` goes to your headphones. `streaming` goes to the stream cable that OBS records. Each channel has one fader for each mix. |
 | **Fader** | `volume` is 0..100, `muted` is true or false. The taper is square-law: 100 = 0 dB, 50 = -12 dB, 0 = silence. `gainDb` is the dB value at that position, for display. |
-| **Mic processing** | A chain of effects on the mic, in a fixed order: input gain, high-pass, AI noise suppression, noise gate, compressor, limiter. It runs before the mic main fader, so the Mic cable, sidetone and the streaming mix all get the processed mic. There is a global on/off switch and one switch per stage. |
+| **Mic processing** | A chain of effects on the mic, in a fixed order: input gain, high-pass, AI noise suppression, noise gate, EQ, compressor, limiter. It runs before the mic main fader, so the Mic cable, sidetone and the streaming mix all get the processed mic. There is a global on/off switch and one switch per stage. |
 | **Main** | Only the mic has a main fader. It sets what the virtual mic sends to apps such as Discord. Muting it mutes the mic in every mix. |
 | **Master** | One master fader for each mix. Only the streaming mix can be renamed. |
 | **ChatMix** | A balance between two channels, the **pair** (`left` and `right`), in the **monitoring** mix only. The default pair is Game (left) and Chat (right). `balance` -1..+1: -1 = left channel 100%, right silent (exactly 0). 0 = both 100% (no attenuation). +1 = right 100%, left silent. Between the centre and an end, the side you move away from stays at 100% and the other side fades linearly in amplitude (`1 - |balance|`) to exactly 0. `leftLevel` and `rightLevel` are these amplitudes in percent. Channels outside the pair are not affected. |
 | **Effective gain** | `channel.effective` is the total gain from a channel to each mix output. It includes mute, ChatMix, the mic main fader and the master fader. `null` means silent. |
 | **Devices** | Real Windows devices: monitoring outputs and microphones. Virtual-cable endpoints are never listed, because using them would cause feedback loops. |
 | **Sessions** | Apps that have audio sessions. You can route an app to a playback channel. Windows stores this setting for each app, and it stays after the mixer closes. |
-| **EQ** | A per-channel effect chain on game, chat, media and aux (10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter). It runs before the mixes split, so both mixes hear it. See [EQ](#eq). |
+| **EQ** | A per-channel effect chain on game, chat, media and aux (10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter). It runs before the mixes split, so both mixes hear it. The mic has the same EQ (without the safety limiter) as a stage of its processing chain. See [EQ](#eq) and [Mic EQ](#mic-eq). |
+| **Preset category** | Presets are either `channel` presets (for game, chat, media, aux) or `mic` presets (for the mic EQ only). A preset can only be applied within its category. See [Presets](#presets). |
 | **Preset** | A named set of EQ values. Built-in presets are read-only; user and Sonar-imported presets can be edited. A channel remembers the preset it came from and whether it was `modified`. |
 | **Version** | A state version number. It only goes up. Each state delta event adds exactly 1. Use it to detect missed updates. |
 
@@ -98,7 +99,7 @@ Authorization: Bearer <token>
 | PATCH | `/channels/{channelId}` | `ChannelUpdate` | `Channel` | 400, 404 |
 | GET | `/channels/mic/processing` | | `MicProcessing` | |
 | PATCH | `/channels/mic/processing` | `MicProcessingUpdate` | `MicProcessing` | 400 |
-| POST | `/channels/mic/processing/reset` | | `MicProcessing` (every stage back to defaults; the global switch is kept) | |
+| POST | `/channels/mic/processing/reset` | | `MicProcessing` (every stage back to defaults, the mic EQ to the mic Flat preset; the global switch is kept) | |
 | GET | `/master` | | `Master` | |
 | PATCH | `/master` | `MasterUpdate` | `Master` | 400 |
 | GET | `/chatmix` | | `ChatMix` | |
@@ -112,10 +113,10 @@ Authorization: Bearer <token>
 | PUT | `/sessions/{pid}/route` | `{ "channel": "game" }` | `AppSession` | 400, 404, 409, 503 |
 | DELETE | `/sessions/{pid}/route` | | `AppSession` | 404, 503 |
 | POST | `/sessions/reset-routes` | | `AppSession[]` | 503 |
-| GET | `/eq` | | `ChannelEq[]` (game, chat, media, aux) | |
-| GET | `/channels/{channelId}/eq` | | `ChannelEq` | 404 |
+| GET | `/eq` | | `ChannelEq[]` (game, chat, media, aux, mic) | |
+| GET | `/channels/{channelId}/eq` | | `ChannelEq` (also `mic`) | 404 |
 | PATCH | `/channels/{channelId}/eq` | `EqUpdate` | `ChannelEq` | 400, 404 |
-| PUT | `/channels/{channelId}/eq/preset` | `{ "presetId": "footsteps" }` | `ChannelEq` | 400, 404 |
+| PUT | `/channels/{channelId}/eq/preset` | `{ "presetId": "footsteps" }` | `ChannelEq` | 400, 404, 409 (preset of the other category) |
 | GET | `/channels/{channelId}/eq/response?points=N` | | `EqResponse` (dB vs Hz) | 400, 404 |
 | GET | `/presets?channel=id` | | `Preset[]` | 400 |
 | GET | `/presets/{presetId}` | | `Preset` | 404 |
@@ -160,10 +161,11 @@ Capability flag: `micProcessing`. The mic is processed in this fixed order (`ord
 
 1. `inputGain`: trim, `gainDb` -20..+20.
 2. `highPass`: 12 dB/octave Butterworth high-pass, `frequencyHz` 20..300 (80 removes rumble and handling noise).
-3. `noiseSuppression`: AI noise suppression with [RNNoise](https://gitlab.xiph.org/xiph/rnnoise). `strength` 0..100 blends the denoised and the original (time-aligned) signal. It works at 48 kHz only: if the mic runs at another rate, the stage passes audio through and `status` says why. While it is active it adds **20 ms** of latency (10 ms to collect a 480-sample frame, 10 ms model delay). The other stages add none.
+3. `noiseSuppression`: AI noise suppression with [RNNoise](https://gitlab.xiph.org/xiph/rnnoise). `strength` 0..100 blends the denoised and the original (time-aligned) signal. RNNoise needs 48 kHz: at any other mic rate from 8000 to 192000 Hz the stage resamples to 48 kHz (windowed-sinc, Kaiser window, 32 zero crossings) and back, and `resampled` is true. While it is active it adds **20 ms** of latency at 48 kHz (10 ms to collect a 480-sample frame, 10 ms model delay), plus the resampler delay at other rates: **about 1.7 ms at 44.1 kHz** (21.7 ms in total) and **about 1.5 ms at 96 kHz** (21.5 ms). `latencyMs` reports the exact value. The other stages add none.
 4. `gate`: opens when the peak level rises above `thresholdDb`. It closes when the level falls below `thresholdDb - hysteresisDb` and `holdMs` has passed, so a level near the threshold does not make it chatter. `attackMs` is the opening time, `releaseMs` the closing fade, `rangeDb` the attenuation when closed (-90 = mute).
-5. `compressor`: `mode: "simple"` uses one knob, `amount` 0..100 (light to heavy). `mode: "manual"` uses `thresholdDb`, `ratio`, `attackMs`, `releaseMs`, `kneeDb` and `makeupDb`. `effective` always shows the parameters in use. Manual values may be sent in simple mode; they are stored for later.
-6. `limiter`: the output never exceeds `ceilingDb` (no look-ahead, so no latency). It keeps the mic from clipping into the Mic cable.
+5. `eq`: the [mic EQ](#mic-eq). It is configured through `/channels/mic/eq`, not here: its `enabled` is the stage switch. It comes after the denoiser and the gate, so its boosts do not raise the noise those stages work on, and before the compressor, so the compressor reacts to the tone the listener hears. Default: on, mic Flat preset (transparent).
+6. `compressor`: `mode: "simple"` uses one knob, `amount` 0..100 (light to heavy). `mode: "manual"` uses `thresholdDb`, `ratio`, `attackMs`, `releaseMs`, `kneeDb` and `makeupDb`. `effective` always shows the parameters in use. Manual values may be sent in simple mode; they are stored for later.
+7. `limiter`: the output never exceeds `ceilingDb` (no look-ahead, so no latency). It keeps the mic from clipping into the Mic cable. It is the only limiter in the chain: the mic EQ has none.
 
 After the chain come the mic main fader (Mic cable), the sidetone fader (monitoring) and the mic streaming fader.
 
@@ -177,11 +179,11 @@ returns the whole chain:
 ```json
 {
   "enabled": true,
-  "order": ["inputGain", "highPass", "noiseSuppression", "gate", "compressor", "limiter"],
+  "order": ["inputGain", "highPass", "noiseSuppression", "gate", "eq", "compressor", "limiter"],
   "latencyMs": 20,
   "inputGain": { "enabled": true, "gainDb": 0 },
   "highPass": { "enabled": true, "frequencyHz": 80 },
-  "noiseSuppression": { "enabled": true, "strength": 100, "engine": "rnnoise", "available": true, "active": true, "status": null, "latencyMs": 20 },
+  "noiseSuppression": { "enabled": true, "strength": 100, "engine": "rnnoise", "available": true, "active": true, "status": null, "latencyMs": 20, "resampled": false },
   "gate": { "enabled": true, "thresholdDb": -45, "hysteresisDb": 6, "attackMs": 1, "holdMs": 100, "releaseMs": 150, "rangeDb": -60 },
   "compressor": { "enabled": true, "mode": "simple", "amount": 60, "thresholdDb": -18, "ratio": 3, "attackMs": 5, "releaseMs": 120, "kneeDb": 6, "makeupDb": 0,
                   "effective": { "thresholdDb": -25, "ratio": 4.2, "attackMs": 5, "releaseMs": 150, "kneeDb": 6, "makeupDb": 9.52 } },
@@ -192,9 +194,10 @@ returns the whole chain:
 - `enabled` is the global switch. `false` bypasses the whole chain: the mic is bit-for-bit untouched. Stage settings are kept.
 - Each stage has its own `enabled`. Switching a stage or the whole chain on or off crossfades over 10 ms, and parameter changes are smoothed, so changes never click.
 - The ranges are in `limits.micProcessing` from `GET /version`. A value outside its range returns 400 `validation_failed` with the field path (for example `gate.thresholdDb`). An empty body returns 400 too.
-- `noiseSuppression.available` is false if the RNNoise library could not be loaded. `active` is true only when the denoiser runs now (chain and stage on, library loaded, the mic running at 48 kHz). Otherwise `status` gives the reason as display text.
+- `noiseSuppression.available` is false if the RNNoise library could not be loaded. `active` is true only when the denoiser runs now (chain and stage on, library loaded, the mic running at 8000..192000 Hz). Otherwise `status` gives the reason as display text. `resampled` is true when the mic does not run at 48 kHz.
 - `latencyMs` is the delay the chain adds right now.
-- The settings are saved with the other settings (`mic.processing` in the settings document). Settings files from before this feature get the defaults with processing **off**, so the mic sounds the same until the user turns it on.
+- The settings are saved with the other settings (`mic.processing` in the settings document; the mic EQ in `eq.Mic`). Settings files from before this feature get the defaults with processing **off**, so the mic sounds the same until the user turns it on.
+- `POST /channels/mic/processing/reset` also puts the mic EQ back to the mic Flat preset (on). It emits `eq.updated` and `mic.processing.updated` (two versions).
 - Live values (input and output level, gate open or closed, gain reduction) are in the `meters` event, under `micProcessing`.
 
 ### Master
@@ -257,7 +260,7 @@ Errors:
 
 ### EQ
 
-Each app channel (`limits.eq.channelIds`: game, chat, media, aux) has an effect chain. It runs on the captured audio **before** the split into the monitoring and streaming mixes, so both mixes hear it (as in Sonar). The mic has no EQ in this version (404).
+Each app channel (game, chat, media, aux) has an effect chain. It runs on the captured audio **before** the split into the monitoring and streaming mixes, so both mixes hear it (as in Sonar). The mic has the same EQ as a stage of its processing chain: see [Mic EQ](#mic-eq). `limits.eq.channelIds` lists every channel with an EQ (game, chat, media, aux, mic); other ids return 404.
 
 Order: preamp, 10 parametric bands, bass boost (low shelf at `limits.eq.bassFrequency`, 100 Hz), treble boost (high shelf at `limits.eq.trebleFrequency`, 8 kHz), voice clarity (peak at `limits.eq.voiceClarityFrequency`, 3 kHz), safety limiter.
 
@@ -284,14 +287,33 @@ returns the `ChannelEq`:
 - `GET /channels/{id}/eq/response?points=N` (2..`limits.eq.responsePointsMax`, default 128) returns the magnitude curve, log-spaced from 20 Hz to 20 kHz, computed at 48 kHz: `{ channel, enabled, sampleRate, points: [ { frequency, gainDb } ] }`. It shows the configured values even when `enabled` is false. Draw it as-is; a UI needs no DSP code.
 - EQ values are stored in the settings document (`GET /settings`), so a settings backup includes them.
 
+### Mic EQ
+
+Capability flag: `micEq`. The mic EQ uses the same endpoints, request and response shapes as the channel EQ, with channel id `mic`:
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/channels/mic/eq` | | `ChannelEq` (`channel: "mic"`) |
+| PATCH | `/channels/mic/eq` | `EqUpdate` | `ChannelEq` |
+| PUT | `/channels/mic/eq/preset` | `{ "presetId": "mic-broadcast" }` | `ChannelEq` (409 for a channel preset) |
+| GET | `/channels/mic/eq/response?points=N` | | `EqResponse` |
+
+- It is the `eq` stage of the [mic processing](#mic-processing) chain: input gain, high-pass, noise suppression, gate, **EQ**, compressor, limiter. It only affects the mic when mic processing is on (`micProcessing.enabled`); `eq.enabled` is the stage switch.
+- Same controls as the channel EQ (preamp, 10 bands, bass/treble boost, voice clarity), **without the safety limiter**: the chain already ends in its own limiter (`micProcessing.limiter`), so the mic is never limited twice. `limiter` is always `false` on the mic EQ; sending `"limiter": true` returns 400 `validation_failed` (field `limiter`).
+- Default: on, preset `mic-flat` (bit-transparent). It adds no latency. Changes crossfade over one buffer, like the channel EQ.
+- It is part of the state (`state.eq`, the entry with `channel: "mic"`, last in the list) and of `GET /eq`. Changes emit `eq.updated` with `channel: "mic"`.
+- Only mic presets can be applied (see [Presets](#presets)).
+- Saved in the settings document as `eq.Mic` (settings version 3). Older settings files get the mic Flat preset, on, so the mic sounds the same as before.
+
 ### Presets
 
-A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel, eq }`.
+A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel, eq, category }`.
 
-- `origin`: `builtIn` (shipped, read-only: `flat`, `bass-boost`, `bright`, `loudness`, `footsteps`, `voice-clarity`, `movie-dialog`), `user`, or `sonar` (imported).
-- `channel` is a hint for the channel the preset is meant for, or `null` for any. `GET /presets?channel=game` lists the presets for game plus the ones for any channel. Any preset can be applied to any EQ channel.
-- `POST /presets` with `{ "name": "Night", "channel": "media", "eq": { "bassBoost": -4 } }` creates a preset from Flat plus those changes. With `{ "name": "Mine", "fromChannel": "chat" }` it copies chat's current EQ and links chat to the new preset ("save as"). Give `eq` or `fromChannel`, not both.
-- `PATCH /presets/{id}` changes `name`, `channel` (or `clearChannel: true` for any channel) and/or `eq` (changes to the preset's current values). Channels linked to the preset keep their values; their `modified` flag follows.
+- `category`: `channel` or `mic`. Channel presets apply to game, chat, media and aux; mic presets apply only to the mic EQ. Applying a preset of the other category returns 409 `conflict`. The category follows `channel`: a mic preset always has `channel: "mic"`, a channel preset has an app channel or `null`. It never changes.
+- `origin`: `builtIn` (shipped, read-only), `user`, or `sonar` (imported). Built-in channel presets: `flat`, `bass-boost`, `bright`, `loudness`, `footsteps`, `voice-clarity`, `movie-dialog`. Built-in mic presets: `mic-flat` (Flat), `mic-broadcast` (Broadcast: high-pass 90 Hz, body, less boxiness, presence, air), `mic-warm` (Warm: low shelf, softer highs), `mic-clarity` (Clarity: high-pass 100 Hz, less mud, voice clarity).
+- For channel presets, `channel` is a hint for the channel the preset is meant for, or `null` for any. Any channel preset can be applied to any of game, chat, media and aux. `GET /presets?channel=game` lists the channel presets for game plus the ones for any channel; `GET /presets?channel=mic` lists the mic presets.
+- `POST /presets` with `{ "name": "Night", "channel": "media", "eq": { "bassBoost": -4 } }` creates a preset from Flat plus those changes. With `{ "name": "Mine", "fromChannel": "chat" }` it copies chat's current EQ and links chat to the new preset ("save as"). Give `eq` or `fromChannel`, not both. `"channel": "mic"` or `"fromChannel": "mic"` makes a mic preset; `channel` and `fromChannel` must be of the same category (400 otherwise). A mic preset cannot have `"limiter": true` (400).
+- `PATCH /presets/{id}` changes `name`, `channel` (or `clearChannel: true` for any app channel) and/or `eq` (changes to the preset's current values). The category cannot change: a channel preset cannot get `channel: "mic"`, and a mic preset cannot get another channel or `clearChannel` (400). Channels linked to the preset keep their values; their `modified` flag follows.
 - `DELETE /presets/{id}` returns the remaining presets. Channels linked to it keep their values and get `presetId: null`.
 - Built-in presets cannot be changed or deleted: 409 `conflict`.
 - User and imported presets are saved in `presets.json` next to `settings.json`. They are not part of the settings document.
@@ -302,7 +324,8 @@ A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel
 
 - The server copies `C:\ProgramData\SteelSeries\GG\apps\sonar\db\database.db` (and its `-wal`/`-shm` journal) to a private temp folder, opens the copy read-only, and deletes the folder afterwards. It never opens Sonar's own file for writing.
 - By default only your own configs (`is_preset = 0`, Sonar's "Custom" per channel) are imported. `{ "includeBuiltIn": true }` also imports the presets SteelSeries ships (several hundred, mostly per game). `builtInSkipped` counts the ones not requested.
-- Roles (`configs.vad`): 1 game, 2 chat, 3 mic, 4 media, 5 aux. Mic configs are skipped (no mic EQ yet). These values come from the database contents, not from the VAD driver role ids.
+- Roles (`configs.vad`): 1 game, 2 chat, 3 mic, 4 media, 5 aux. Mic configs become **mic presets** (`category: "mic"`, named "Sonar Mic: ..."). These values come from the database contents. They are not the VAD driver role ids, which number the roles differently (Chat 0x1, Game 0x2, ChatCapture 0x3, Stream 0x4, Media 0x5, Aux 0x6).
+- Mic configs carry only `parametricEQ` and `globalEnableState` of what we import. Their mic-only processing (`noiseReductionState`, `noiseCancelingState`, `noiseGateState`, `automaticNoiseGateState`, `volumeStabilizerState`, `impactNoiseReductionState`, `acousticEchoCancelingState`) is not imported and is listed in `ignoredFields`. Set the mixer's own [mic processing](#mic-processing) instead.
 - Mapping: `parametricEQ.filter1..10` become bands 0..9 (`peakingEQ` peaking, `lowShelving` lowShelf, `highShelving` highShelf, `lowPass`, `highPass`, `notchFilter` notch; `qFactor` becomes `q`). `bassBoostState`, `trebleBoostState` and `voiceClarityState` values (when enabled) become the dB tone controls, `generalGain` the preamp, `globalEnableState` the global switch. `parametricEQ.enabled: false` disables every band.
 - Fields we do not support (virtual surround, reverb, smart volume, chat noise reduction, unknown keys) are skipped and listed per preset in `ignoredFields`. Out-of-range values are clamped and listed in `warnings`; an unknown filter type disables that band and is listed in both.
 - A re-import replaces the earlier import of the same Sonar config (`replaced: true`), so importing twice does not duplicate.
@@ -340,8 +363,8 @@ Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authen
 | `devices.changed` | `Devices` | +1 |
 | `sessions.changed` | `AppSession[]` | +1 |
 | `engine.status` | `EngineStatus` | +1. Sent at most about once per second. |
-| `eq.updated` | `ChannelEq` | +1. Replace the `eq` entry with the same `channel`. |
-| `presets.changed` | `Preset[]` | +1. Replace `presets`. |
+| `eq.updated` | `ChannelEq` | +1. Replace the `eq` entry with the same `channel` (also `mic`). |
+| `presets.changed` | `Preset[]` | +1. Replace `presets` (both categories). |
 | `mic.processing.updated` | `MicProcessing` | +1. Replace `micProcessing`. Also sent when the denoiser's `active`/`status` changes (for example, the mic stopped). |
 | `meters` | `Meters` | the current version, unchanged. Not part of the state. |
 
@@ -372,11 +395,11 @@ Example meter frame:
 
 The OpenAPI document is the source of truth for each property. In short:
 
-- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[4], presets: Preset[], micProcessing: MicProcessing }`
+- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[5] (game, chat, media, aux, mic), presets: Preset[], micProcessing: MicProcessing }`
 - `ChannelEq`: `{ channel, presetId, presetName, modified, eq: EqParameters }`
 - `EqParameters`: `{ enabled, preamp, bassBoost, trebleBoost, voiceClarity, limiter, bands: EqBand[10] }`
 - `EqBand`: `{ enabled, type, frequency, gain, q }`
-- `Preset`: `{ id, name, builtIn, origin: builtIn|user|sonar, channel, eq: EqParameters }`
+- `Preset`: `{ id, name, builtIn, origin: builtIn|user|sonar, channel, eq: EqParameters, category: channel|mic }`
 - `MicProcessing`: `{ enabled, order, latencyMs, inputGain, highPass, noiseSuppression, gate, compressor, limiter }` (see [Mic processing](#mic-processing))
 - `Channel`: `{ id, name, defaultName, kind: playback|microphone, routable, main: Fader|null, monitoring: Fader, streaming: Fader, effective: { monitoringDb, streamingDb }, virtualDevice }`
 - `Fader`: `{ volume, muted, gainDb }`
@@ -452,7 +475,7 @@ For UI development next to a running mixer, start a second instance with `--no-a
 
 ## Extension points
 
-These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets` and `micProcessing` were added this way, see [EQ](#eq), [Presets](#presets) and [Mic processing](#mic-processing)):
+These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets`, `micProcessing` and `micEq` were added this way, see [EQ](#eq), [Presets](#presets) and [Mic processing](#mic-processing)):
 
 | capability | planned shape |
 |---|---|

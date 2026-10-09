@@ -91,14 +91,16 @@ public sealed record SonarImportResult(string Source, IReadOnlyList<SonarImporte
 public static class SonarImport
 {
     /// <summary>
-    /// configs.vad to channel. Derived from the database contents (preset names per role), not from the VAD driver role ids:
+    /// configs.vad to channel. Derived from the database contents (preset names per role), not from the VAD driver role ids
+    /// (the driver numbers its roles differently: Chat 0x1, Game 0x2, ChatCapture 0x3, ...):
     /// 1 Game (per-game presets), 2 Chat (has chat noise reduction), 3 Mic (has mic-specific presets), 4 Media, 5 Aux.
-    /// Mic (3) has no EQ here and maps to null.
+    /// Mic configs become mic presets (<see cref="EqPresetCategory.Mic"/>). Unknown roles map to null.
     /// </summary>
     public static ChannelId? ChannelForRole(int role) => role switch
     {
         1 => ChannelId.Game,
         2 => ChannelId.Chat,
+        3 => ChannelId.Mic,
         4 => ChannelId.Media,
         5 => ChannelId.Aux,
         _ => null,
@@ -118,15 +120,20 @@ public static class SonarImport
     private static readonly HashSet<string> TopLevel = new() { "bassBoostState", "trebleBoostState", "voiceClarityState", "generalGain", "parametricEQ", "globalEnableState" };
     private static readonly HashSet<string> FilterKeys = new() { "enabled", "frequency", "gain", "qFactor", "type" };
 
-    /// <summary>Maps one config. Throws <see cref="JsonException"/> if the JSON is not an object.</summary>
-    public static SonarMapped Map(string json)
+    /// <summary>
+    /// Maps one config. Throws <see cref="JsonException"/> if the JSON is not an object. Only the EQ part is mapped (parametricEQ,
+    /// bass/treble boost, voice clarity, generalGain as preamp, globalEnableState); every other key, including the mic-only
+    /// processing of mic configs (noise reduction, gate, compressor, ...), is listed in IgnoredFields.
+    /// For <see cref="EqPresetCategory.Mic"/> the values have no EQ limiter (the mic chain has its own).
+    /// </summary>
+    public static SonarMapped Map(string json, EqPresetCategory category = EqPresetCategory.Channel)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Config data is not a JSON object.");
         var ignored = new List<string>();
         var warnings = new List<string>();
-        var v = EqValues.Flat();
+        var v = EqValues.Flat(category);
 
         foreach (var p in root.EnumerateObject())
             if (!TopLevel.Contains(p.Name)) ignored.Add(p.Name);
@@ -168,7 +175,7 @@ public static class SonarImport
                 }
             }
         }
-        v.Normalize();
+        v.Normalize(category);
         return new SonarMapped(v, ignored, warnings);
     }
 

@@ -43,6 +43,10 @@ export function applyEvent(state: State, e: ServerEvent): State {
       return { ...state, version: e.version, engine: e.data };
     case "mic.processing.updated":
       return { ...state, version: e.version, micProcessing: e.data };
+    case "eq.updated": // any EQ channel, including mic
+      return { ...state, version: e.version, eq: state.eq.map((q) => (q.channel === e.data.channel ? e.data : q)) };
+    case "presets.changed": // both categories (channel and mic)
+      return { ...state, version: e.version, presets: e.data };
     default:
       return state;
   }

@@ -51,7 +51,24 @@
     "name": "Custom",
     "role": 3,
     "isPreset": false,
-    "data": { "parametricEQ": { "enabled": true } }
+    "data": {
+      "noiseReductionState": { "enabled": false, "value": 0.0 },
+      "volumeStabilizerState": { "enabled": true, "value": 0.4 },
+      "noiseGateState": { "enabled": true, "value": -48.0 },
+      "automaticNoiseGateState": { "enabled": false, "value": 0.0 },
+      "parametricEQ": {
+        "enabled": true,
+        "filter1": { "enabled": true, "qFactor": 0.7071, "frequency": 90.0, "gain": 0.0, "type": "highPass" },
+        "filter2": { "enabled": true, "qFactor": 0.7071, "frequency": 200.0, "gain": 2.5, "type": "lowShelving" },
+        "filter4": { "enabled": true, "qFactor": 1.2, "frequency": 350.0, "gain": -3.0, "type": "peakingEQ" },
+        "filter8": { "enabled": true, "qFactor": 1.0, "frequency": 4000.0, "gain": 3.0, "type": "peakingEQ" },
+        "filter10": { "enabled": false, "qFactor": 0.7071, "frequency": 16000.0, "gain": 14.0, "type": "highShelving" }
+      },
+      "impactNoiseReductionState": { "enabled": false, "value": 0.0 },
+      "noiseCancelingState": { "enabled": true, "value": 0.9 },
+      "acousticEchoCancelingState": false,
+      "globalEnableState": true
+    }
   },
   {
     "id": "11111111-0000-0000-0000-000000000004",

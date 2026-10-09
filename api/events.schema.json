@@ -123,6 +123,7 @@
         "deviceSelection",
         "eq",
         "meters",
+        "micEq",
         "micProcessing",
         "presets",
         "settingsBackup"
@@ -163,11 +164,11 @@
         },
         "presets": {
           "type": "boolean",
-          "description": "EQ presets: built-in, user CRUD, apply to a channel, Sonar import."
+          "description": "EQ presets: built-in, user CRUD, apply to a channel, Sonar import. Two categories: channel and mic."
         },
         "micProcessing": {
           "type": "boolean",
-          "description": "Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing)."
+          "description": "Mic processing chain: input gain, high-pass, AI noise suppression, gate, EQ, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing)."
         },
         "deviceRename": {
           "type": "boolean",
@@ -176,6 +177,10 @@
         "appIcons": {
           "type": "boolean",
           "description": "App icons for sessions (not implemented yet)."
+        },
+        "micEq": {
+          "type": "boolean",
+          "description": "Mic EQ: the eq stage of the mic chain, with the same endpoints and shapes as the channel EQ\r\n            (/api/v1/channels/mic/eq, .../eq/preset, .../eq/response), mic presets (category mic) and Sonar mic config import."
         }
       },
       "additionalProperties": false,
@@ -291,7 +296,7 @@
               "$ref": "#/$defs/ChannelId"
             }
           ],
-          "description": "game, chat, media or aux (limits.eq.channelIds)."
+          "description": "game, chat, media, aux or mic (limits.eq.channelIds)."
         },
         "presetId": {
           "type": [
@@ -321,7 +326,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "EQ of one channel. Applied before the monitoring/streaming split, so both mixes hear it."
+      "description": "EQ of one channel. On game, chat, media and aux it is applied before the monitoring/streaming split, so both mixes hear\r\n            it. On the mic it is the eq stage of the mic processing chain (after the gate, before the compressor)."
     },
     "ChannelId": {
       "enum": [
@@ -1012,7 +1017,7 @@
         },
         "limiter": {
           "type": "boolean",
-          "description": "Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip."
+          "description": "Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip. Always false on the mic EQ and on\r\n            mic presets: the mic chain ends in its own limiter (micProcessing.limiter), so the EQ never limits twice."
         },
         "bands": {
           "type": "array",
@@ -1051,7 +1056,7 @@
           "items": {
             "$ref": "#/$defs/ChannelId"
           },
-          "description": "Channels that have an EQ."
+          "description": "Channels that have an EQ: game, chat, media, aux and mic."
         },
         "bandCount": {
           "type": "integer",
@@ -1115,7 +1120,7 @@
         },
         "limiterCeilingDb": {
           "type": "number",
-          "description": "Safety limiter ceiling (dBFS).",
+          "description": "Safety limiter ceiling (dBFS) of the channel EQ (the mic EQ has no limiter).",
           "format": "double"
         },
         "presetNameMaxLength": {
@@ -1245,7 +1250,7 @@
             "boolean",
             "null"
           ],
-          "description": "Safety limiter on/off."
+          "description": "Safety limiter on/off. Must not be true for the mic EQ or a mic preset (400): the mic chain has its own limiter."
         },
         "bands": {
           "type": [
@@ -2324,6 +2329,7 @@
         "enabled",
         "engine",
         "latencyMs",
+        "resampled",
         "status",
         "strength"
       ],
@@ -2348,7 +2354,7 @@
         },
         "active": {
           "type": "boolean",
-          "description": "True if it is denoising now (chain and stage on, library available, mic running at 48 kHz)."
+          "description": "True if it is denoising now (chain and stage on, library available, mic running at a supported rate)."
         },
         "status": {
           "type": [
@@ -2359,8 +2365,12 @@
         },
         "latencyMs": {
           "type": "number",
-          "description": "Delay the stage adds while active, in ms (20 ms: 10 ms framing \u002B 10 ms model delay).",
+          "description": "Delay the stage adds while active, in ms: 20 ms at 48 kHz (10 ms framing \u002B 10 ms model delay), plus the\r\n            resampler delay at other rates (about 1.7 ms at 44.1 kHz, 1.5 ms at 96 kHz).",
           "format": "double"
+        },
+        "resampled": {
+          "type": "boolean",
+          "description": "True if the mic runs at another rate than 48 kHz, so the stage resamples to 48 kHz for the denoiser and\r\n            back (supported mic rates: 8000..192000 Hz)."
         }
       },
       "additionalProperties": false,
@@ -2432,11 +2442,11 @@
           "items": {
             "$ref": "#/$defs/MicStageId"
           },
-          "description": "Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, compressor, limiter."
+          "description": "Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, eq, compressor, limiter.\r\n            The eq stage is configured through /api/v1/channels/mic/eq (state.eq, channel mic), not here."
         },
         "latencyMs": {
           "type": "number",
-          "description": "Total delay the chain adds right now, in ms (only noise suppression adds any).",
+          "description": "Total delay the chain adds right now, in ms (only noise suppression adds any; the EQ adds none).",
           "format": "double"
         },
         "inputGain": {
@@ -2798,6 +2808,7 @@
         "highPass",
         "noiseSuppression",
         "gate",
+        "eq",
         "compressor",
         "limiter"
       ],
@@ -2845,6 +2856,7 @@
     "Preset": {
       "required": [
         "builtIn",
+        "category",
         "channel",
         "eq",
         "id",
@@ -2881,7 +2893,7 @@
                   "$ref": "#/$defs/ChannelId"
                 }
               ],
-              "description": "Channel the preset is meant for (a filter hint), or null for any. Any preset can be applied to any EQ channel."
+              "description": "Channel the preset is meant for. For channel presets a filter hint (game, chat, media, aux) or null for any\r\n            of them; a channel preset can be applied to any of the four. Always mic for mic presets."
             },
             {
               "type": "null"
@@ -2895,10 +2907,26 @@
             }
           ],
           "description": "The values."
+        },
+        "category": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PresetCategory"
+            }
+          ],
+          "description": "channel or mic. A preset can only be applied to a channel of its category."
         }
       },
       "additionalProperties": false,
       "description": "A saved set of EQ values."
+    },
+    "PresetCategory": {
+      "enum": [
+        "channel",
+        "mic"
+      ],
+      "type": "string",
+      "description": "Preset category. Channel presets apply to game, chat, media and aux; mic presets apply only to the mic EQ (the EQ stage of the\r\nmic processing chain). Applying a preset of the other category returns 409."
     },
     "PresetCreate": {
       "required": [
@@ -2920,7 +2948,7 @@
                   "$ref": "#/$defs/ChannelId"
                 }
               ],
-              "description": "Channel hint, or omit for any channel."
+              "description": "Channel hint (game, chat, media, aux), mic for a mic preset, or omit for any app channel. Must be of the same\r\n            category as fromChannel."
             },
             {
               "type": "null"
@@ -2959,7 +2987,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel\u0027s current EQ and links the channel to the new preset), not both."
+      "description": "Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel\u0027s current EQ and links the\r\n            channel to the new preset), not both. The category follows channel, or fromChannel when channel is omitted: mic makes a mic preset."
     },
     "PresetOrigin": {
       "enum": [
@@ -2983,7 +3011,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Apply a preset to a channel (PUT)."
+      "description": "Apply a preset to a channel (PUT). The preset must be of the channel\u0027s category (mic presets on the mic only), else 409."
     },
     "PresetUpdate": {
       "type": "object",
@@ -3004,7 +3032,7 @@
                   "$ref": "#/$defs/ChannelId"
                 }
               ],
-              "description": "New channel hint."
+              "description": "New channel hint (channel presets: game, chat, media or aux; mic presets: only mic)."
             },
             {
               "type": "null"
@@ -3016,7 +3044,7 @@
             "boolean",
             "null"
           ],
-          "description": "True to make the preset apply to any channel (channel = null)."
+          "description": "True to make a channel preset apply to any app channel (channel = null). Not allowed for mic presets."
         },
         "eq": {
           "anyOf": [
@@ -3035,7 +3063,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Partial preset update (PATCH). Built-in presets cannot be changed (409)."
+      "description": "Partial preset update (PATCH). Built-in presets cannot be changed (409). The category cannot change (400)."
     },
     "PresetsChangedEvent": {
       "required": [

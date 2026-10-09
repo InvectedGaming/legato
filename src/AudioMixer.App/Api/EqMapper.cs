@@ -32,8 +32,10 @@ public static class EqMapper
 
     public static IReadOnlyList<ChannelEq> ChannelEqs(IEnumerable<ChannelEqDto> list) => list.Select(ChannelEq).ToList();
 
+    public static PresetCategory ToApi(EqPresetCategory c) => c == EqPresetCategory.Mic ? PresetCategory.Mic : PresetCategory.Channel;
+
     public static Preset Preset(EqPreset p) =>
-        new(p.Id, p.Name, p.BuiltIn, ToApi(p.Source), p.Channel is { } c ? ApiMapper.ToApi(c) : null, Parameters(p.Values));
+        new(p.Id, p.Name, p.BuiltIn, ToApi(p.Source), p.Channel is { } c ? ApiMapper.ToApi(c) : null, Parameters(p.Values), ToApi(p.Category));
 
     public static IReadOnlyList<Preset> Presets(IEnumerable<EqPreset> list) => list.Select(Preset).ToList();
 
@@ -43,16 +45,18 @@ public static class EqMapper
         r.BuiltInSkipped);
 
     public static EqRanges Ranges() => new(
-        Channels.AppChannels.Where(EngineEqLimits.HasEq).Select(ApiMapper.ToApi).ToList(),
+        EngineEqLimits.EqChannels.Select(ApiMapper.ToApi).ToList(),
         EngineEqLimits.BandCount, EngineEqLimits.FrequencyMin, EngineEqLimits.FrequencyMax, EngineEqLimits.GainMin, EngineEqLimits.GainMax,
         EngineEqLimits.QMin, EngineEqLimits.QMax, EngineEqLimits.ToneMin, EngineEqLimits.ToneMax,
         EngineEqLimits.BassFrequency, EngineEqLimits.TrebleFrequency, EngineEqLimits.VoiceClarityFrequency,
         Math.Round(20 * Math.Log10(EngineEqLimits.LimiterCeiling), 2), EngineEqLimits.PresetNameMaxLength, ResponsePointsMax);
 
-    /// <summary>Validates an EQ update (field paths prefixed with <paramref name="prefix"/>).</summary>
-    public static void Validate(Validator v, string prefix, EqUpdate? u)
+    /// <summary>Validates an EQ update (field paths prefixed with <paramref name="prefix"/>). Mic values cannot turn the EQ limiter on.</summary>
+    public static void Validate(Validator v, string prefix, EqUpdate? u, EqPresetCategory category = EqPresetCategory.Channel)
     {
         if (u is null) return;
+        if (category == EqPresetCategory.Mic && u.Limiter == true)
+            v.Add(prefix + "limiter", "The mic EQ has no limiter: the mic chain ends in its own (micProcessing.limiter).");
         v.Range(prefix + "preamp", u.Preamp, EngineEqLimits.ToneMin, EngineEqLimits.ToneMax);
         v.Range(prefix + "bassBoost", u.BassBoost, EngineEqLimits.ToneMin, EngineEqLimits.ToneMax);
         v.Range(prefix + "trebleBoost", u.TrebleBoost, EngineEqLimits.ToneMin, EngineEqLimits.ToneMax);

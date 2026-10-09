@@ -51,11 +51,13 @@ public sealed class MicSettings
 
 public sealed class MixerSettings
 {
-    /// <summary>1 = original (eq was a reserved, unused field); 2 = adds mic.processing and per-channel eq.
+    /// <summary>1 = original (eq was a reserved, unused field); 2 = adds mic.processing and per-channel eq; 3 = adds the mic EQ
+    /// (eq.Mic, the EQ stage of the mic chain).
     /// <see cref="Normalize"/> migrates every older shape additively: a v1 file, a v1 file that already carries eq (written by the
-    /// pre-merge EQ build) and a v2 file without eq (written by the pre-merge mic build). Missing mic processing gets the defaults
-    /// with processing off; missing eq channels get the flat EQ.</summary>
-    public const int CurrentVersion = 2;
+    /// pre-merge EQ build), a v2 file without eq (written by the pre-merge mic build) and a v2 file without the mic EQ. Missing mic
+    /// processing gets the defaults with processing off; missing eq channels get the flat EQ (the mic: the mic Flat preset, which is
+    /// on and transparent, so an upgraded mic sounds exactly as before).</summary>
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -82,14 +84,14 @@ public sealed class MixerSettings
     /// <summary>Process name (lower-case, no .exe) to the channel the user assigned it to. Informational; Windows stores the real routing.</summary>
     public Dictionary<string, ChannelId> AppAssignments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Per-channel EQ (Game, Chat, Media, Aux). Presets themselves live in presets.json.</summary>
+    /// <summary>Per-channel EQ (Game, Chat, Media, Aux, and since version 3 Mic). Presets themselves live in presets.json.</summary>
     public Dictionary<ChannelId, ChannelEqSettings>? Eq { get; set; }
 
     public ChannelEqSettings ChannelEq(ChannelId id)
     {
         Eq ??= new();
         if (!Eq.TryGetValue(id, out var e) || e is null)
-            Eq[id] = e = new ChannelEqSettings();
+            Eq[id] = e = ChannelEqSettings.Default(id);
         return e;
     }
 
@@ -132,7 +134,7 @@ public sealed class MixerSettings
         foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;
         Eq ??= new();
         foreach (var k in Eq.Keys.Where(k => !EqLimits.HasEq(k)).ToList()) Eq.Remove(k);
-        foreach (var c in Model.Channels.AppChannels) ChannelEq(c).Normalize();
+        foreach (var c in EqLimits.EqChannels) ChannelEq(c).Normalize(EqLimits.CategoryFor(c));
         Version = CurrentVersion;
     }
 

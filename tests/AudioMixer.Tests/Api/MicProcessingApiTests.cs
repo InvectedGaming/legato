@@ -25,8 +25,10 @@ public class MicProcessingApiTests
         var c = host.Client();
         var p = await Read<MicProcessing>(await c.GetAsync(Url));
         Assert.False(p.Enabled);
-        Assert.Equal(new[] { MicStageId.InputGain, MicStageId.HighPass, MicStageId.NoiseSuppression, MicStageId.Gate, MicStageId.Compressor, MicStageId.Limiter },
+        Assert.Equal(new[] { MicStageId.InputGain, MicStageId.HighPass, MicStageId.NoiseSuppression, MicStageId.Gate, MicStageId.Eq,
+                MicStageId.Compressor, MicStageId.Limiter },
             p.Order);
+        Assert.False(p.NoiseSuppression.Resampled); // the fake mic runs at 48 kHz
         Assert.Equal(80, p.HighPass.FrequencyHz);
         Assert.Equal("rnnoise", p.NoiseSuppression.Engine);
         Assert.False(p.NoiseSuppression.Active);

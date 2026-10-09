@@ -214,12 +214,14 @@ public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master
 /// <param name="Meters">Level meters on the event stream.</param>
 /// <param name="SettingsBackup">Settings document can be exported and restored.</param>
 /// <param name="Eq">Per-channel EQ on game, chat, media and aux: 10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter.</param>
-/// <param name="Presets">EQ presets: built-in, user CRUD, apply to a channel, Sonar import.</param>
-/// <param name="MicProcessing">Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing).</param>
+/// <param name="Presets">EQ presets: built-in, user CRUD, apply to a channel, Sonar import. Two categories: channel and mic.</param>
+/// <param name="MicProcessing">Mic processing chain: input gain, high-pass, AI noise suppression, gate, EQ, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing).</param>
 /// <param name="DeviceRename">Renaming Windows devices (not implemented; the mixer never renames Windows devices).</param>
 /// <param name="AppIcons">App icons for sessions (not implemented yet).</param>
+/// <param name="MicEq">Mic EQ: the eq stage of the mic chain, with the same endpoints and shapes as the channel EQ
+/// (/api/v1/channels/mic/eq, .../eq/preset, .../eq/response), mic presets (category mic) and Sonar mic config import.</param>
 public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMix, bool DeviceSelection, bool AppRouting, bool Meters,
-    bool SettingsBackup, bool Eq, bool Presets, bool MicProcessing, bool DeviceRename, bool AppIcons);
+    bool SettingsBackup, bool Eq, bool Presets, bool MicProcessing, bool DeviceRename, bool AppIcons, bool MicEq);
 
 /// <summary>Value ranges and id sets, so a UI never hardcodes them.</summary>
 /// <param name="VolumeMin">Lowest fader volume.</param>

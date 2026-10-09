@@ -13,9 +13,10 @@ public static class BuiltInPresets
     {
         EqPreset P(string id, string name, ChannelId? channel, Action<EqValues> edit)
         {
-            var v = EqValues.Flat();
+            var category = channel == ChannelId.Mic ? EqPresetCategory.Mic : EqPresetCategory.Channel;
+            var v = EqValues.Flat(category);
             edit(v);
-            v.Normalize();
+            v.Normalize(category);
             return new EqPreset { Id = id, Name = name, Channel = channel, Source = PresetSource.BuiltIn, Values = v };
         }
 
@@ -47,6 +48,33 @@ public static class BuiltInPresets
             P("movie-dialog", "Movie Dialog", ChannelId.Media, v =>
             {
                 Band(v, 2, -2); Band(v, 5, 2); Band(v, 6, 3); Band(v, 7, 2); v.BassBoost = 2; v.Preamp = -2;
+            }),
+
+            // Mic presets (category mic): voice-oriented, gentle, with headroom for the compressor and limiter after the EQ.
+            P(EqPreset.MicFlatId, "Flat", ChannelId.Mic, _ => { }),
+            P("mic-broadcast", "Broadcast", ChannelId.Mic, v =>
+            {
+                Band(v, 0, 0, EqFilterType.HighPass, 90, 0.7071); // rumble and plosive thumps
+                Band(v, 2, 2, EqFilterType.Peaking, 140, 1.0);   // chest / proximity body
+                Band(v, 4, -3, EqFilterType.Peaking, 350, 1.2);  // boxiness
+                Band(v, 7, 3, EqFilterType.Peaking, 4000, 1.0);  // presence
+                Band(v, 8, 2, EqFilterType.HighShelf, 10000, 0.7071); // air
+                v.Preamp = -2;
+            }),
+            P("mic-warm", "Warm", ChannelId.Mic, v =>
+            {
+                Band(v, 0, 0, EqFilterType.HighPass, 70, 0.7071);
+                Band(v, 2, 3, EqFilterType.LowShelf, 200, 0.7071);
+                Band(v, 7, -2, EqFilterType.Peaking, 5000, 1.0); // softens sibilance and harshness
+                v.Preamp = -2;
+            }),
+            P("mic-clarity", "Clarity", ChannelId.Mic, v =>
+            {
+                Band(v, 0, 0, EqFilterType.HighPass, 100, 0.7071);
+                Band(v, 3, -3, EqFilterType.Peaking, 250, 1.0);  // mud
+                v.VoiceClarity = 4;                              // 3 kHz intelligibility
+                Band(v, 8, 1.5, EqFilterType.HighShelf, 8000, 0.7071);
+                v.Preamp = -1;
             }),
         };
     }
@@ -111,8 +139,8 @@ public sealed class PresetStore
                 p.Name = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
                 if (p.Name.Length > EqLimits.PresetNameMaxLength) p.Name = p.Name[..EqLimits.PresetNameMaxLength];
                 if (p.Channel is { } c && !EqLimits.HasEq(c)) p.Channel = null;
-                p.Values ??= EqValues.Flat();
-                p.Values.Normalize();
+                p.Values ??= EqValues.Flat(p.Category);
+                p.Values.Normalize(p.Category);
                 list.Add(p);
             }
             return list;

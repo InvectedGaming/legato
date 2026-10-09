@@ -24,6 +24,14 @@ export type Meters = S["Meters"];
 export type MicProcessing = S["MicProcessing"];
 export type MicProcessingUpdate = S["MicProcessingUpdate"];
 export type MicMeters = S["MicMeters"];
+export type ChannelEq = S["ChannelEq"];
+export type EqParameters = S["EqParameters"];
+export type EqUpdate = S["EqUpdate"];
+export type EqResponse = S["EqResponse"];
+export type Preset = S["Preset"];
+/** "channel" presets apply to game/chat/media/aux; "mic" presets only to the mic EQ. */
+export type PresetCategory = S["PresetCategory"];
+export type MicStageId = S["MicStageId"];
 export type VersionInfo = S["VersionInfo"];
 export type Problem = S["ProblemDetails"];
 export type ServerEvent = S["ServerEvent"];
