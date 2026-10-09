@@ -37,6 +37,29 @@ public class MixMathTests
     }
 
     [Fact]
+    public void ChatMix_endpoints_and_centre_are_exact()
+    {
+        Assert.Equal((1f, 1f), MixMath.ChatMix(0));
+        Assert.Equal((1f, 0f), MixMath.ChatMix(-1));
+        Assert.Equal((0f, 1f), MixMath.ChatMix(1));
+    }
+
+    [Fact]
+    public void ChatMix_is_monotonic_and_favoured_side_stays_unity()
+    {
+        float prevGame = 1, prevChat = -1;
+        for (var i = -100; i <= 100; i++)
+        {
+            var (g, c) = MixMath.ChatMix(i / 100.0);
+            Assert.True(g <= prevGame, $"game rises at {i}");
+            Assert.True(c >= prevChat, $"chat falls at {i}");
+            if (i <= 0) Assert.Equal(1f, g);
+            if (i >= 0) Assert.Equal(1f, c);
+            prevGame = g; prevChat = c;
+        }
+    }
+
+    [Fact]
     public void Compute_applies_chatmix_to_monitor_only()
     {
         var s = new MixerSettings { ChatMix = -0.5 };

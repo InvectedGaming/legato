@@ -413,7 +413,7 @@ export interface components {
         ChatMix: {
             /**
              * Format: double
-             * @description -1 = full Game, 0 = both at 100%, +1 = full Chat.
+             * @description -1 = full Game (Game 100%, Chat silent), 0 = centre (both 100%), +1 = full Chat (Chat 100%, Game silent). Left is Game, right is Chat. The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.
              */
             balance: number;
             /**
@@ -431,7 +431,7 @@ export interface components {
         ChatMixUpdate: {
             /**
              * Format: double
-             * @description -1 (full Game) .. +1 (full Chat).
+             * @description -1 (full Game, Chat silent) .. 0 (centre, both 100%) .. +1 (full Chat, Game silent). Left is Game, right is Chat.
              */
             balance: number;
         };

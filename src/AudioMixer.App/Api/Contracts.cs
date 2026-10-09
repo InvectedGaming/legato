@@ -124,7 +124,7 @@ public sealed record MasterMix(MixId Id, string Name, string DefaultName, bool R
 public sealed record Master(MasterMix Monitoring, MasterMix Streaming);
 
 /// <summary>ChatMix: Game/Chat balance of the monitoring mix (streaming is not affected).</summary>
-/// <param name="Balance">-1 = full Game, 0 = both at 100%, +1 = full Chat.</param>
+/// <param name="Balance">-1 = full Game (Game 100%, Chat silent), 0 = centre (both 100%), +1 = full Chat (Chat 100%, Game silent). Left is Game, right is Chat. The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.</param>
 /// <param name="GameLevel">Resulting Game level in the monitoring mix, 0..100 %.</param>
 /// <param name="ChatLevel">Resulting Chat level in the monitoring mix, 0..100 %.</param>
 public sealed record ChatMix(double Balance, double GameLevel, double ChatLevel);
@@ -266,7 +266,7 @@ public sealed record MasterMixUpdate([property: MaxLength(40)] string? Name, [pr
 public sealed record MasterUpdate(MasterMixUpdate? Monitoring, MasterMixUpdate? Streaming) : IApiRequest;
 
 /// <summary>New ChatMix balance (PUT).</summary>
-/// <param name="Balance">-1 (full Game) .. +1 (full Chat).</param>
+/// <param name="Balance">-1 (full Game, Chat silent) .. 0 (centre, both 100%) .. +1 (full Chat, Game silent). Left is Game, right is Chat.</param>
 public sealed record ChatMixUpdate([property: Required, Range(-1, 1)] double? Balance) : IApiRequest;
 
 /// <summary>Device selection (PUT).</summary>

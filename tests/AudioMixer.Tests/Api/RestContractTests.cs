@@ -229,6 +229,24 @@ public class RestContractTests
     }
 
     [Theory]
+    [InlineData("-1", 100, 0)]
+    [InlineData("0", 100, 100)]
+    [InlineData("1", 0, 100)]
+    public async Task ChatMix_ends_and_centre(string balance, double gameLevel, double chatLevel)
+    {
+        using var host = new ApiTestHost();
+        var c = host.Client();
+        var cm = await Read<ChatMix>(await Put(c, "/api/v1/chatmix", "{\"balance\":" + balance + "}"));
+        Assert.Equal(gameLevel, cm.GameLevel);
+        Assert.Equal(chatLevel, cm.ChatLevel);
+        var g = await Read<Channel>(await c.GetAsync("/api/v1/channels/game"));
+        var ch = await Read<Channel>(await c.GetAsync("/api/v1/channels/chat"));
+        Assert.Equal(gameLevel == 0, g.Effective.MonitoringDb is null); // null = true silence
+        Assert.Equal(chatLevel == 0, ch.Effective.MonitoringDb is null);
+        Assert.Equal(0, g.Effective.StreamingDb);
+    }
+
+    [Theory]
     [InlineData("""{"balance":1.5}""")]
     [InlineData("""{}""")]
     [InlineData("""{"balance":null}""")]

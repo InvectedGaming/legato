@@ -30,7 +30,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 | **Fader** | `volume` is 0..100, `muted` is true or false. The taper is square-law: 100 = 0 dB, 50 = -12 dB, 0 = silence. `gainDb` is the dB value at that position, for display. |
 | **Main** | Only the mic has a main fader. It sets what the virtual mic sends to apps such as Discord. Muting it mutes the mic in every mix. |
 | **Master** | One master fader for each mix. Only the streaming mix can be renamed. |
-| **ChatMix** | `balance` -1..+1 sets the Game/Chat balance in the **monitoring** mix only. At 0 both are at 100%. Towards -1, Chat goes down; towards +1, Game goes down. |
+| **ChatMix** | `balance` -1..+1 sets the Game/Chat balance in the **monitoring** mix only. Left is Game, right is Chat. -1 = Game 100%, Chat silent (exactly 0). 0 = both 100% (no attenuation). +1 = Chat 100%, Game silent. Between the centre and an end, the side you move away from stays at 100% and the other side fades linearly in amplitude (`1 - |balance|`) to exactly 0. `gameLevel` and `chatLevel` are these amplitudes in percent. |
 | **Effective gain** | `channel.effective` is the total gain from a channel to each mix output. It includes mute, ChatMix, the mic main fader and the master fader. `null` means silent. |
 | **Devices** | Real Windows devices: monitoring outputs and microphones. Virtual-cable endpoints are never listed, because using them would cause feedback loops. |
 | **Sessions** | Apps that have audio sessions. You can route an app to a playback channel. Windows stores this setting for each app, and it stays after the mixer closes. |

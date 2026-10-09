@@ -22,8 +22,9 @@ public static class MixMath
     public static double GainToDb(float gain) => gain <= 0 ? double.NegativeInfinity : 20 * Math.Log10(gain);
 
     /// <summary>
-    /// ChatMix balance. -1 = full Game, 0 = both at 100%, +1 = full Chat.
-    /// Moving towards Game linearly attenuates Chat (and vice versa); the favoured side stays at 100%.
+    /// ChatMix balance. -1 = full Game (chat exactly 0), 0 = both at 100%, +1 = full Chat (game exactly 0).
+    /// Moving towards Game attenuates Chat as 1 - |balance| (linear amplitude, exactly 0 at the end), and vice versa;
+    /// the favoured side stays at 100%.
     /// </summary>
     public static (float game, float chat) ChatMix(double balance)
     {

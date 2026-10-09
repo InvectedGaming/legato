@@ -73,7 +73,7 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 
 - **Monitoring** goes to your headphones (default: Arctis Nova 7 headphones). It mixes each channel's Monitor fader, the ChatMix balance, and mic sidetone (off by default). The master Monitor fader sets the overall level.
 - **Streaming** goes to Line 6. It mixes each channel's Stream fader and the mic's Stream fader. The master Stream fader sets the overall level.
-- **ChatMix** affects monitoring only. In the centre, Game and Chat are both at 100%. Moving it towards Game lowers Chat, and the reverse.
+- **ChatMix** affects monitoring only. In the centre, Game and Chat are both at 100%. Left end = Game 100% and Chat silent; right end = Chat 100% and Game silent. The side you move away from stays at 100% and the other fades linearly (in amplitude) to zero.
 - The Mic "Mic" fader and mute control what Line 5 receives. Muting the mic also mutes it in the sidetone and streaming mixes.
 
 ## Set up Discord, OBS and games

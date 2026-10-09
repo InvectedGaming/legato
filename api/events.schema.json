@@ -381,7 +381,7 @@
       "properties": {
         "balance": {
           "type": "number",
-          "description": "-1 = full Game, 0 = both at 100%, \u002B1 = full Chat.",
+          "description": "-1 = full Game (Game 100%, Chat silent), 0 = centre (both 100%), \u002B1 = full Chat (Chat 100%, Game silent). Left is Game, right is Chat. The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.",
           "format": "double"
         },
         "gameLevel": {
@@ -408,7 +408,7 @@
           "maximum": 1,
           "minimum": -1,
           "type": "number",
-          "description": "-1 (full Game) .. \u002B1 (full Chat).",
+          "description": "-1 (full Game, Chat silent) .. 0 (centre, both 100%) .. \u002B1 (full Chat, Game silent). Left is Game, right is Chat.",
           "format": "double"
         }
       },
