@@ -9,7 +9,8 @@ namespace AudioMixer.Helper;
 /// - Rename only touches VAC line endpoints: the description is "Line N", or the helper renamed it before (original stored).
 /// - Names follow <see cref="NameRules"/>; driver labels ("Line 3") are refused so the app's line mapping cannot be confused.
 /// - The original name is stored before the first write, so restore always has it.
-/// - Mutating ops are rate-limited separately from pings. Every change and every rejection is audited.
+/// - Mutating ops are rate-limited separately from pings, per client SID. Every change and every rejection is audited
+///   (the audit sink caps rejections, see <see cref="RateLimitedAudit"/>).
 /// </summary>
 public sealed class RenameHandler
 {
@@ -19,20 +20,22 @@ public sealed class RenameHandler
     private readonly IEndpointNameWriter _writer;
     private readonly IOriginalsStore _originals;
     private readonly IAuditLog _audit;
-    private readonly SlidingWindowLimiter _mutations;
-    private readonly SlidingWindowLimiter _pings;
+    private readonly PerClientLimiter _mutations;
+    private readonly PerClientLimiter _pings;
     private readonly object _gate = new();
 
+    /// <param name="mutations">Creates each client's limiter for rename/restore (default 24 per minute).</param>
+    /// <param name="pings">Creates each client's limiter for ping (default 120 per minute).</param>
     public RenameHandler(IEndpointStore endpoints, IEndpointNameWriter writer, IOriginalsStore originals, IAuditLog audit,
-        SlidingWindowLimiter? mutations = null, SlidingWindowLimiter? pings = null)
+        Func<SlidingWindowLimiter>? mutations = null, Func<SlidingWindowLimiter>? pings = null)
     {
         _endpoints = endpoints;
         _writer = writer;
         _originals = originals;
         _audit = audit;
         // 6 lines x 2 endpoints = 12 writes per full rename; allow two full passes per minute.
-        _mutations = mutations ?? new SlidingWindowLimiter(24, TimeSpan.FromMinutes(1));
-        _pings = pings ?? new SlidingWindowLimiter(120, TimeSpan.FromMinutes(1));
+        _mutations = new PerClientLimiter(mutations ?? (() => new SlidingWindowLimiter(24, TimeSpan.FromMinutes(1))));
+        _pings = new PerClientLimiter(pings ?? (() => new SlidingWindowLimiter(120, TimeSpan.FromMinutes(1))));
     }
 
     public static string HelperVersion => typeof(RenameHandler).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
@@ -58,7 +61,7 @@ public sealed class RenameHandler
     public HelperResponse Handle(HelperRequest r, ClientInfo client)
     {
         var limiter = r.Op == HelperOps.Ping ? _pings : _mutations;
-        if (!limiter.TryAcquire())
+        if (!limiter.TryAcquire(client.Sid ?? "unknown"))
         {
             _audit.Write(AuditKind.RateLimited, $"Rate limit hit for '{r.Op}' from {client}.");
             return Error(HelperErrors.RateLimited, "Too many requests; try again in a minute.");

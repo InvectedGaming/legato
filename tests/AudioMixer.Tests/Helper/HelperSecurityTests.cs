@@ -63,14 +63,18 @@ public class HelperSecurityTests
     public void Driver_labels(string name, bool label) => Assert.Equal(label, NameRules.IsDriverLabel(name));
 
     [Fact]
-    public void Pipe_acl_is_protected_denies_network_and_grants_only_system_and_interactive()
+    public void Pipe_acl_is_protected_denies_network_and_grants_only_system_and_the_configured_user()
     {
-        var sddl = PipeAcl.Sddl(PipeAcl.Build());
-        // P = protected (no inheritance). NU = NETWORK, SY = SYSTEM, IU = INTERACTIVE. 0x1f019f = all pipe rights.
+        const string user = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+        var acl = PipeAcl.Build(new System.Security.Principal.SecurityIdentifier(user));
+        var sddl = PipeAcl.Sddl(acl);
+        // P = protected (no inheritance). NU = NETWORK, SY = SYSTEM. 0x1f019f = all pipe rights.
         // 0x12019b = read/write data and attributes, read control, synchronize; no FILE_CREATE_PIPE_INSTANCE (0x4), no WRITE_DAC.
-        Assert.Equal("D:P(D;;0x1f019f;;;NU)(A;;0x12019b;;;IU)(A;;0x1f019f;;;SY)", sddl);
+        Assert.Equal($"D:P(D;;0x1f019f;;;NU)(A;;0x1f019f;;;SY)(A;;0x12019b;;;{user})", sddl);
+        Assert.DoesNotContain("IU", sddl); // no INTERACTIVE any more: one account only
         Assert.DoesNotContain("WD", sddl); // no Everyone
         Assert.DoesNotContain("AU", sddl); // no Authenticated Users
+        Assert.Equal("O:SY", acl.GetSecurityDescriptorSddlForm(AccessControlSections.Owner));
     }
 
     [Fact]
@@ -133,7 +137,7 @@ public class HelperSecurityTests
     [Fact]
     public async Task Client_reports_helper_unavailable_when_no_pipe_exists()
     {
-        var client = new PipeRenameHelperClient("audiomixer.test." + Guid.NewGuid().ToString("n"), TimeSpan.FromMilliseconds(100));
+        var client = new PipeRenameHelperClient("audiomixer.test." + Guid.NewGuid().ToString("n"), TimeSpan.FromMilliseconds(100), verifier: new TestServerVerifier());
         await Assert.ThrowsAsync<HelperUnavailableException>(() => client.SendAsync(HelperRequest.Ping()));
     }
 
@@ -145,13 +149,14 @@ public class HelperSecurityTests
         var audit = new ListAudit();
         var handler = new RenameHandler(new ListEndpointStore(), new RecordingWriter(), new MemoryOriginals(), audit);
         var log = new ListLogger<PipeServer>();
-        using var server = new PipeServer(handler, audit, log, name, PipeAcl.Build(System.Security.Principal.WindowsIdentity.GetCurrent().User));
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        using var server = new PipeServer(handler, audit, log, name, PipeAcl.Build(me, me), me);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await server.StartAsync(cts.Token);
         await server.Listening.Task.WaitAsync(cts.Token);
         try
         {
-            var client = new PipeRenameHelperClient(name, TimeSpan.FromSeconds(2));
+            var client = new PipeRenameHelperClient(name, TimeSpan.FromSeconds(2), verifier: new TestServerVerifier(me));
             HelperResponse ping;
             try { ping = await client.SendAsync(HelperRequest.Ping(), cts.Token); }
             catch (Exception ex) { throw new Exception(string.Join(Environment.NewLine, log.Lines.Concat(audit.Entries.Select(e => e.Kind + " " + e.Message))), ex); }

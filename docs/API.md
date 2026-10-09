@@ -318,7 +318,7 @@ A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel
 
 ### Windows device names
 
-A channel's display name lives in the mixer only. To show it in Windows Sound settings, Discord and OBS too, the mixer can rename the cable's two Windows endpoints (playback and recording). The privileged write is done by the optional **helper service** (`scripts/install-helper.ps1`, runs as SYSTEM, see the README). Check `capabilities.deviceRename` (or `deviceNames.helperAvailable`): it is `true` only while the helper answers.
+A channel's display name lives in the mixer only. To show it in Windows Sound settings, Discord and OBS too, the mixer can rename the cable's two Windows endpoints (playback and recording). The privileged write is done by the optional **helper service** (installed in two steps: `scripts/publish-helper.ps1` unelevated, then `scripts/install-helper.ps1` elevated; it runs as SYSTEM and serves only the account that installed it, see the README). Check `capabilities.deviceRename` (or `deviceNames.helperAvailable`): it is `true` only while the helper answers.
 
 ```http
 POST /api/v1/channels/chat/rename-device

@@ -78,24 +78,39 @@ With the helper installed, the app can rename the cables in Windows, so Sound se
 
 > **Warning: the helper is a Windows service that runs as SYSTEM.** Writing endpoint names needs Administrator or SYSTEM rights, and the service is what lets the app rename without a UAC prompt. Install it only if you want this feature.
 
-Install and remove (from an **elevated** PowerShell, in the repo folder):
+Install in two steps, from the repo folder. Step 1 builds as **you**; step 2 is the only elevated step and never builds:
 
 ```
-powershell -ExecutionPolicy Bypass -File scripts\install-helper.ps1
+# 1. Normal (NOT elevated) PowerShell: build, write a SHA-256 manifest, print the hash and the step-2 command.
+powershell -ExecutionPolicy Bypass -File scripts\publish-helper.ps1
+
+# 2. Elevated PowerShell (Run as administrator), within 60 minutes, same Windows session: copy, verify, install.
+powershell -ExecutionPolicy Bypass -File scripts\install-helper.ps1 -ManifestSha256 <hash printed by step 1>
+```
+
+Remove (elevated PowerShell):
+
+```
 powershell -ExecutionPolicy Bypass -File scripts\uninstall-helper.ps1
 ```
 
-- Install publishes `src/AudioMixer.Helper` to `%ProgramFiles%\audiomixer\helper` (writable by Administrators and SYSTEM only), registers the service `AudioMixerHelper` (automatic start, LocalSystem, restart on failure) and starts it. Run it again to update.
-- Uninstall first restores every name the helper changed, then removes the service and its files. If restoring fails it stops; `-Force` removes the service anyway.
+- `publish-helper.ps1` refuses to run elevated: building runs repository code (MSBuild, NuGet), which must never run as administrator. It publishes to `%LOCALAPPDATA%\audiomixer\helper-publish` and writes `manifest.json` there (every file's SHA-256, your account SID, your session id, the time).
+- `install-helper.ps1` refuses to run unelevated and never runs `dotnet`. It checks that the manifest's SHA-256 is the one you pass and that it was written by your account, in this Windows session, within 60 minutes and after the last boot. It copies exactly the listed files (no links) into a staging folder that only SYSTEM and Administrators can write, hashes every copy against the manifest, and only then swaps it in as `%ProgramFiles%\audiomixer\helper`, registers the service `AudioMixerHelper` (automatic start, LocalSystem, restart on failure) and starts it. Run both steps again to update.
+- Paths come from the known-folder API, not from `%ProgramFiles%`/`%ProgramData%` (a user can override those). Both roots are checked: owner SYSTEM, Administrators or TrustedInstaller, no user write (for `%ProgramData%`, users may create but not delete or re-permission). The installer creates its folders with a protected DACL and re-checks owner, DACL and reparse points afterwards. It never deletes a folder it did not create: an existing `%ProgramData%\audiomixer` or `%ProgramFiles%\audiomixer` that is not trusted stops the install with a message; inspect and remove it yourself.
+- **One account only.** The service serves the account that ran step 1. With UAC's usual admin approval, the elevated step runs under the same SID, and the two must match. If you elevate with another account's credentials, pass `-AllowedUserSid <your SID>` (it must match the manifest). The SID is stored in `HKLM\SYSTEM\CurrentControlSet\Services\AudioMixerHelper\Parameters` (`AllowedUserSid`; the key is writable by SYSTEM and Administrators only). The service refuses to start without it, or if the key is writable by anyone else.
+- Uninstall first restores every name the helper changed, then re-reads each endpoint's name from Windows (`AudioMixer.Helper.exe --read-name`) and compares it with `originals.json`. Only a verified restore deletes `originals.json`. If restoring or verifying fails, it stops; `-Force` removes the service anyway and keeps `originals.json`.
+- Trust model: the elevated step trusts what your unelevated session built. The hash you pass ties it to the publish you just ran, and hashing the copies (not the sources) leaves no window between check and install. It does not protect against malware already running as your user before you publish. The scripts themselves live in your repo: review them before running step 2.
 
 What the helper accepts (everything else is refused and logged):
-- **One local named pipe**, `\\.\pipe\audiomixer.helper.v1`. Its DACL is protected: SYSTEM full control, INTERACTIVE users read/write only, NETWORK denied. Remote clients are also refused by computer name. Only the service can create pipe instances, and it fails to start if another process already owns the name.
-- **Three operations**: ping, rename an endpoint, restore an endpoint (or all). A fixed JSON schema (unknown properties rejected), at most 1 KB per request, 5 s per connection.
+- **One local named pipe**, `\\.\pipe\audiomixer.helper.v1`. Its DACL is protected: SYSTEM full control, the configured user read/write only, NETWORK denied; the owner is SYSTEM. Remote clients are also refused by computer name. Only the service can create pipe instances, and it fails to start if another process already owns the name.
+- **Client check**: for each connection the server reads the client's SID from its token (identification-level impersonation, reverted at once) and refuses anyone but the configured user (`forbidden`).
+- **Server check**: the app, and `AudioMixer.Helper.exe --ping` / `--restore-all`, send nothing until they have checked that the pipe is served by the process the service manager reports for `AudioMixerHelper`, configured as LocalSystem with the installed image path, and that the pipe is owned by SYSTEM. Elevated callers also check the server's process token and image path.
+- **Three operations**: ping, rename an endpoint, restore an endpoint (or all). A fixed JSON schema (unknown properties rejected), at most 1 KB per request. Each connection has one 5 s deadline covering the read, the reply and the close. Four connections are served at once, so a stalled client cannot block others, and stopping the service never waits for a client.
 - **Targets**: re-read from Windows on every request. The device path must contain the VAC driver GUID `83ed7f0e-2028-4956-b0b4-39c76fdaef1d`, and the endpoint must be a line endpoint (`Line N`, or one the helper renamed before). Other devices, and VAC's `Mic N`/`S/PDIF N` endpoints, are refused.
-- **Names**: 1-32 characters after trimming; letters, digits, single spaces and `-_.,'&+!()[]#@~`. No control, format (bidi override, zero-width) or path characters. Driver labels such as `Line 3` are reserved.
-- **Rate limit**: 24 changes and 120 pings per minute.
-- **Audit**: every change and every rejection goes to the Application event log, source `audiomixer helper`, with the client process id.
-- **Originals**: the first rename of an endpoint stores its original name in `%ProgramData%\audiomixer\helper\originals.json`. The folder grants only SYSTEM and Administrators; the service refuses to write through a folder that a user owns or that is a junction.
+- **Names**: 1-32 characters after trimming and NFC normalization; letters, digits, single spaces and `-_.,'&+!()[]#@~`. No control, format or path characters; bidi controls and zero-width or other invisible characters are refused explicitly. Driver labels such as `Line 3` are reserved, look-alikes included: the check runs on a skeleton (NFKD, accents removed, common Cyrillic/Greek look-alikes mapped to Latin, fullwidth digits to ASCII), so `Line 3` written with a Cyrillic i or a fullwidth 3 is refused too. Other mixed-script names are allowed.
+- **Rate limit**: 24 changes and 120 pings per minute, per client account.
+- **Audit**: every change goes to the Application event log, source `audiomixer helper`, with the client process id and account. Rejections, rate-limit hits and failures are capped at 20 per minute; the rest are counted in one "suppressed" entry.
+- **Originals**: the first rename of an endpoint stores its original name in `%ProgramData%\audiomixer\helper\originals.json`. The folder grants only SYSTEM and Administrators. The service refuses to use it unless its owner is SYSTEM or Administrators, its DACL gives nobody else write, delete or permission rights, and no folder on its path is a junction or link. On load, entries that are not a well-formed endpoint id with a valid `Line N` name are skipped and logged.
 - No registry, file or process operations beyond these.
 
 How the rename works: the helper sets `PKEY_Device_DeviceDesc` ({a45c254e-df1c-4efd-8020-67d146a850e0},2) through `IMMDevice::OpenPropertyStore(STGM_READWRITE)` + `IPropertyStore::SetValue` + `Commit`. Windows builds the visible name from that description and the interface name `Virtual Audio Cable` (`PKEY_Device_FriendlyName` is empty on VAC endpoints). The write goes through the AudioEndpointBuilder service, which updates the registry and notifies apps, so no restart should be needed. Not yet verified on this machine. Alternatives that were not used:

@@ -109,3 +109,39 @@ public sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
         lock (Lines) Lines.Add($"{logLevel}: {formatter(state, exception)} {exception}");
     }
 }
+
+/// <summary>
+/// Server check for tests, where the server runs as the test user, not SYSTEM. With an expected owner it reads the real pipe
+/// facts (server pid and pipe owner) and requires this process and that owner; without one it accepts any server.
+/// Can be told to reject everything.
+/// </summary>
+public sealed class TestServerVerifier : IHelperServerVerifier
+{
+    private readonly System.Security.Principal.SecurityIdentifier? _owner;
+
+    public TestServerVerifier(System.Security.Principal.SecurityIdentifier? expectedOwner = null) => _owner = expectedOwner;
+
+    public bool Reject { get; init; }
+    public PipeServerFacts? LastFacts { get; private set; }
+
+    public void Verify(System.IO.Pipes.NamedPipeClientStream pipe)
+    {
+        if (Reject) throw new HelperServerUntrustedException("test: not the helper service");
+        if (_owner is null) return;
+        var facts = LastFacts = WindowsHelperServerVerifier.ReadPipeFacts(pipe.SafePipeHandle);
+        if (facts.ServerProcessId != (uint)Environment.ProcessId) throw new HelperServerUntrustedException($"server pid {facts.ServerProcessId}");
+        if (facts.PipeOwnerSid != _owner.Value) throw new HelperServerUntrustedException($"pipe owner {facts.PipeOwnerSid}");
+    }
+}
+
+/// <summary>Client identity for tests: returns a fixed SID and counts calls (it is only called after a request frame was read).</summary>
+public sealed class FixedClientIdentity(System.Security.Principal.SecurityIdentifier? sid) : IPipeClientIdentity
+{
+    public int Calls;
+
+    public System.Security.Principal.SecurityIdentifier? GetClientSid(System.IO.Pipes.NamedPipeServerStream pipe)
+    {
+        Interlocked.Increment(ref Calls);
+        return sid;
+    }
+}

@@ -22,16 +22,21 @@ public sealed class HelperRejectedException(string code, string message) : Excep
 
 /// <summary>
 /// Named-pipe client for \\.\pipe\audiomixer.helper.v1. Connects with identification-level impersonation only, so the
-/// SYSTEM service can see who the caller is but can never act as the caller.
+/// SYSTEM service can see who the caller is but can never act as the caller. Before sending anything it checks that the
+/// process at the other end is the installed helper service (<see cref="IHelperServerVerifier"/>), so a process that took
+/// the pipe name cannot read requests or forge replies.
 /// </summary>
 public sealed class PipeRenameHelperClient : IRenameHelperClient
 {
     private readonly string _pipeName;
     private readonly TimeSpan _connectTimeout;
     private readonly TimeSpan _callTimeout;
+    private readonly IHelperServerVerifier _verifier;
 
-    public PipeRenameHelperClient(string? pipeName = null, TimeSpan? connectTimeout = null, TimeSpan? callTimeout = null)
+    public PipeRenameHelperClient(string? pipeName = null, TimeSpan? connectTimeout = null, TimeSpan? callTimeout = null,
+        IHelperServerVerifier? verifier = null)
     {
+        _verifier = verifier ?? new WindowsHelperServerVerifier();
         _pipeName = pipeName ?? HelperProtocol.PipeName;
         _connectTimeout = connectTimeout ?? TimeSpan.FromMilliseconds(500);
         _callTimeout = callTimeout ?? TimeSpan.FromSeconds(10);
@@ -50,8 +55,18 @@ public sealed class PipeRenameHelperClient : IRenameHelperClient
         {
             if (ct.IsCancellationRequested) throw;
             throw new HelperUnavailableException(ex is UnauthorizedAccessException
-                ? "The rename helper refused the connection (only interactive users may use it)."
+                ? "The rename helper refused the connection (it only serves the user who installed it)."
                 : "The rename helper service is not running. Install it with scripts\\install-helper.ps1 (as administrator).", ex);
+        }
+        try
+        {
+            // Nothing is sent, and no reply is trusted, until the server is known to be the installed service.
+            _verifier.Verify(pipe);
+        }
+        catch (Exception ex) when (ex is HelperServerUntrustedException or System.ComponentModel.Win32Exception)
+        {
+            throw new HelperUnavailableException(ex is HelperServerUntrustedException ? ex.Message
+                : "Could not check the rename helper service: " + ex.Message, ex);
         }
         try
         {

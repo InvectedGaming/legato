@@ -25,7 +25,7 @@ public class RenameHandlerTests
         public readonly ListAudit Audit = new();
         public readonly RenameHandler Handler;
 
-        public Rig(SlidingWindowLimiter? mutations = null)
+        public Rig(Func<SlidingWindowLimiter>? mutations = null)
         {
             Writer = new RecordingWriter(descriptions: Desc);
             var store = new ListEndpointStore(() => new[]
@@ -40,7 +40,8 @@ public class RenameHandlerTests
             Handler = new RenameHandler(store, Writer, Originals, Audit, mutations);
         }
 
-        public HelperResponse Send(HelperRequest r) => Handler.Handle(HelperProtocol.Encode(r).AsSpan(4), new ClientInfo(42, "PC\\brad"));
+        public HelperResponse Send(HelperRequest r, string sid = "S-1-5-21-1-2-3-1001") =>
+            Handler.Handle(HelperProtocol.Encode(r).AsSpan(4), new ClientInfo(42, "PC\\brad", sid));
         public HelperResponse SendRaw(string json) => Handler.Handle(Encoding.UTF8.GetBytes(json), new ClientInfo(42, null));
     }
 
@@ -168,7 +169,7 @@ public class RenameHandlerTests
     public void Mutations_are_rate_limited_but_pings_are_not()
     {
         var now = new DateTime(2026, 10, 8, 12, 0, 0, DateTimeKind.Utc);
-        var rig = new Rig(new SlidingWindowLimiter(3, TimeSpan.FromMinutes(1), () => now));
+        var rig = new Rig(() => new SlidingWindowLimiter(3, TimeSpan.FromMinutes(1), () => now));
         for (var i = 0; i < 3; i++) Assert.True(rig.Send(HelperRequest.Rename(Line1Render, "Game " + i)).Ok);
         var limited = rig.Send(HelperRequest.Rename(Line1Render, "Game 4"));
         Assert.Equal(HelperErrors.RateLimited, limited.Code);
@@ -176,6 +177,18 @@ public class RenameHandlerTests
         Assert.True(rig.Send(HelperRequest.Ping()).Ok);
         now = now.AddMinutes(1);
         Assert.True(rig.Send(HelperRequest.Rename(Line1Render, "Game 5")).Ok);
+    }
+
+    [Fact]
+    public void Rate_limits_are_per_client()
+    {
+        var now = new DateTime(2026, 10, 8, 12, 0, 0, DateTimeKind.Utc);
+        var rig = new Rig(() => new SlidingWindowLimiter(2, TimeSpan.FromMinutes(1), () => now));
+        Assert.True(rig.Send(HelperRequest.Rename(Line1Render, "A"), sid: "S-1-5-21-1-2-3-1001").Ok);
+        Assert.True(rig.Send(HelperRequest.Rename(Line1Render, "B"), sid: "S-1-5-21-1-2-3-1001").Ok);
+        Assert.Equal(HelperErrors.RateLimited, rig.Send(HelperRequest.Rename(Line1Render, "C"), sid: "S-1-5-21-1-2-3-1001").Code);
+        // Another client still has its own budget.
+        Assert.True(rig.Send(HelperRequest.Rename(Line1Render, "D"), sid: "S-1-5-21-1-2-3-1002").Ok);
     }
 
     [Fact]
