@@ -25,10 +25,44 @@ public sealed class StateTracker : IDisposable
     private long _version;
     private bool _started;
 
-    public StateTracker(MixerService service, ILogger<StateTracker> logger)
+    private readonly TimeSpan _pollInterval;
+    private CancellationTokenSource? _poll;
+
+    public StateTracker(MixerService service, ILogger<StateTracker> logger, Microsoft.Extensions.Options.IOptions<MixerHostOptions> options)
     {
         _service = service;
         _logger = logger;
+        _pollInterval = TimeSpan.FromMilliseconds(Math.Max(10, options.Value.SessionPollMs));
+    }
+
+    /// <summary>True while the periodic app-session poll runs (only while at least one WebSocket client is subscribed).</summary>
+    public bool SessionPollingActive { get { lock (_lock) return _poll is not null; } }
+
+    private void StartPollLocked()
+    {
+        if (_poll is not null) return;
+        var cts = _poll = new CancellationTokenSource();
+        _ = PollLoop(cts.Token);
+    }
+
+    private void StopPollLocked()
+    {
+        _poll?.Cancel();
+        _poll = null;
+    }
+
+    private async Task PollLoop(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(_pollInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                try { RefreshSessions(); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Session refresh failed"); }
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     public long Version { get { lock (_lock) return _version; } }
@@ -140,13 +174,18 @@ public sealed class StateTracker : IDisposable
             var sub = new Subscriber(meters);
             sub.Queue.Writer.TryWrite(ApiJson.Serialize(new ApiEvent(ApiEvents.Snapshot, state.Version, state)));
             _subscribers.Add(sub);
+            StartPollLocked();
             return sub;
         }
     }
 
     public void Unsubscribe(Subscriber sub)
     {
-        lock (_lock) _subscribers.Remove(sub);
+        lock (_lock)
+        {
+            _subscribers.Remove(sub);
+            if (_subscribers.Count == 0) StopPollLocked();
+        }
         sub.Queue.Writer.TryComplete();
     }
 
@@ -176,6 +215,7 @@ public sealed class StateTracker : IDisposable
             {
                 // A state event cannot be dropped silently: close the client so it reconnects and gets a fresh snapshot.
                 _subscribers.RemoveAt(i);
+                if (_subscribers.Count == 0) StopPollLocked();
                 sub.Queue.Writer.TryComplete(new SubscriberOverflowException());
             }
         }
@@ -188,6 +228,7 @@ public sealed class StateTracker : IDisposable
         {
             foreach (var s in _subscribers) s.Queue.Writer.TryComplete();
             _subscribers.Clear();
+            StopPollLocked();
         }
     }
 

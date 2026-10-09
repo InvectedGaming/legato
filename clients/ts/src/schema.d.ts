@@ -48,7 +48,7 @@ export interface paths {
         };
         /** ChatMix balance */
         get: operations["getChatMix"];
-        /** Set the ChatMix balance */
+        /** Set the ChatMix balance and/or the channel pair */
         put: operations["setChatMix"];
         post?: never;
         delete?: never;
@@ -184,7 +184,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health summary (always 200; check status) */
+        /** Health summary (always 200, no token needed; check status, which is down when the engine is down) */
         get: operations["getHealth"];
         put?: never;
         post?: never;
@@ -409,31 +409,49 @@ export interface components {
             version: number;
             data: components["schemas"]["Channel"];
         };
-        /** @description ChatMix: Game/Chat balance of the monitoring mix (streaming is not affected). */
+        /** @description ChatMix: balance between two channels in the monitoring mix (streaming is not affected). The pair is selectable; the default is Game (left) and Chat (right). */
         ChatMix: {
             /**
              * Format: double
-             * @description -1 = full Game (Game 100%, Chat silent), 0 = centre (both 100%), +1 = full Chat (Chat 100%, Game silent). Left is Game, right is Chat. The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.
+             * @description -1 = full left (left 100%, right silent), 0 = centre (both 100%), +1 = full right (right 100%, left silent). The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.
              */
             balance: number;
+            /** @description Channel at the left end of the slider: game, chat, media or aux. */
+            left: components["schemas"]["ChannelId"];
+            /** @description Channel at the right end of the slider: game, chat, media or aux, never equal to left. */
+            right: components["schemas"]["ChannelId"];
             /**
              * Format: double
-             * @description Resulting Game level in the monitoring mix, 0..100 %.
+             * @description ChatMix level of the left channel in the monitoring mix, 0..100 %.
+             */
+            leftLevel: number;
+            /**
+             * Format: double
+             * @description ChatMix level of the right channel in the monitoring mix, 0..100 %.
+             */
+            rightLevel: number;
+            /**
+             * Format: double
+             * @description ChatMix level of Game, 0..100 %. 100 when Game is not in the pair.
              */
             gameLevel: number;
             /**
              * Format: double
-             * @description Resulting Chat level in the monitoring mix, 0..100 %.
+             * @description ChatMix level of Chat, 0..100 %. 100 when Chat is not in the pair.
              */
             chatLevel: number;
         };
-        /** @description New ChatMix balance (PUT). */
+        /** @description ChatMix update (PUT). Send balance, left, right, or any combination (at least one). Omitted or null values do not change. */
         ChatMixUpdate: {
             /**
              * Format: double
-             * @description -1 (full Game, Chat silent) .. 0 (centre, both 100%) .. +1 (full Chat, Game silent). Left is Game, right is Chat.
+             * @description -1 (full left, right silent) .. 0 (centre, both 100%) .. +1 (full right, left silent).
              */
-            balance: number;
+            balance?: number | null;
+            /** @description New left channel: game, chat, media or aux (limits.routableChannelIds). Must differ from right. */
+            left?: components["schemas"]["ChannelId"] | null;
+            /** @description New right channel: game, chat, media or aux. Must differ from left. */
+            right?: components["schemas"]["ChannelId"] | null;
         };
         /** @description ChatMix changed. Replace chatMix. */
         ChatMixUpdatedEvent: {
@@ -786,7 +804,7 @@ export interface components {
              * @description Stable machine-readable error code.
              * @enum {string}
              */
-            code: "bad_request" | "validation_failed" | "not_found" | "method_not_allowed" | "conflict" | "unsupported_media_type" | "forbidden" | "unavailable" | "internal_error";
+            code: "bad_request" | "validation_failed" | "not_found" | "method_not_allowed" | "conflict" | "unsupported_media_type" | "unauthorized" | "forbidden" | "unavailable" | "internal_error";
             /** @description Only for code = validation_failed: field path (e.g. monitoring.volume) to messages. */
             errors?: {
                 [key: string]: string[];
@@ -923,6 +941,15 @@ export interface operations {
                     "application/json": components["schemas"]["Channel"][];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getChannel: {
@@ -944,6 +971,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Channel"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Not Found */
@@ -991,6 +1027,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -1018,6 +1063,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatMix"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };
@@ -1053,6 +1107,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getDevices: {
@@ -1071,6 +1134,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Devices"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };
@@ -1099,6 +1171,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1148,6 +1229,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -1177,6 +1267,15 @@ export interface operations {
                     "application/json": components["schemas"]["Devices"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getEngine: {
@@ -1197,6 +1296,15 @@ export interface operations {
                     "application/json": components["schemas"]["EngineStatus"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getMaster: {
@@ -1215,6 +1323,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Master"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };
@@ -1243,6 +1360,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1310,6 +1436,15 @@ export interface operations {
                     "application/json": components["schemas"]["AppSession"][];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getSession: {
@@ -1331,6 +1466,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSession"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description Not Found */
@@ -1371,6 +1515,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1428,6 +1581,15 @@ export interface operations {
                     "application/json": components["schemas"]["AppSession"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -1466,6 +1628,15 @@ export interface operations {
                     "application/json": components["schemas"]["AppSession"][];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description Service Unavailable */
             503: {
                 headers: {
@@ -1493,6 +1664,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsInfo"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };
@@ -1528,6 +1708,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     getState: {
@@ -1546,6 +1735,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["State"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };

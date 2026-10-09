@@ -24,7 +24,14 @@ namespace AudioMixer.Tests.Api;
 public sealed class ApiTestHost : WebApplicationFactory<Program>
 {
     public const int Port = 47899;
+    /// <summary>The API token every test host runs with (set through AudioMixer:Token).</summary>
+    public const string Token = "test-token-0123456789abcdefghijklmnopqrstuvwxyz";
     public static readonly Uri BaseUri = new($"http://127.0.0.1:{Port}");
+
+    /// <summary>True: the engine reports every stream stopped (health status "down").</summary>
+    public bool EngineDown { get; init; }
+    /// <summary>Session poll interval for tests (ms).</summary>
+    public int SessionPollMs { get; init; } = 100;
 
     public FakeEndpoints Endpoints { get; } = new();
     public FakeSessions Sessions { get; } = new();
@@ -37,15 +44,26 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
         builder.UseSetting("AudioMixer:Port", Port.ToString());
         builder.UseSetting("AudioMixer:OpenBrowser", "false");
         builder.UseSetting("AudioMixer:Audio", "false");
+        builder.UseSetting("AudioMixer:Token", Token);
+        builder.UseSetting("AudioMixer:SessionPollMs", SessionPollMs.ToString());
         builder.ConfigureServices(s =>
         {
             s.RemoveAll<MixerService>();
             s.AddSingleton(sp => new MixerService(new SettingsStore(SettingsPath), Endpoints, new VacBackend(), Sessions, Policy,
-                sp.GetRequiredService<ILoggerFactory>().CreateLogger("test"), (_, _) => Engine));
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger("test"), (_, _) => EngineDown ? new NullAudioEngine() : Engine));
         });
     }
 
-    public HttpClient Client() => CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = BaseUri, AllowAutoRedirect = false });
+    /// <summary>A client that sends the API token (Authorization: Bearer).</summary>
+    public HttpClient Client()
+    {
+        var c = AnonymousClient();
+        c.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", Token);
+        return c;
+    }
+
+    /// <summary>A client that sends no token.</summary>
+    public HttpClient AnonymousClient() => CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = BaseUri, AllowAutoRedirect = false });
 
     protected override void Dispose(bool disposing)
     {
@@ -98,8 +116,14 @@ public sealed class FakeSessions : ISessionProvider
         new(BrowserPid, "browser", "browser", false, new[] { FakeEndpoints.VacRender(3) }),
     };
 
+    private int _calls;
+
+    /// <summary>How many times the sessions were enumerated (each enumeration is the slow Windows call).</summary>
+    public int Calls => Volatile.Read(ref _calls);
+
     public IReadOnlyList<AppSession> GetSessions()
     {
+        Interlocked.Increment(ref _calls);
         lock (_lock) return _list.ToList();
     }
 

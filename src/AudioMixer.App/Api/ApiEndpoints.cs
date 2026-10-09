@@ -27,8 +27,8 @@ public static class ApiEndpoints
         api.MapGet("/version", () => TypedResults.Ok(ApiMapper.Version(MixerHost.MeterRateHz)))
             .WithName("getVersion").WithTags("Meta").WithSummary("API version, capabilities and limits");
         api.MapGet("/health", (StateTracker t) => TypedResults.Ok(t.Health()))
-            .WithName("getHealth").WithTags("Meta").WithSummary("Health summary (always 200; check status)");
-        api.MapGet("/state", (StateTracker t) => TypedResults.Ok(t.Current))
+            .WithName("getHealth").WithTags("Meta").WithSummary("Health summary (always 200, no token needed; check status, which is down when the engine is down)");
+        api.MapGet("/state", (StateTracker t) => TypedResults.Ok(t.RefreshSessions())) // sessions are only polled while WebSocket clients exist, so refresh once here
             .WithName("getState").WithTags("State").WithSummary("Full state snapshot");
         api.MapGet("/engine", (StateTracker t) => TypedResults.Ok(t.Current.Engine))
             .WithName("getEngine").WithTags("Engine").WithSummary("Engine and stream status");
@@ -78,13 +78,22 @@ public static class ApiEndpoints
         api.MapPut("/chatmix", (ChatMixUpdate body, MixerService svc, StateTracker t) =>
             {
                 var v = new Validator();
-                v.Required("balance", body.Balance);
                 v.Range("balance", body.Balance, -1, 1);
+                if (body.Balance is null && body.Left is null && body.Right is null)
+                    v.Add("balance", "Send balance, left or right.");
+                foreach (var (field, id) in new[] { ("left", body.Left), ("right", body.Right) })
+                    if (id == ApiChannelId.Mic) v.Add(field, "Must be game, chat, media or aux.");
                 v.ThrowIfAny();
-                svc.SetChatMix(body.Balance!.Value);
+                var cur = t.Current.ChatMix;
+                if ((body.Left ?? cur.Left) == (body.Right ?? cur.Right))
+                    v.Add(body.Right is not null ? "right" : "left", "Left and right must be different channels.");
+                v.ThrowIfAny();
+                svc.SetChatMix(body.Balance,
+                    body.Left is { } l ? ApiMapper.ToEngine(l) : null,
+                    body.Right is { } r ? ApiMapper.ToEngine(r) : null);
                 return TypedResults.Ok(t.Publish().ChatMix);
             })
-            .WithName("setChatMix").WithTags("ChatMix").WithSummary("Set the ChatMix balance")
+            .WithName("setChatMix").WithTags("ChatMix").WithSummary("Set the ChatMix balance and/or the channel pair")
             .ProducesProblem(400);
 
         // ---------- devices ----------
@@ -203,7 +212,10 @@ public static class ApiEndpoints
         }
         var tracker = ctx.RequestServices.GetRequiredService<StateTracker>();
         var meters = !string.Equals(ctx.Request.Query["meters"], "false", StringComparison.OrdinalIgnoreCase);
-        using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+        // Echo the marker subprotocol when the browser used it to carry the token (never echo the token itself).
+        var offered = ctx.WebSockets.WebSocketRequestedProtocols.Contains(ApiToken.WebSocketProtocol);
+        using var ws = await ctx.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { SubProtocol = offered ? ApiToken.WebSocketProtocol : null });
+        tracker.RefreshSessions(); // one-off refresh so the snapshot has current sessions; polling runs only while clients are subscribed
         var sub = tracker.Subscribe(meters);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         var receive = DrainIncoming(ws, cts);

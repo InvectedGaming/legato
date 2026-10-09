@@ -84,8 +84,10 @@ public static class ApiMapper
 
     public static ChatMix ChatMix(MixerStateDto s)
     {
-        var (game, chat) = MixMath.ChatMix(s.ChatMix);
-        return new ChatMix(s.ChatMix, Math.Round(game * 100, 1), Math.Round(chat * 100, 1));
+        var (left, right) = MixMath.ChatMix(s.ChatMix);
+        double Level(ChannelId c) => Math.Round((c == s.ChatMixLeft ? left : c == s.ChatMixRight ? right : 1f) * 100, 1);
+        return new ChatMix(s.ChatMix, ToApi(s.ChatMixLeft), ToApi(s.ChatMixRight), Level(s.ChatMixLeft), Level(s.ChatMixRight),
+            Level(ChannelId.Game), Level(ChannelId.Chat));
     }
 
     public static Devices Devices(MixerStateDto s)

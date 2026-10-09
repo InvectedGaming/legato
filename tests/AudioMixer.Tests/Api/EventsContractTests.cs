@@ -12,9 +12,14 @@ public class EventsContractTests
     private static readonly Lazy<JsonSchema> Schema = new(() =>
         JsonSchema.FromText(File.ReadAllText(Path.Combine(RepoRoot(), "api", "events.schema.json"))));
 
-    private static async Task<WebSocket> Connect(ApiTestHost host, string query = "", string? origin = null)
+    private static async Task<WebSocket> Connect(ApiTestHost host, string query = "", string? origin = null, string? token = ApiTestHost.Token)
     {
         var client = host.Server.CreateWebSocketClient();
+        if (token is not null)
+        {
+            client.SubProtocols.Add("audiomixer.bearer");
+            client.SubProtocols.Add(token);
+        }
         if (origin is not null) client.ConfigureRequest = r => r.Headers.Origin = origin;
         return await client.ConnectAsync(new Uri($"ws://127.0.0.1:{ApiTestHost.Port}/api/v1/events{query}"), CancellationToken.None);
     }

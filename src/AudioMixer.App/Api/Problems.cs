@@ -30,6 +30,7 @@ public static class ProblemCodes
     public const string Conflict = "conflict";
     public const string MethodNotAllowed = "method_not_allowed";
     public const string UnsupportedMediaType = "unsupported_media_type";
+    public const string Unauthorized = "unauthorized";
     public const string Forbidden = "forbidden";
     public const string Unavailable = "unavailable";
     public const string Internal = "internal_error";
@@ -73,6 +74,7 @@ public static class ProblemWriter
     private static readonly Dictionary<int, string> Titles = new()
     {
         [400] = "Bad Request",
+        [401] = "Unauthorized",
         [403] = "Forbidden",
         [404] = "Not Found",
         [405] = "Method Not Allowed",
@@ -85,6 +87,7 @@ public static class ProblemWriter
     public static string DefaultCode(int status) => status switch
     {
         400 => ProblemCodes.BadRequest,
+        401 => ProblemCodes.Unauthorized,
         403 => ProblemCodes.Forbidden,
         404 => ProblemCodes.NotFound,
         405 => ProblemCodes.MethodNotAllowed,
@@ -110,6 +113,7 @@ public static class ProblemWriter
     {
         if (ctx.Response.HasStarted) return;
         ctx.Response.Clear();
+        if (status == StatusCodes.Status401Unauthorized) ctx.Response.Headers.WWWAuthenticate = "Bearer"; // Clear() drops headers, so set it here
         ctx.Response.StatusCode = status;
         ctx.Response.ContentType = "application/problem+json";
         var p = Create(ctx, status, code, detail, errors);

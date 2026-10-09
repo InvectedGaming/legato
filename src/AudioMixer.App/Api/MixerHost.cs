@@ -2,7 +2,7 @@ using AudioMixer.Engine;
 
 namespace AudioMixer.App.Api;
 
-/// <summary>Starts the mixer and runs the background pumps: meters (~25 Hz), engine status (1 Hz) and app sessions (every 2 s).</summary>
+/// <summary>Starts the mixer and runs the background pumps: meters (~25 Hz, only with meter subscribers) and engine status (1 Hz). App sessions are polled by <see cref="StateTracker"/> only while a WebSocket client is subscribed.</summary>
 public sealed class MixerHost : BackgroundService
 {
     public const int MeterRateHz = 25;
@@ -34,8 +34,7 @@ public sealed class MixerHost : BackgroundService
     protected override Task ExecuteAsync(CancellationToken ct) =>
         Task.WhenAll(
             Loop(TimeSpan.FromMilliseconds(1000.0 / MeterRateHz), PumpMeters, ct),
-            Loop(TimeSpan.FromSeconds(1), () => _tracker.Publish(), ct),
-            Loop(TimeSpan.FromSeconds(2), () => _tracker.RefreshSessions(), ct));
+            Loop(TimeSpan.FromSeconds(1), () => _tracker.Publish(), ct));
 
     private bool _lastSilent;
 

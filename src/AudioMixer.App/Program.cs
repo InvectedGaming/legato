@@ -47,6 +47,7 @@ builder.Services.AddSingleton(sp =>
         logger,
         o.Audio ? null : (_, _) => new NullAudioEngine());
 });
+builder.Services.AddSingleton<ApiToken>();
 builder.Services.AddSingleton<StateTracker>();
 builder.Services.AddHostedService<MixerHost>();
 
@@ -54,8 +55,9 @@ var app = builder.Build();
 
 app.UseMiddleware<ProblemMiddleware>();
 app.UseMiddleware<SameOriginMiddleware>();
+app.UseMiddleware<ApiTokenMiddleware>();
 app.UseStatusCodePages(); // bodiless 404/405 under /api become problem+json
-app.UseDefaultFiles();
+app.UseMiddleware<IndexPageMiddleware>(); // serves index.html with the API token injected (same-origin loads only)
 app.UseStaticFiles();
 app.UseWebSockets();
 app.UseSwagger(o => o.RouteTemplate = "api/{documentName}/openapi.json");
@@ -68,7 +70,10 @@ app.Lifetime.ApplicationStarted.Register(() =>
 {
     var o = app.Services.GetRequiredService<IOptions<MixerHostOptions>>().Value;
     var url = $"http://127.0.0.1:{o.Port}/";
+    var token = app.Services.GetRequiredService<ApiToken>();
     app.Logger.LogInformation("UI at {Url}, API at {Url}api/v1{Mode}", url, url, o.Audio ? "" : " (no-audio mode: no streams are opened)");
+    app.Logger.LogInformation("API token {Token} ({Source}). The UI gets it automatically; other clients need --token or AUDIOMIXER_TOKEN to know it.",
+        token.Masked, token.IsOverride ? "from --token/AUDIOMIXER_TOKEN" : "random for this launch");
     if (o.OpenBrowser)
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }

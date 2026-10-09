@@ -17,7 +17,7 @@ public sealed record MicDto(string Name, VirtualLineDto Virtual, DeviceDto? Inpu
 public sealed record MasterDto(FaderDto Monitor, FaderDto Stream, DeviceDto? OutputDevice, string StreamName, VirtualLineDto StreamVirtual);
 public sealed record MixerStateDto(
     long Version, string Backend, IReadOnlyList<string> Problems, IReadOnlyList<ChannelDto> Channels, MicDto Mic, MasterDto Master,
-    double ChatMix, IReadOnlyList<DeviceDto> Outputs, IReadOnlyList<DeviceDto> Inputs, IReadOnlyList<SlotStatus> Engine,
+    double ChatMix, ChannelId ChatMixLeft, ChannelId ChatMixRight, IReadOnlyList<DeviceDto> Outputs, IReadOnlyList<DeviceDto> Inputs, IReadOnlyList<SlotStatus> Engine,
     string SettingsPath, GainTable Gains);
 public sealed record MetersDto(IReadOnlyDictionary<ChannelId, float> Sources, float Monitor, float Stream, float MicOut);
 public sealed record PlayingOnDto(string Name, ChannelId? Channel);
@@ -164,7 +164,7 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
             var strMap = _map.Get(ChannelId.Stream);
             var master = new MasterDto(F(s.Master.Monitor), F(s.Master.Stream), Dev(_monitorDevice, _defaultOutputId), s.DisplayName(ChannelId.Stream),
                 new VirtualLineDto(strMap?.Line, strMap?.Render?.FriendlyName, strMap?.Capture?.FriendlyName, strMap?.Render is { IsActive: true }));
-            return new MixerStateDto(Version, _map.BackendName, _map.Problems, channels, mic, master, s.ChatMix,
+            return new MixerStateDto(Version, _map.BackendName, _map.Problems, channels, mic, master, s.ChatMix, s.ChatMixLeft, s.ChatMixRight,
                 _outputs.Select(e => Dev(e, _defaultOutputId)!).ToList(), _inputs.Select(e => Dev(e, _defaultInputId)!).ToList(),
                 _engine.GetStatus(), _store.Path, _engine.Gains);
         }
@@ -242,7 +242,22 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
         s.DisplayNames[channel] = name.Length == 0 ? channel.ToString() : name;
     }
 
-    public void SetChatMix(double balance) => Mutate(s => s.ChatMix = double.IsFinite(balance) ? Math.Clamp(balance, -1, 1) : 0);
+    public void SetChatMix(double balance) => SetChatMix(balance, null, null);
+
+    /// <summary>
+    /// Sets the balance and/or the ChatMix pair. The pair must be two different app channels (game, chat, media, aux), else ArgumentException.
+    /// The engine ramps every gain change linearly across one audio buffer, so a new pair switches without clicks.
+    /// </summary>
+    public void SetChatMix(double? balance, ChannelId? left, ChannelId? right) => Mutate(s =>
+    {
+        var l = left ?? s.ChatMixLeft;
+        var r = right ?? s.ChatMixRight;
+        if (!MixerSettings.IsValidChatMixPair(l, r))
+            throw new ArgumentException("ChatMix needs two different channels from game, chat, media and aux.");
+        s.ChatMixLeft = l;
+        s.ChatMixRight = r;
+        if (balance is { } b) s.ChatMix = double.IsFinite(b) ? Math.Clamp(b, -1, 1) : 0;
+    });
 
     public void Rename(ChannelId channel, string name) => Mutate(s => SetName(s, channel, name ?? string.Empty));
 

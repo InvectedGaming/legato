@@ -123,11 +123,15 @@ public sealed record MasterMix(MixId Id, string Name, string DefaultName, bool R
 /// <summary>Both master sections.</summary>
 public sealed record Master(MasterMix Monitoring, MasterMix Streaming);
 
-/// <summary>ChatMix: Game/Chat balance of the monitoring mix (streaming is not affected).</summary>
-/// <param name="Balance">-1 = full Game (Game 100%, Chat silent), 0 = centre (both 100%), +1 = full Chat (Chat 100%, Game silent). Left is Game, right is Chat. The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.</param>
-/// <param name="GameLevel">Resulting Game level in the monitoring mix, 0..100 %.</param>
-/// <param name="ChatLevel">Resulting Chat level in the monitoring mix, 0..100 %.</param>
-public sealed record ChatMix(double Balance, double GameLevel, double ChatLevel);
+/// <summary>ChatMix: balance between two channels in the monitoring mix (streaming is not affected). The pair is selectable; the default is Game (left) and Chat (right).</summary>
+/// <param name="Balance">-1 = full left (left 100%, right silent), 0 = centre (both 100%), +1 = full right (right 100%, left silent). The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.</param>
+/// <param name="Left">Channel at the left end of the slider: game, chat, media or aux.</param>
+/// <param name="Right">Channel at the right end of the slider: game, chat, media or aux, never equal to left.</param>
+/// <param name="LeftLevel">ChatMix level of the left channel in the monitoring mix, 0..100 %.</param>
+/// <param name="RightLevel">ChatMix level of the right channel in the monitoring mix, 0..100 %.</param>
+/// <param name="GameLevel">ChatMix level of Game, 0..100 %. 100 when Game is not in the pair.</param>
+/// <param name="ChatLevel">ChatMix level of Chat, 0..100 %. 100 when Chat is not in the pair.</param>
+public sealed record ChatMix(double Balance, ApiChannelId Left, ApiChannelId Right, double LeftLevel, double RightLevel, double GameLevel, double ChatLevel);
 
 /// <summary>Real devices available to the mixer.</summary>
 /// <param name="Outputs">Monitoring output candidates (render), sorted by name.</param>
@@ -265,9 +269,11 @@ public sealed record MasterMixUpdate([property: MaxLength(40)] string? Name, [pr
 /// <summary>Partial master update (PATCH).</summary>
 public sealed record MasterUpdate(MasterMixUpdate? Monitoring, MasterMixUpdate? Streaming) : IApiRequest;
 
-/// <summary>New ChatMix balance (PUT).</summary>
-/// <param name="Balance">-1 (full Game, Chat silent) .. 0 (centre, both 100%) .. +1 (full Chat, Game silent). Left is Game, right is Chat.</param>
-public sealed record ChatMixUpdate([property: Required, Range(-1, 1)] double? Balance) : IApiRequest;
+/// <summary>ChatMix update (PUT). Send balance, left, right, or any combination (at least one). Omitted or null values do not change.</summary>
+/// <param name="Balance">-1 (full left, right silent) .. 0 (centre, both 100%) .. +1 (full right, left silent).</param>
+/// <param name="Left">New left channel: game, chat, media or aux (limits.routableChannelIds). Must differ from right.</param>
+/// <param name="Right">New right channel: game, chat, media or aux. Must differ from left.</param>
+public sealed record ChatMixUpdate([property: Range(-1, 1)] double? Balance, ApiChannelId? Left, ApiChannelId? Right) : IApiRequest;
 
 /// <summary>Device selection (PUT).</summary>
 /// <param name="Id">Device id from GET /api/v1/devices.</param>

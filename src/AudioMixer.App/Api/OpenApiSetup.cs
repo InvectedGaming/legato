@@ -10,6 +10,7 @@ namespace AudioMixer.App.Api;
 public static class OpenApiSetup
 {
     public const string DocumentName = "v1";
+    public const string SecurityScheme = "bearerAuth";
 
     public static void AddApiDocs(this IServiceCollection services)
     {
@@ -20,7 +21,7 @@ public static class OpenApiSetup
             {
                 Title = "audiomixer API",
                 Version = ApiMapper.ApiVersion,
-                Description = "Local control API for the audiomixer engine. Bound to 127.0.0.1 only. " +
+                Description = "Local control API for the audiomixer engine. Bound to 127.0.0.1 only. Every call except GET /version and GET /health needs the per-launch bearer token. " +
                               "Real-time updates: WebSocket at /api/v1/events (see docs/API.md and api/events.schema.json).",
             });
             var xml = Path.Combine(AppContext.BaseDirectory, Assembly.GetExecutingAssembly().GetName().Name + ".xml");
@@ -33,6 +34,14 @@ public static class OpenApiSetup
             c.SchemaFilter<ResponseRequiredSchemaFilter>();
             c.SchemaFilter<ProblemSchemaFilter>();
             c.OperationFilter<PathParameterFilter>();
+            c.AddSecurityDefinition(SecurityScheme, new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                Description = "Per-launch API token (256-bit, base64url). The app UI receives it inside index.html; tooling is given it with --token / AUDIOMIXER_TOKEN. " +
+                              "Not needed for GET /api/v1/version and GET /api/v1/health. The WebSocket takes it as the Sec-WebSocket-Protocol pair \"audiomixer.bearer, <token>\" (or this header).",
+            });
+            c.OperationFilter<AuthOperationFilter>();
             c.DocumentFilter<EventSchemasDocumentFilter>();
         });
     }
@@ -56,7 +65,7 @@ public static class OpenApiSetup
                 Type = "string",
                 Description = "Stable machine-readable error code.",
                 Enum = new[] { ProblemCodes.BadRequest, ProblemCodes.ValidationFailed, ProblemCodes.NotFound, ProblemCodes.MethodNotAllowed,
-                    ProblemCodes.Conflict, ProblemCodes.UnsupportedMediaType, ProblemCodes.Forbidden, ProblemCodes.Unavailable, ProblemCodes.Internal }
+                    ProblemCodes.Conflict, ProblemCodes.UnsupportedMediaType, ProblemCodes.Unauthorized, ProblemCodes.Forbidden, ProblemCodes.Unavailable, ProblemCodes.Internal }
                     .Select(c => (IOpenApiAny)new OpenApiString(c)).ToList(),
             },
             ["errors"] = new()
@@ -92,6 +101,26 @@ public static class OpenApiSetup
             if (schema.Properties is null || schema.Properties.Count == 0 || t.Namespace != typeof(State).Namespace) return;
             if (typeof(IApiRequest).IsAssignableFrom(t)) return;
             schema.Required = new SortedSet<string>(schema.Properties.Keys, StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Every operation needs the bearer token (and documents the 401) except the exempt ones: GET /version and GET /health.</summary>
+    private sealed class AuthOperationFilter : IOperationFilter
+    {
+        public void Apply(OpenApiOperation operation, OperationFilterContext context)
+        {
+            var path = "/" + (context.ApiDescription.RelativePath ?? string.Empty).Trim('/');
+            if (!ApiTokenMiddleware.IsProtected(path, context.ApiDescription.HttpMethod ?? "GET")) return;
+            operation.Security = new List<OpenApiSecurityRequirement>
+            {
+                new() { [new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = SecurityScheme } }] = new List<string>() },
+            };
+            var problem = context.SchemaGenerator.GenerateSchema(typeof(Microsoft.AspNetCore.Mvc.ProblemDetails), context.SchemaRepository);
+            operation.Responses["401"] = new OpenApiResponse
+            {
+                Description = "The API token is missing or wrong (code unauthorized).",
+                Content = { ["application/problem+json"] = new OpenApiMediaType { Schema = problem } },
+            };
         }
     }
 

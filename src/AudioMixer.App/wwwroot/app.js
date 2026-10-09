@@ -9,6 +9,10 @@ let info = null;         // GET /api/v1/version
 let interacting = false; // true while a slider is dragged or a name is edited: skip re-renders
 let pendingRender = false;
 
+// Per-launch API token, injected by the server into this page (same-origin loads only). Sent explicitly with every call.
+const token = document.querySelector('meta[name="audiomixer-token"]')?.content || '';
+const authHeaders = () => (token ? { Authorization: 'Bearer ' + token } : {});
+
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDb = (db) => (db === null || db === undefined ? '-inf dB' : `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`);
@@ -19,7 +23,7 @@ async function api(method, path, body) {
   try {
     const r = await fetch('/api/v1' + path, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers: { ...authHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await r.json().catch(() => null);
@@ -126,9 +130,15 @@ function render() {
   }).join('');
 
   // ChatMix
-  const name = (id) => s.channels.find((c) => c.id === id)?.name ?? id;
-  $('#cm-game').textContent = `${name('game')} ${s.chatMix.gameLevel}%`;
-  $('#cm-chat').textContent = `${s.chatMix.chatLevel}% ${name('chat')}`;
+  const pairOptions = (selected) => info.limits.routableChannelIds.map((id) => {
+    const n = s.channels.find((c) => c.id === id)?.name ?? id;
+    return `<option value="${esc(id)}"${id === selected ? ' selected' : ''}>${esc(n)}</option>`;
+  }).join('');
+  for (const [sel, id] of [['#cm-left', s.chatMix.left], ['#cm-right', s.chatMix.right]]) {
+    if (document.activeElement !== $(sel)) $(sel).innerHTML = pairOptions(id);
+  }
+  $('#cm-left-level').textContent = `${s.chatMix.leftLevel}%`;
+  $('#cm-right-level').textContent = `${s.chatMix.rightLevel}%`;
   const cm = $('#chatmix');
   cm.min = info.limits.chatMixMin; cm.max = info.limits.chatMixMax;
   if (document.activeElement !== cm) cm.value = s.chatMix.balance;
@@ -189,7 +199,9 @@ document.addEventListener('input', (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target;
-  if (t.id === 'output-select') api('PUT', '/devices/output', { id: t.value });
+  if (t.id === 'cm-left') api('PUT', '/chatmix', { left: t.value }).then(() => t.blur());
+  else if (t.id === 'cm-right') api('PUT', '/chatmix', { right: t.value }).then(() => t.blur());
+  else if (t.id === 'output-select') api('PUT', '/devices/output', { id: t.value });
   else if (t.id === 'mic-select') api('PUT', '/devices/input', { id: t.value });
   else if (t.matches('select.app-channel')) {
     const pid = t.dataset.pid;
@@ -253,7 +265,8 @@ function apply(e) {
 }
 
 function connect() {
-  const ws = new WebSocket(`ws://${location.host}/api/v1/events`);
+  // Browsers cannot set headers on a WebSocket: the token travels as the subprotocol pair "audiomixer.bearer, <token>".
+  const ws = new WebSocket(`ws://${location.host}/api/v1/events`, ['audiomixer.bearer', token]);
   const conn = $('#conn');
   ws.onopen = () => { conn.textContent = 'connected'; conn.className = 'pill ok'; };
   ws.onclose = () => {

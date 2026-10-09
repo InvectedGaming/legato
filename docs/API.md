@@ -13,6 +13,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 - [Concepts](#concepts)
 - [Conventions](#conventions)
 - [Security](#security)
+- [Authentication](#authentication)
 - [Endpoints](#endpoints)
 - [Events (WebSocket)](#events-websocket)
 - [Data types](#data-types)
@@ -30,7 +31,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 | **Fader** | `volume` is 0..100, `muted` is true or false. The taper is square-law: 100 = 0 dB, 50 = -12 dB, 0 = silence. `gainDb` is the dB value at that position, for display. |
 | **Main** | Only the mic has a main fader. It sets what the virtual mic sends to apps such as Discord. Muting it mutes the mic in every mix. |
 | **Master** | One master fader for each mix. Only the streaming mix can be renamed. |
-| **ChatMix** | `balance` -1..+1 sets the Game/Chat balance in the **monitoring** mix only. Left is Game, right is Chat. -1 = Game 100%, Chat silent (exactly 0). 0 = both 100% (no attenuation). +1 = Chat 100%, Game silent. Between the centre and an end, the side you move away from stays at 100% and the other side fades linearly in amplitude (`1 - |balance|`) to exactly 0. `gameLevel` and `chatLevel` are these amplitudes in percent. |
+| **ChatMix** | A balance between two channels, the **pair** (`left` and `right`), in the **monitoring** mix only. The default pair is Game (left) and Chat (right). `balance` -1..+1: -1 = left channel 100%, right silent (exactly 0). 0 = both 100% (no attenuation). +1 = right 100%, left silent. Between the centre and an end, the side you move away from stays at 100% and the other side fades linearly in amplitude (`1 - |balance|`) to exactly 0. `leftLevel` and `rightLevel` are these amplitudes in percent. Channels outside the pair are not affected. |
 | **Effective gain** | `channel.effective` is the total gain from a channel to each mix output. It includes mute, ChatMix, the mic main fader and the master fader. `null` means silent. |
 | **Devices** | Real Windows devices: monitoring outputs and microphones. Virtual-cable endpoints are never listed, because using them would cause feedback loops. |
 | **Sessions** | Apps that have audio sessions. You can route an app to a playback channel. Windows stores this setting for each app, and it stays after the mixer closes. |
@@ -53,14 +54,40 @@ Tests generate both spec files from the code and fail if the committed copies di
 - The server listens on `127.0.0.1` only.
 - The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`. This blocks DNS rebinding. If the browser sends an `Origin` header, it must be the server's own origin. Both checks apply to every route, including the WebSocket. Any other request gets 403 `forbidden`.
 - A frontend must be served by the mixer itself (from `wwwroot`) or use a non-browser client. Non-browser clients send no `Origin` header. The server does not support CORS.
-- There is no authentication. Any local process can call the API.
+- Every call except `GET /version` and `GET /health` needs the per-launch API token. See [Authentication](#authentication).
+
+## Authentication
+
+On every start the app generates a random API token: 256 bits from the operating system's cryptographic random generator, encoded as 43 base64url characters. It lives only in memory, so a restart invalidates it.
+
+**What needs it.** Every `/api/v1` request and the WebSocket, except `GET /api/v1/version` and `GET /api/v1/health`. Those two stay open so that tooling can find the app and check that it is alive without any secret. They reveal no state. The spec (`/openapi.json`) and the event schema need the token like everything else.
+
+**REST.** Send `Authorization: Bearer <token>`. The scheme name is case-insensitive. A token in the query string is not accepted, because URLs end up in logs.
+
+**WebSocket.** Browsers cannot set headers on a WebSocket, so the token travels in the `Sec-WebSocket-Protocol` header as a pair of subprotocols: `audiomixer.bearer, <token>`. In a browser: `new WebSocket(url, ["audiomixer.bearer", token])`. The server answers with the subprotocol `audiomixer.bearer` only and never echoes the token. Non-browser clients may send `Authorization: Bearer <token>` on the upgrade request instead. There is no query-string option.
+
+**Failure.** A missing or wrong token returns `401` with `application/problem+json`, code `unauthorized`, and `WWW-Authenticate: Bearer`. For the WebSocket this is an HTTP 401 on the handshake, so the connection never opens. The check runs after the Host and Origin checks and before routing and validation, so an unauthenticated caller learns nothing about which paths exist. The token is compared in constant time.
+
+**How the app's own UI gets the token.** When the server sends `index.html` it writes the token into `<meta name="audiomixer-token" content="...">`. The page script reads it and sends it explicitly with every call. Why this and not a cookie:
+- A cookie is sent automatically with every request to `127.0.0.1`, whatever the port, and `SameSite` treats all ports on one host as the same site. Another local web server's page could then drive the mixer with the user's own cookie. A token that the page must read and attach has no such ambient authority.
+- Another origin cannot read the page. Cross-origin reads are blocked (the server sends no CORS headers), the Host and Origin checks reject foreign origins, and the page is sent with `Cache-Control: no-store`, `X-Frame-Options: DENY` and `frame-ancestors 'none'`. If a browser marks the load as cross-site (`Sec-Fetch-Site: cross-site` or `same-site`), the server sends the page with an empty token.
+- Other static files (`app.js`, `style.css`) never contain the token.
+
+**What this does not do.** It does not protect against a hostile process running as the same Windows user: that process can fetch `/` and read the token, as it could read the app's memory. The token stops web pages and other cross-origin or blind local callers, and it makes the API unusable without a deliberate step.
+
+**Tooling and dev.** A tool that is not served by the app needs the token. Start the app with `--token <value>` (or `AUDIOMIXER_TOKEN`) so that you know it. The value must be 16 to 200 characters from `A-Z a-z 0-9 - _`; anything else stops the app at start-up. The log shows only the first four characters and the length, never the full token. Without an override the log says the token is random for this launch.
+
+```http
+GET /api/v1/state
+Authorization: Bearer <token>
+```
 
 ## Endpoints
 
 | Method | Path | Body | Returns | Errors |
 |---|---|---|---|---|
-| GET | `/version` | | `VersionInfo` | |
-| GET | `/health` | | `Health` (always 200; read `status`) | |
+| GET | `/version` | | `VersionInfo`. No token needed. | |
+| GET | `/health` | | `Health` (always 200, even when the engine is down; read `status`). No token needed. | |
 | GET | `/state` | | `State` (everything) | |
 | GET | `/engine` | | `EngineStatus` | |
 | GET | `/channels` | | `Channel[]` | |
@@ -69,7 +96,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 | GET | `/master` | | `Master` | |
 | PATCH | `/master` | `MasterUpdate` | `Master` | 400 |
 | GET | `/chatmix` | | `ChatMix` | |
-| PUT | `/chatmix` | `{ "balance": -1..1 }` | `ChatMix` | 400 |
+| PUT | `/chatmix` | `{ "balance"?: -1..1, "left"?: id, "right"?: id }` (at least one) | `ChatMix` | 400 |
 | GET | `/devices` | | `Devices` | |
 | PUT | `/devices/output` | `{ "id": "<device id>" }` | `Devices` | 400, 404 |
 | PUT | `/devices/input` | `{ "id": "<device id>" }` | `Devices` | 400, 404 |
@@ -83,7 +110,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 | PUT | `/settings` | `{ "document": { ... } }` | `SettingsInfo` | 400 |
 | GET | `/openapi.json` | | OpenAPI document | |
 | GET | `/events.schema.json` | | JSON Schema of the events | |
-| WS | `/events` | | event stream | 400 if not a WebSocket upgrade, 403 |
+| WS | `/events` | | event stream | 400 if not a WebSocket upgrade, 401, 403 |
 
 ### Channels
 
@@ -125,7 +152,20 @@ Renaming `monitoring` returns 400.
 PUT /api/v1/chatmix
 { "balance": 0.5 }
 ```
-returns `{ "balance": 0.5, "gameLevel": 50, "chatLevel": 100 }`.
+returns `{ "balance": 0.5, "left": "game", "right": "chat", "leftLevel": 50, "rightLevel": 100, "gameLevel": 50, "chatLevel": 100 }`.
+
+The body may carry `balance`, `left`, `right`, or any combination, but at least one. Values you leave out do not change. One request applies all of them together.
+
+```http
+PUT /api/v1/chatmix
+{ "left": "chat", "right": "media", "balance": 0.5 }
+```
+
+- `left` and `right` must be two different channels from `limits.routableChannelIds` (game, chat, media, aux). `mic` returns 400 `validation_failed`, and so does an equal pair. The check uses the current value for a side you leave out, so `{ "left": "chat" }` fails while `right` is still `chat`. An unknown id such as `stream` returns 400 `bad_request`.
+- The pair is saved in the settings and restored at start. Settings files from before this feature get the default pair, game and chat. An invalid pair in a file is replaced by the default.
+- Changing the pair takes effect at once. The engine ramps every gain change linearly across one audio buffer (about 10 ms), so a channel that enters or leaves the pair does not click.
+- `gameLevel` and `chatLevel` are the ChatMix levels of those two channels (100 when the channel is not in the pair). They keep their old meaning for clients that only know Game and Chat. New clients should use `left`, `right`, `leftLevel` and `rightLevel`.
+- The streaming mix is never affected.
 
 ### Devices
 
@@ -144,7 +184,12 @@ returns `{ "balance": 0.5, "gameLevel": 50, "chatLevel": 100 }`.
 
 `playingOn` lists the devices where the app has sessions now.
 
-The server reads sessions again every 2 s and on every sessions request.
+The server reads Windows sessions (a slow call) only when someone needs them:
+- every 2 s **while at least one WebSocket client is connected**, and the timer stops when the last client disconnects;
+- once, on every request to `GET /state`, `GET /sessions`, `GET /sessions/{pid}` and the route calls;
+- once, when a WebSocket connects, so its snapshot is current.
+
+With no client connected the server does not poll, so `sessions` in other responses (such as `/channels`) can be out of date until one of those calls runs.
 
 Errors:
 - 409 `conflict`: the channel's cable is not mapped.
@@ -161,11 +206,13 @@ Errors:
 - `degraded`: audio flows, but there is a problem (see `problems`).
 - `down`: no output stream is running.
 
+`GET /health` always returns HTTP 200 with a body, also when the status is `down`. A UI needs that body to show what is wrong, and a load balancer style check that wants a failing code can test `status` itself. It needs no token. Only an unreachable server gives a non-200 result.
+
 `EngineStream.driftPpm` is the clock-drift correction of a render stream, in parts per million.
 
 ## Events (WebSocket)
 
-Connect to `ws://127.0.0.1:<port>/api/v1/events`. Add `?meters=false` if you do not want meter frames. The server sends text frames, each one a single JSON object:
+Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authentication](#authentication)): subprotocols `audiomixer.bearer, <token>` in a browser, or the `Authorization` header elsewhere. Add `?meters=false` if you do not want meter frames. The server sends text frames, each one a single JSON object:
 
 ```json
 { "type": "channel.updated", "version": 42, "data": { ...Channel... } }
@@ -176,7 +223,7 @@ Connect to `ws://127.0.0.1:<port>/api/v1/events`. Add `?meters=false` if you do 
 | `snapshot` | `State` | the current version. Always the first frame. |
 | `channel.updated` | `Channel` | +1. Replace the channel with the same `id`. |
 | `master.updated` | `Master` | +1 |
-| `chatmix.updated` | `ChatMix` | +1 |
+| `chatmix.updated` | `ChatMix` (includes `left` and `right`) | +1 |
 | `devices.changed` | `Devices` | +1 |
 | `sessions.changed` | `AppSession[]` | +1 |
 | `engine.status` | `EngineStatus` | +1. Sent at most about once per second. |
@@ -208,7 +255,7 @@ The OpenAPI document is the source of truth for each property. In short:
 - `Fader`: `{ volume, muted, gainDb }`
 - `Master`: `{ monitoring: MasterMix, streaming: MasterMix }`
 - `MasterMix`: `{ id, name, defaultName, renameable, fader, outputDevice: Device|null, virtualDevice: VirtualDevice|null }`
-- `ChatMix`: `{ balance, gameLevel, chatLevel }`
+- `ChatMix`: `{ balance, left, right, leftLevel, rightLevel, gameLevel, chatLevel }`
 - `Devices`: `{ outputs: Device[], inputs: Device[], selectedOutputId, selectedInputId }`
 - `Device`: `{ id, name, isWindowsDefault, selected }`
 - `AppSession`: `{ pid, processName, displayName, active, route, channel, pinnedDevice, playingOn: { name, channel }[] }`
@@ -234,6 +281,7 @@ Use `code` in your code. It is stable. Do not depend on `title` or `detail`, whi
 |---|---|---|
 | `validation_failed` | 400 | A field is out of range or missing, or a combination is not allowed. `errors` maps each field path to its messages. |
 | `bad_request` | 400 | Malformed JSON, a wrong type, an unknown property, an unknown enum value, or a malformed path value. |
+| `unauthorized` | 401 | The API token is missing or wrong. See [Authentication](#authentication). |
 | `forbidden` | 403 | The Host or Origin check failed. |
 | `not_found` | 404 | Unknown channel, session, device or route. |
 | `method_not_allowed` | 405 | The HTTP method is not supported on that path. |
@@ -244,6 +292,7 @@ Use `code` in your code. It is stable. Do not depend on `title` or `detail`, whi
 
 ## Building a frontend
 
+0. Get the API token. The app's own page receives it in `<meta name="audiomixer-token">`; any other client is given it with `--token`. Send it with every call, see [Authentication](#authentication).
 1. Call `GET /api/v1/version`. Read `capabilities` to decide which features to show. Read `limits` for slider ranges, the name length and the id lists. Do not hardcode them.
 2. Open the WebSocket `/api/v1/events`. Store `snapshot.data` as your state. Apply each delta by replacing its section, and check the version each time. Render from the state.
 3. For commands, call the REST endpoints. You can update the UI immediately (optimistic update). The matching event arrives quickly and is the final value. A response also returns the updated resource.
@@ -256,10 +305,11 @@ With the TypeScript client (`clients/ts`):
 ```ts
 import { createMixerApi, MixerEvents } from "@audiomixer/client";
 
-const api = createMixerApi();                  // page origin by default
+const api = createMixerApi();                  // page origin and the token from the page's meta tag by default
+// outside the app's page: createMixerApi({ baseUrl: "http://127.0.0.1:47800", token })
 const { data: info } = await api.GET("/api/v1/version");
 
-const events = new MixerEvents().start();      // snapshot + deltas + gap detection + reconnect
+const events = new MixerEvents().start();      // snapshot + deltas + gap detection + reconnect (sends the token as subprotocols)
 events.onState((state) => render(state));
 events.on("meters", (e) => drawMeters(e.data));
 
@@ -271,7 +321,7 @@ await api.PATCH("/api/v1/channels/{channelId}", {
 
 Plain JavaScript works too. The test UI in `src/AudioMixer.App/wwwroot/app.js` is a complete example in about 300 lines.
 
-For UI development next to a running mixer, start a second instance with `--no-audio --port 47801 --settings <scratch.json>`. It reads the real devices and sessions but opens no audio streams. It also does not write to your real settings.
+For UI development next to a running mixer, start a second instance with `--no-audio --port 47801 --settings <scratch.json>`. It reads the real devices and sessions but opens no audio streams. It also does not write to your real settings. Pass `--token <value>` to know its token.
 
 ## Extension points
 

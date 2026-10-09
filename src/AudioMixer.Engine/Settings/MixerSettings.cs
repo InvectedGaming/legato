@@ -64,6 +64,14 @@ public sealed class MixerSettings
     /// <summary>-1 = full Game, 0 = balanced (both 100%), +1 = full Chat. Affects monitoring only.</summary>
     public double ChatMix { get; set; }
 
+    /// <summary>ChatMix channel pair. Balance -1 = left 100% and right silent, +1 = the reverse. Old files without these fields get Game/Chat.</summary>
+    public ChannelId ChatMixLeft { get; set; } = ChannelId.Game;
+    public ChannelId ChatMixRight { get; set; } = ChannelId.Chat;
+
+    /// <summary>A valid ChatMix pair: two different app channels (Mic and Stream cannot be in the pair).</summary>
+    public static bool IsValidChatMixPair(ChannelId left, ChannelId right) =>
+        left != right && Model.Channels.IsAppChannel(left) && Model.Channels.IsAppChannel(right);
+
     /// <summary>Process name (lower-case, no .exe) to the channel the user assigned it to. Informational; Windows stores the real routing.</summary>
     public Dictionary<string, ChannelId> AppAssignments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -103,6 +111,7 @@ public sealed class MixerSettings
         Mic.Stream ??= new FaderSettings();
         AppAssignments = new Dictionary<string, ChannelId>(AppAssignments ?? new(), StringComparer.OrdinalIgnoreCase);
         ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
+        if (!IsValidChatMixPair(ChatMixLeft, ChatMixRight)) { ChatMixLeft = ChannelId.Game; ChatMixRight = ChannelId.Chat; }
         foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;
         Version = CurrentVersion;
     }

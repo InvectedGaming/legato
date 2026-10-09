@@ -29,6 +29,7 @@ Options (command line, environment variable, or the `AudioMixer` section in `app
 | `--settings path.json` | `AUDIOMIXER_SETTINGS` | Use another settings file. |
 | `--no-browser` | `AUDIOMIXER_NO_BROWSER=1` | Do not open the browser. |
 | `--no-audio` | `AUDIOMIXER_NO_AUDIO=1` | Open no audio streams. Devices and sessions are still read. Use this for UI work next to a running mixer. |
+| `--token T` | `AUDIOMIXER_TOKEN` | Use `T` as the API token instead of a random one (16-200 characters from `A-Z a-z 0-9 - _`). For tools and dev. The log shows only its first 4 characters. |
 
 Settings are saved in `%APPDATA%\audiomixer\settings.json`.
 
@@ -44,8 +45,11 @@ Run the tests with `dotnet test`. If the app is running, its DLLs in `bin` are l
 
 The full guide is [docs/API.md](docs/API.md). It covers the concepts, every endpoint and event, errors, and how to build a frontend.
 
+- **Authentication**: every call except `GET /api/v1/version` and `GET /api/v1/health` needs the per-launch API token (`Authorization: Bearer <token>`; for the WebSocket, the subprotocols `audiomixer.bearer, <token>`). The app's own page gets the token injected into `index.html`. See "Authentication" in [docs/API.md](docs/API.md).
 - REST under `/api/v1`, for example `GET /api/v1/state` and `PATCH /api/v1/channels/game`. Errors are RFC 7807 `application/problem+json`.
 - WebSocket `/api/v1/events`: one snapshot when you connect, then typed delta events with a version number that only goes up, and level meters at 25 Hz.
+- `GET /api/v1/health` always answers 200 with a `status` (`ok`, `degraded`, `down`), so a UI can show a down engine.
+- App sessions are read every 2 s only while a WebSocket client is connected.
 - `GET /api/v1/version` lists capability flags, so a UI can detect features such as EQ when they are added.
 - Spec: `GET /api/v1/openapi.json` (committed copy: `api/openapi.json`). Events: `api/events.schema.json`.
 - After a contract change, run `powershell -ExecutionPolicy Bypass -File scripts\regen-api.ps1`.
@@ -73,7 +77,7 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 
 - **Monitoring** goes to your headphones (default: Arctis Nova 7 headphones). It mixes each channel's Monitor fader, the ChatMix balance, and mic sidetone (off by default). The master Monitor fader sets the overall level.
 - **Streaming** goes to Line 6. It mixes each channel's Stream fader and the mic's Stream fader. The master Stream fader sets the overall level.
-- **ChatMix** affects monitoring only. In the centre, Game and Chat are both at 100%. Left end = Game 100% and Chat silent; right end = Chat 100% and Game silent. The side you move away from stays at 100% and the other fades linearly (in amplitude) to zero.
+- **ChatMix** affects monitoring only. You pick the two channels (the pair, Game and Chat by default; for example Chat and Media) with the two drop-downs at the ends of the slider. In the centre, both are at 100%. Left end = left channel 100% and right silent; right end = right channel 100% and left silent. The side you move away from stays at 100% and the other fades linearly (in amplitude) to zero. Channels outside the pair are not affected. Changing the pair applies at once without clicks.
 - The Mic "Mic" fader and mute control what Line 5 receives. Muting the mic also mutes it in the sidetone and streaming mixes.
 
 ## Set up Discord, OBS and games

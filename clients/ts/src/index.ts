@@ -30,10 +30,28 @@ export type EventOf<T extends ServerEventType> = Extract<ServerEvent, { type: T 
 
 export type MixerApi = Client<paths>;
 
-/** REST client. baseUrl defaults to the page origin (same-origin is required by the server when called from a browser). */
-export function createMixerApi(baseUrl: string = globalThis.location?.origin ?? "http://127.0.0.1:47800"): MixerApi {
-  return createClient<paths>({ baseUrl });
+/**
+ * The API token that the mixer injected into the served page (`<meta name="audiomixer-token">`), or undefined outside
+ * that page. Non-browser callers pass the token they were given (--token / AUDIOMIXER_TOKEN) explicitly.
+ */
+export function pageToken(): string | undefined {
+  const content = globalThis.document?.querySelector?.('meta[name="audiomixer-token"]')?.getAttribute("content");
+  return content || undefined;
 }
 
-export { MixerEvents, applyEvent } from "./events";
+export interface MixerApiOptions {
+  /** Defaults to the page origin (same-origin is required by the server when called from a browser). */
+  baseUrl?: string;
+  /** Per-launch API token. Defaults to the token injected into the page. Sent as `Authorization: Bearer <token>`. */
+  token?: string;
+}
+
+/** REST client. Every call except /version and /health needs the token; a missing or wrong one returns 401 (code `unauthorized`). */
+export function createMixerApi(options: MixerApiOptions = {}): MixerApi {
+  const baseUrl = options.baseUrl ?? globalThis.location?.origin ?? "http://127.0.0.1:47800";
+  const token = options.token ?? pageToken();
+  return createClient<paths>({ baseUrl, headers: token ? { Authorization: `Bearer ${token}` } : undefined });
+}
+
+export { MixerEvents, applyEvent, WS_TOKEN_PROTOCOL } from "./events";
 export type { MixerEventsOptions, ConnectionState } from "./events";

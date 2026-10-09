@@ -375,45 +375,105 @@
       "required": [
         "balance",
         "chatLevel",
-        "gameLevel"
+        "gameLevel",
+        "left",
+        "leftLevel",
+        "right",
+        "rightLevel"
       ],
       "type": "object",
       "properties": {
         "balance": {
           "type": "number",
-          "description": "-1 = full Game (Game 100%, Chat silent), 0 = centre (both 100%), \u002B1 = full Chat (Chat 100%, Game silent). Left is Game, right is Chat. The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.",
+          "description": "-1 = full left (left 100%, right silent), 0 = centre (both 100%), \u002B1 = full right (right 100%, left silent). The side you move away from stays at 100%; the other fades linearly in amplitude to exactly 0 at the end.",
+          "format": "double"
+        },
+        "left": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ChannelId"
+            }
+          ],
+          "description": "Channel at the left end of the slider: game, chat, media or aux."
+        },
+        "right": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ChannelId"
+            }
+          ],
+          "description": "Channel at the right end of the slider: game, chat, media or aux, never equal to left."
+        },
+        "leftLevel": {
+          "type": "number",
+          "description": "ChatMix level of the left channel in the monitoring mix, 0..100 %.",
+          "format": "double"
+        },
+        "rightLevel": {
+          "type": "number",
+          "description": "ChatMix level of the right channel in the monitoring mix, 0..100 %.",
           "format": "double"
         },
         "gameLevel": {
           "type": "number",
-          "description": "Resulting Game level in the monitoring mix, 0..100 %.",
+          "description": "ChatMix level of Game, 0..100 %. 100 when Game is not in the pair.",
           "format": "double"
         },
         "chatLevel": {
           "type": "number",
-          "description": "Resulting Chat level in the monitoring mix, 0..100 %.",
+          "description": "ChatMix level of Chat, 0..100 %. 100 when Chat is not in the pair.",
           "format": "double"
         }
       },
       "additionalProperties": false,
-      "description": "ChatMix: Game/Chat balance of the monitoring mix (streaming is not affected)."
+      "description": "ChatMix: balance between two channels in the monitoring mix (streaming is not affected). The pair is selectable; the default is Game (left) and Chat (right)."
     },
     "ChatMixUpdate": {
-      "required": [
-        "balance"
-      ],
       "type": "object",
       "properties": {
         "balance": {
           "maximum": 1,
           "minimum": -1,
-          "type": "number",
-          "description": "-1 (full Game, Chat silent) .. 0 (centre, both 100%) .. \u002B1 (full Chat, Game silent). Left is Game, right is Chat.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "-1 (full left, right silent) .. 0 (centre, both 100%) .. \u002B1 (full right, left silent).",
           "format": "double"
+        },
+        "left": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ChannelId"
+                }
+              ],
+              "description": "New left channel: game, chat, media or aux (limits.routableChannelIds). Must differ from right."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ChannelId"
+                }
+              ],
+              "description": "New right channel: game, chat, media or aux. Must differ from left."
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
-      "description": "New ChatMix balance (PUT)."
+      "description": "ChatMix update (PUT). Send balance, left, right, or any combination (at least one). Omitted or null values do not change."
     },
     "ChatMixUpdatedEvent": {
       "required": [
@@ -1279,6 +1339,7 @@
             "method_not_allowed",
             "conflict",
             "unsupported_media_type",
+            "unauthorized",
             "forbidden",
             "unavailable",
             "internal_error"

@@ -14,11 +14,16 @@ public sealed class MixerHostOptions
     public bool OpenBrowser { get; set; } = true;
     /// <summary>When false, no audio streams are opened (devices and sessions are still read). For UI work next to a running mixer.</summary>
     public bool Audio { get; set; } = true;
+    /// <summary>Dev override for the per-launch API token (--token / AUDIOMIXER_TOKEN). Null = generate a random one. Never logged in full.</summary>
+    public string? Token { get; set; }
+    /// <summary>Interval of the app-session poll while a WebSocket client is connected (ms). Default 2000.</summary>
+    public int SessionPollMs { get; set; } = 2000;
 
     public static readonly Dictionary<string, string> SwitchMappings = new()
     {
         ["--port"] = "AudioMixer:Port",
         ["--settings"] = "AudioMixer:SettingsPath",
+        ["--token"] = "AudioMixer:Token",
     };
 
     /// <summary>--no-browser is a bare flag; the configuration parser needs key=value.</summary>
@@ -35,6 +40,7 @@ public sealed class MixerHostOptions
         var d = new Dictionary<string, string?>();
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_PORT") is { Length: > 0 } p) d["AudioMixer:Port"] = p;
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_SETTINGS") is { Length: > 0 } s) d["AudioMixer:SettingsPath"] = s;
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_TOKEN") is { Length: > 0 } tk) d["AudioMixer:Token"] = tk;
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_BROWSER") is { Length: > 0 } nb && nb != "0") d["AudioMixer:OpenBrowser"] = "false";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_AUDIO") is { Length: > 0 } na && na != "0") d["AudioMixer:Audio"] = "false";
         return d;

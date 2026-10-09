@@ -22,28 +22,28 @@ public static class MixMath
     public static double GainToDb(float gain) => gain <= 0 ? double.NegativeInfinity : 20 * Math.Log10(gain);
 
     /// <summary>
-    /// ChatMix balance. -1 = full Game (chat exactly 0), 0 = both at 100%, +1 = full Chat (game exactly 0).
-    /// Moving towards Game attenuates Chat as 1 - |balance| (linear amplitude, exactly 0 at the end), and vice versa;
-    /// the favoured side stays at 100%.
+    /// ChatMix balance for a (left, right) pair; the default pair is (Game, Chat). -1 = full left (right exactly 0),
+    /// 0 = both at 100%, +1 = full right (left exactly 0). Moving towards the left attenuates the right as 1 - |balance|
+    /// (linear amplitude, exactly 0 at the end), and vice versa; the favoured side stays at 100%.
     /// </summary>
-    public static (float game, float chat) ChatMix(double balance)
+    public static (float left, float right) ChatMix(double balance)
     {
         if (!double.IsFinite(balance)) balance = 0;
         balance = Math.Clamp(balance, -1, 1);
-        var game = balance > 0 ? 1 - balance : 1;
-        var chat = balance < 0 ? 1 + balance : 1;
-        return ((float)game, (float)chat);
+        var left = balance > 0 ? 1 - balance : 1;
+        var right = balance < 0 ? 1 + balance : 1;
+        return ((float)left, (float)right);
     }
 
     public static GainTable Compute(MixerSettings s)
     {
         var mon = new float[GainTable.SourceCount];
         var str = new float[GainTable.SourceCount];
-        var (cmGame, cmChat) = ChatMix(s.ChatMix);
+        var (cmLeft, cmRight) = ChatMix(s.ChatMix);
         foreach (var ch in Channels.AppChannels)
         {
             var c = s.Channel(ch);
-            var cm = ch switch { ChannelId.Game => cmGame, ChannelId.Chat => cmChat, _ => 1f };
+            var cm = ch == s.ChatMixLeft ? cmLeft : ch == s.ChatMixRight ? cmRight : 1f; // channels outside the pair are unaffected
             mon[(int)ch] = FaderToGain(c.Monitor) * cm;
             str[(int)ch] = FaderToGain(c.Stream);
         }

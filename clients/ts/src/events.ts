@@ -1,10 +1,16 @@
+import { pageToken } from "./index";
 import type { EventOf, ServerEvent, ServerEventType, State } from "./index";
+
+/** Marker subprotocol: the token is sent as the pair [WS_TOKEN_PROTOCOL, token] in Sec-WebSocket-Protocol. */
+export const WS_TOKEN_PROTOCOL = "audiomixer.bearer";
 
 export type ConnectionState = "connecting" | "open" | "closed";
 
 export interface MixerEventsOptions {
   /** ws:// or wss:// URL of /api/v1/events. Defaults to the page origin. */
   url?: string;
+  /** Per-launch API token. Defaults to the token injected into the page. Sent as WebSocket subprotocols (browsers cannot set headers). */
+  token?: string;
   /** Receive meter frames (default true). */
   meters?: boolean;
   /** Delay before reconnecting after a close, in ms (default 1500). */
@@ -60,6 +66,7 @@ export class MixerEvents {
     const defaultUrl = loc ? `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/api/v1/events` : "ws://127.0.0.1:47800/api/v1/events";
     this.opts = {
       url: options.url ?? defaultUrl,
+      token: options.token ?? pageToken() ?? "",
       meters: options.meters ?? true,
       reconnectDelayMs: options.reconnectDelayMs ?? 1500,
       WebSocketImpl: options.WebSocketImpl,
@@ -103,7 +110,7 @@ export class MixerEvents {
     const Impl = this.opts.WebSocketImpl ?? globalThis.WebSocket;
     const url = this.opts.meters ? this.opts.url : `${this.opts.url}?meters=false`;
     this.setConnection("connecting");
-    const ws = new Impl(url);
+    const ws = this.opts.token ? new Impl(url, [WS_TOKEN_PROTOCOL, this.opts.token]) : new Impl(url);
     this.ws = ws;
     ws.onopen = () => this.setConnection("open");
     ws.onclose = () => {
