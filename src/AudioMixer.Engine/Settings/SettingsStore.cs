@@ -66,4 +66,11 @@ public sealed class SettingsStore
     }
 
     public static MixerSettings DeepClone(MixerSettings s) => Deserialize(Serialize(s));
+
+    public static MicProcessingSettings DeepClone(MicProcessingSettings s)
+    {
+        var copy = JsonSerializer.Deserialize<MicProcessingSettings>(JsonSerializer.Serialize(s, JsonOptions), JsonOptions) ?? new MicProcessingSettings();
+        copy.Normalize();
+        return copy;
+    }
 }

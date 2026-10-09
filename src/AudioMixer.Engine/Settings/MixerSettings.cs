@@ -44,11 +44,15 @@ public sealed class MicSettings
     public FaderSettings Monitor { get; set; } = new() { Volume = 50, Muted = true };
     /// <summary>Mic into the streaming mix.</summary>
     public FaderSettings Stream { get; set; } = new();
+    /// <summary>Mic processing chain (gain, high-pass, noise suppression, gate, compressor, limiter). Added in settings version 2;
+    /// older files get the defaults with processing off.</summary>
+    public MicProcessingSettings Processing { get; set; } = new();
 }
 
 public sealed class MixerSettings
 {
-    public const int CurrentVersion = 1;
+    /// <summary>1 = original; 2 = adds mic.processing (older files are migrated by <see cref="Normalize"/>: processing defaults, off).</summary>
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -109,6 +113,8 @@ public sealed class MixerSettings
         Mic.Main ??= new FaderSettings();
         Mic.Monitor ??= new FaderSettings { Volume = 50, Muted = true };
         Mic.Stream ??= new FaderSettings();
+        Mic.Processing ??= new MicProcessingSettings();
+        Mic.Processing.Normalize();
         AppAssignments = new Dictionary<string, ChannelId>(AppAssignments ?? new(), StringComparer.OrdinalIgnoreCase);
         ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
         if (!IsValidChatMixPair(ChatMixLeft, ChatMixRight)) { ChatMixLeft = ChannelId.Game; ChatMixRight = ChannelId.Chat; }

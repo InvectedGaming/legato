@@ -46,6 +46,22 @@
       </table>
     </section>
 
+    <section class="panel hidden" id="mic-panel">
+      <div class="panel-head">
+        <h2>Mic processing</h2>
+        <label><input type="checkbox" id="mic-enabled"> Processing on</label>
+        <button id="mic-reset">Reset stages</button>
+      </div>
+      <div class="mic-meters">
+        <span>In</span><div class="meter"><div id="meter-mp-input"></div></div>
+        <span>Out</span><div class="meter"><div id="meter-mp-output"></div></div>
+        <span id="mp-gate" class="pill">gate</span>
+        <span class="small">gate <b id="mp-gate-gr">0</b> dB, comp <b id="mp-comp-gr">0</b> dB, lim <b id="mp-lim-gr">0</b> dB, voice <b id="mp-vad">-</b></span>
+      </div>
+      <p class="muted small" id="mic-status"></p>
+      <div id="mic-stages" class="mic-stages"></div>
+    </section>
+
     <section class="panel">
       <h2>EQ / presets</h2>
       <p class="muted" id="eq-note"></p>

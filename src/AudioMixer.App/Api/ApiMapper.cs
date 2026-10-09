@@ -141,18 +141,19 @@ public static class ApiMapper
     {
         double S(ChannelId c) => m.Sources.TryGetValue(c, out var v) ? MeterScale.ToLevel(v) : 0;
         return new Meters(S(ChannelId.Game), S(ChannelId.Chat), S(ChannelId.Media), S(ChannelId.Aux), S(ChannelId.Mic),
-            MeterScale.ToLevel(m.MicOut), MeterScale.ToLevel(m.Monitor), MeterScale.ToLevel(m.Stream));
+            MeterScale.ToLevel(m.MicOut), MeterScale.ToLevel(m.Monitor), MeterScale.ToLevel(m.Stream), MicProcessingMapper.Meters(m.MicProcessing));
     }
 
     public static VersionInfo Version(int meterRateHz) => new(
         ApiVersion,
         typeof(ApiMapper).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
         new Capabilities(Channels: true, ChannelRename: true, ChatMix: true, DeviceSelection: true, AppRouting: true, Meters: true,
-            SettingsBackup: true, Eq: false, Presets: false, MicProcessing: false, DeviceRename: false, AppIcons: false),
+            SettingsBackup: true, Eq: false, Presets: false, MicProcessing: true, DeviceRename: false, AppIcons: false),
         new Limits(0, 100, MixerService.MaxNameLength, -1, 1, meterRateHz, MeterScale.FloorDb,
             Enum.GetValues<ApiChannelId>(),
             ModelChannels.AppChannels.Select(ToApi).ToList(),
-            Enum.GetValues<MixId>()));
+            Enum.GetValues<MixId>(),
+            MicProcessingMapper.Limits()));
 
     public static SettingsInfo Settings(string path, MixerSettings settings) =>
         new(path, System.Text.Json.JsonSerializer.SerializeToElement(settings, SettingsStore.JsonOptions));

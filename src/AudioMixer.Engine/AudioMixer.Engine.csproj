@@ -11,6 +11,8 @@
   <ItemGroup>
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+    <!-- Native rnnoise.dll (RNNoise, BSD-3-Clause) for mic noise suppression. Only its native asset is consumed (IncludeAssets="native"); we call it through our own P/Invoke. See THIRD_PARTY_NOTICES.md. -->
+    <PackageReference Include="YellowDogMan.RRNoise.NET" Version="0.1.9" IncludeAssets="native" />
   </ItemGroup>
 
   <ItemGroup>

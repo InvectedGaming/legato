@@ -1,4 +1,5 @@
 using AudioMixer.Engine.Dsp;
+using AudioMixer.Engine.Dsp.Mic;
 using AudioMixer.Engine.Model;
 using AudioMixer.Engine.Wasapi;
 using Microsoft.Extensions.Logging;
@@ -40,10 +41,12 @@ public sealed record SlotStatus(EngineSlot Slot, string? DeviceId, string? Devic
 ///   Monitor (headphones) = sum(Game..Aux monitor faders, ChatMix) + mic sidetone, times master monitor
 ///   Stream  (VAC Line 6) = sum(Game..Aux stream faders) + mic stream, times master stream
 ///   Mic out (VAC Line 5) = mic times mic level
+/// The mic is processed (<see cref="MicChain"/>) on its capture thread before it fans out, so Line 5, sidetone and the
+/// streaming mix all get the processed mic. Its "mic" meter stays the raw, unprocessed input.
 /// Each source writes into one ring per consumer; each consumer reads through a <see cref="DriftReader"/> (ASRC),
 /// so every device can run on its own clock. A supervisor thread (re)opens streams and survives device loss.
 /// </summary>
-public sealed class AudioEngine : IAudioEngine
+public sealed class AudioEngine : IAudioEngine, IMicProcessingEngine
 {
     private const int SourceCount = GainTable.SourceCount;
     private const int RingFrames = 48000; // 1 s headroom; DriftReader keeps actual latency at ~20 ms
@@ -64,12 +67,13 @@ public sealed class AudioEngine : IAudioEngine
     private Notifier? _notifier;
     private volatile bool _devicesChanged = true;
     private volatile GainTable _gains = GainTable.Silent;
+    private readonly MicChain _micChain = new();
 
     public AudioEngine(IEngineTargetProvider targets, ILogger logger)
     {
         _targets = targets;
         _logger = logger;
-        for (var i = 0; i < SourceCount; i++) _sources[i] = new Source((ChannelId)i);
+        for (var i = 0; i < SourceCount; i++) _sources[i] = new Source((ChannelId)i, i == (int)ChannelId.Mic ? _micChain : null);
         _monitor = new Output("monitor", Enumerable.Range(0, SourceCount).Select(i => _sources[i].MonitorRing).ToArray());
         _stream = new Output("stream", Enumerable.Range(0, SourceCount).Select(i => _sources[i].StreamRing).ToArray());
         _micOut = new Output("mic-out", new[] { _sources[(int)ChannelId.Mic].MicOutRing });
@@ -80,6 +84,12 @@ public sealed class AudioEngine : IAudioEngine
         get => _gains;
         set => _gains = value;
     }
+
+    public void SetMicProcessing(MicChainConfig config) => _micChain.Configure(config);
+
+    public MicProcessingMeters TakeMicProcessingMeters() => _micChain.TakeMeters();
+
+    public string? NoiseSuppressorError => _micChain.NoiseSuppressorError;
 
     public void Start()
     {
@@ -305,14 +315,19 @@ public sealed class AudioEngine : IAudioEngine
             foreach (var s in _streams.Values) s?.Dispose();
             _streams.Clear();
         }
+        _micChain.Dispose(); // after the capture stream is gone, so the native denoiser state is not in use
     }
 
     /// <summary>One capture source: fans its audio out to one ring per consumer.</summary>
     private sealed class Source
     {
-        public Source(ChannelId id)
+        private readonly MicChain? _chain;
+        private float[] _processed = new float[8192 * 2];
+
+        public Source(ChannelId id, MicChain? chain)
         {
             Id = id;
+            _chain = chain;
             MonitorRing = new AudioRing(RingFrames);
             StreamRing = new AudioRing(RingFrames);
             MicOutRing = new AudioRing(RingFrames);
@@ -326,7 +341,15 @@ public sealed class AudioEngine : IAudioEngine
 
         public void OnCaptured(ReadOnlySpan<float> stereo, int rate)
         {
-            Meter.Push(stereo);
+            Meter.Push(stereo); // raw input level, before processing
+            if (_chain is not null)
+            {
+                if (_processed.Length < stereo.Length) _processed = new float[stereo.Length * 2]; // only for unusually large device buffers
+                var buf = _processed.AsSpan(0, stereo.Length);
+                stereo.CopyTo(buf);
+                _chain.Process(buf, rate);
+                stereo = buf;
+            }
             MonitorRing.SampleRate = rate;
             StreamRing.SampleRate = rate;
             MonitorRing.Write(stereo);

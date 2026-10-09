@@ -159,10 +159,28 @@ public sealed class FakePolicy : IAudioPolicyConfig
     }
 }
 
-/// <summary>Engine fake: reports every stream as running and returns settable meter peaks.</summary>
-public sealed class FakeEngine : NullAudioEngine
+/// <summary>Engine fake: reports every stream as running and returns settable meter peaks. Records the mic processing config it is given.</summary>
+public sealed class FakeEngine : NullAudioEngine, IMicProcessingEngine
 {
     private readonly object _lock = new();
+    private Engine.Dsp.Mic.MicProcessingMeters _micMeters = Engine.Dsp.Mic.MicProcessingMeters.Idle;
+
+    /// <summary>Last mic processing config pushed by MixerService.</summary>
+    public Engine.Dsp.Mic.MicChainConfig? MicConfig { get; private set; }
+
+    public void SetMicProcessing(Engine.Dsp.Mic.MicChainConfig config) => MicConfig = config;
+
+    public void SetMicMeters(Engine.Dsp.Mic.MicProcessingMeters m)
+    {
+        lock (_lock) _micMeters = m;
+    }
+
+    public Engine.Dsp.Mic.MicProcessingMeters TakeMicProcessingMeters()
+    {
+        lock (_lock) return _micMeters;
+    }
+
+    public string? NoiseSuppressorError => null;
     private float[] _sources = new float[5];
     private float _monitor;
 
