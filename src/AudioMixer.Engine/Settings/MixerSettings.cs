@@ -75,6 +75,15 @@ public sealed class MixerSettings
     /// <summary>Process name (lower-case, no .exe) to the channel the user assigned it to. Informational; Windows stores the real routing.</summary>
     public Dictionary<string, ChannelId> AppAssignments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Windows names the app gave the virtual cables through the rename helper: line number to device description
+    /// (written to both the playback and the recording endpoint). Empty = Windows keeps the driver's "Line N".
+    /// </summary>
+    public Dictionary<int, string> WindowsDeviceNames { get; set; } = new();
+
+    /// <summary>At start, rename the cables again when Windows shows a different name (a driver update resets them). Needs the helper.</summary>
+    public bool ReapplyDeviceNames { get; set; } = true;
+
     /// <summary>Reserved for EQ / presets (not implemented yet).</summary>
     public Dictionary<string, object>? Eq { get; set; }
 
@@ -113,6 +122,9 @@ public sealed class MixerSettings
         ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
         if (!IsValidChatMixPair(ChatMixLeft, ChatMixRight)) { ChatMixLeft = ChannelId.Game; ChatMixRight = ChannelId.Chat; }
         foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;
+        WindowsDeviceNames = (WindowsDeviceNames ?? new())
+            .Where(kv => kv.Key is >= 1 and <= 64 && Helper.Protocol.NameRules.TryNormalize(kv.Value, out _, out _) && !Helper.Protocol.NameRules.IsDriverLabel(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
         Version = CurrentVersion;
     }
 

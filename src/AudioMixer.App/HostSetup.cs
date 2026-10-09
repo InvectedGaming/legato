@@ -18,6 +18,8 @@ public sealed class MixerHostOptions
     public string? Token { get; set; }
     /// <summary>Interval of the app-session poll while a WebSocket client is connected (ms). Default 2000.</summary>
     public int SessionPollMs { get; set; } = 2000;
+    /// <summary>Interval of the rename-helper ping (ms). Default 15000.</summary>
+    public int HelperPollMs { get; set; } = 15000;
 
     public static readonly Dictionary<string, string> SwitchMappings = new()
     {

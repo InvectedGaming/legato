@@ -8,8 +8,10 @@ namespace AudioMixer.Engine.Backends;
 /// Virtual Audio Cable 4.x backend. Endpoints are identified by properties, never by hardcoded endpoint GUIDs:
 /// 1. VAC ownership: device path {233164c8-1b2c-4c7d-bc68-b671687a2567},1 contains the VAC product GUID,
 ///    or (fallback) interface name {b3f8fa53-0004-438e-9003-51a46e139bfc},6 == "Virtual Audio Cable".
-/// 2. Line number: DeviceDesc {a45c254e-df1c-4efd-8020-67d146a850e0},2 == "Line N" (survives user renames,
-///    which only change FriendlyName). Fallback: friendly name "Line N (Virtual Audio Cable)".
+/// 2. Line number: DeviceDesc {a45c254e-df1c-4efd-8020-67d146a850e0},2 == "Line N". When the description was renamed
+///    (Sound settings, or the rename helper writes it), the wave filter in the device path gives the line: it ends in
+///    "\wave&lt;N&gt;_r_rt" (render) or "\wave&lt;N&gt;_c_rt" (capture). The inactive "Mic N" and "S/PDIF N" capture endpoints share
+///    that filter, so their descriptions exclude them. Last fallback: friendly name "Line N (Virtual Audio Cable)".
 /// </summary>
 public sealed partial class VacBackend : IVirtualDriverBackend
 {
@@ -51,6 +53,13 @@ public sealed partial class VacBackend : IVirtualDriverBackend
         {
             m = LineFriendlyRegex().Match(e.FriendlyName ?? string.Empty);
             if (m.Success) return int.Parse(m.Groups[1].Value);
+        }
+        // Renamed line endpoint: the description is a user name, the device path still names the cable's wave filter.
+        if (!OtherPortRegex().IsMatch(e.DeviceDescription ?? string.Empty)
+            && e.DevicePath is not null && e.DevicePath.Contains(VacProductGuid, StringComparison.OrdinalIgnoreCase))
+        {
+            m = WaveFilterRegex().Match(e.DevicePath);
+            if (m.Success && (m.Groups[2].Value == "r") == (e.Flow == EndpointFlow.Render)) return int.Parse(m.Groups[1].Value);
         }
         return null;
     }
@@ -96,4 +105,11 @@ public sealed partial class VacBackend : IVirtualDriverBackend
 
     [GeneratedRegex(@"^\s*Line\s+(\d+)\s*\(Virtual Audio Cable\)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex LineFriendlyRegex();
+
+    /// <summary>VAC's other capture port types; they share the line's wave filter but are not the line endpoint.</summary>
+    [GeneratedRegex(@"^\s*(Mic|S/PDIF)\s*\d+\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex OtherPortRegex();
+
+    [GeneratedRegex(@"\\wave(\d+)_([rc])_rt$", RegexOptions.IgnoreCase)]
+    private static partial Regex WaveFilterRegex();
 }

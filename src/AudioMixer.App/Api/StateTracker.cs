@@ -28,9 +28,13 @@ public sealed class StateTracker : IDisposable
     private readonly TimeSpan _pollInterval;
     private CancellationTokenSource? _poll;
 
-    public StateTracker(MixerService service, ILogger<StateTracker> logger, Microsoft.Extensions.Options.IOptions<MixerHostOptions> options)
+    private readonly AudioMixer.Engine.DeviceNames.DeviceRenameService _rename;
+
+    public StateTracker(MixerService service, AudioMixer.Engine.DeviceNames.DeviceRenameService rename, ILogger<StateTracker> logger,
+        Microsoft.Extensions.Options.IOptions<MixerHostOptions> options)
     {
         _service = service;
+        _rename = rename;
         _logger = logger;
         _pollInterval = TimeSpan.FromMilliseconds(Math.Max(10, options.Value.SessionPollMs));
     }
@@ -77,6 +81,7 @@ public sealed class StateTracker : IDisposable
             _started = true;
         }
         _service.Changed += OnChanged;
+        _rename.Changed += OnChanged;
         RefreshSessions();
     }
 
@@ -121,6 +126,7 @@ public sealed class StateTracker : IDisposable
         var devices = ApiMapper.Devices(raw);
         var sessions = _apps.Select(ApiMapper.Session).ToList();
         var engine = ApiMapper.Engine(raw);
+        var deviceNames = DeviceRenameApi.Map(_rename.GetNames());
 
         var events = new List<(string type, object data)>();
         foreach (var c in channels) Diff("channel:" + ApiMapper.WireName(c.Id), ApiEvents.ChannelUpdated, c);
@@ -129,6 +135,7 @@ public sealed class StateTracker : IDisposable
         Diff("devices", ApiEvents.DevicesChanged, devices);
         Diff("sessions", ApiEvents.SessionsChanged, sessions);
         Diff("engine", ApiEvents.EngineStatus, engine);
+        Diff("deviceNames", ApiEvents.DevicesRenamed, deviceNames);
 
         var first = _state is null;
         if (first) events.Clear(); // the first publish is the baseline, not a change
@@ -137,7 +144,7 @@ public sealed class StateTracker : IDisposable
             _version++;
             Broadcast(ApiJson.Serialize(new ApiEvent(type, _version, data)), isMeter: false);
         }
-        _state = new State(_version, channels, master, chatMix, devices, sessions, engine);
+        _state = new State(_version, channels, master, chatMix, devices, sessions, engine, deviceNames);
         return _state;
 
         void Diff(string key, string type, object data)
@@ -235,6 +242,7 @@ public sealed class StateTracker : IDisposable
     public void Dispose()
     {
         _service.Changed -= OnChanged;
+        _rename.Changed -= OnChanged;
         CloseSubscribers();
     }
 

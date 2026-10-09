@@ -17,6 +17,7 @@ public static class ApiEvents
     public const string DevicesChanged = "devices.changed";
     public const string SessionsChanged = "sessions.changed";
     public const string EngineStatus = "engine.status";
+    public const string DevicesRenamed = "devices.renamed";
     public const string Meters = "meters";
 
     /// <param name="Type">Event type string.</param>
@@ -38,6 +39,8 @@ public static class ApiEvents
         new(DevicesChanged, "DevicesChangedEvent", typeof(Devices), false, true, "Device list or selection changed. Replace devices."),
         new(SessionsChanged, "SessionsChangedEvent", typeof(AppSession), true, true, "App sessions or their routing changed. Replace sessions."),
         new(EngineStatus, "EngineStatusEvent", typeof(Api.EngineStatus), false, true, "Engine/stream status changed. Replace engine."),
+        new(DevicesRenamed, "DevicesRenamedEvent", typeof(DeviceNames), false, true,
+            "Windows names of the virtual cables or the rename helper status changed. Replace deviceNames. (Renamed endpoints also update channel.virtualDevice via channel.updated / master.updated.)"),
         new(Meters, "MetersEvent", typeof(Api.Meters), false, false,
             "Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0."),
     };

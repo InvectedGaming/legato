@@ -90,7 +90,7 @@ public sealed record VirtualDevice(int? Line, string? PlaybackEndpoint, string? 
 
 /// <summary>An input channel strip.</summary>
 /// <param name="Id">Stable id.</param>
-/// <param name="Name">User display name (never written to Windows).</param>
+/// <param name="Name">User display name. Written to Windows only by POST /channels/{channelId}/rename-device.</param>
 /// <param name="DefaultName">Name used when the display name is reset.</param>
 /// <param name="Kind">Playback (apps play into it) or Microphone.</param>
 /// <param name="Routable">True if apps can be routed to this channel.</param>
@@ -198,8 +198,9 @@ public sealed record Health(HealthStatus Status, long Version, string Backend, I
 /// <param name="Devices">Real devices.</param>
 /// <param name="Sessions">Apps with audio sessions.</param>
 /// <param name="Engine">Engine status.</param>
+/// <param name="DeviceNames">Windows names of the virtual cables and the rename helper status.</param>
 public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master Master, ChatMix ChatMix, Devices Devices,
-    IReadOnlyList<AppSession> Sessions, EngineStatus Engine);
+    IReadOnlyList<AppSession> Sessions, EngineStatus Engine, DeviceNames DeviceNames);
 
 /// <summary>Feature flags. A UI should hide features whose flag is false. Flags only ever turn on within v1.</summary>
 /// <param name="Channels">Channel faders and mutes.</param>
@@ -212,7 +213,7 @@ public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master
 /// <param name="Eq">Per-channel EQ (not implemented yet).</param>
 /// <param name="Presets">Saved presets (not implemented yet).</param>
 /// <param name="MicProcessing">Noise suppression, gate, compressor (not implemented yet).</param>
-/// <param name="DeviceRename">Renaming Windows devices (not implemented; the mixer never renames Windows devices).</param>
+/// <param name="DeviceRename">The virtual cables can be renamed in Windows: the optional helper service is installed and answering. See GET /api/v1/device-names.</param>
 /// <param name="AppIcons">App icons for sessions (not implemented yet).</param>
 public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMix, bool DeviceSelection, bool AppRouting, bool Meters,
     bool SettingsBackup, bool Eq, bool Presets, bool MicProcessing, bool DeviceRename, bool AppIcons);
@@ -286,3 +287,49 @@ public sealed record RouteUpdate([property: Required] ApiChannelId? Channel) : I
 /// <summary>Settings restore (PUT).</summary>
 /// <param name="Document">A document previously returned by GET /api/v1/settings. It is normalized: missing values get defaults, out-of-range values are clamped.</param>
 public sealed record SettingsRestore([property: Required] JsonElement? Document) : IApiRequest;
+
+// ---------- Windows device names (rename helper) ----------
+
+/// <summary>Windows names of one virtual cable line.</summary>
+/// <param name="Line">Driver line number.</param>
+/// <param name="Target">What the line carries: a channel id (game, chat, media, aux, mic) or streaming.</param>
+/// <param name="PlaybackName">Windows device description of the playback endpoint (shown as "name (Virtual Audio Cable)"), null if the endpoint is missing.</param>
+/// <param name="RecordingName">Windows device description of the recording endpoint, null if missing.</param>
+/// <param name="AppliedName">Name the mixer gave this line in Windows, null if it never renamed it.</param>
+/// <param name="UpToDate">False when Windows shows something other than appliedName (for example after a driver update reset it).</param>
+public sealed record DeviceNameLine(int Line, string Target, string? PlaybackName, string? RecordingName, string? AppliedName, bool UpToDate);
+
+/// <summary>Renaming the virtual cables in Windows. Needs the optional helper service (scripts/install-helper.ps1).</summary>
+/// <param name="HelperAvailable">True when the helper service answers. Same as capabilities.deviceRename.</param>
+/// <param name="HelperVersion">Helper version, null when unavailable.</param>
+/// <param name="Method">How the helper renames ("propertyStore"), null when unavailable.</param>
+/// <param name="HelperError">Why the helper is unavailable, null when available.</param>
+/// <param name="ReapplyOnStart">Re-apply the names at start when Windows shows something else.</param>
+/// <param name="NameMaxLength">Maximum Windows name length.</param>
+/// <param name="Lines">Every mapped cable line.</param>
+public sealed record DeviceNames(bool HelperAvailable, string? HelperVersion, string? Method, string? HelperError, bool ReapplyOnStart,
+    int NameMaxLength, IReadOnlyList<DeviceNameLine> Lines);
+
+/// <summary>One Windows endpoint changed by a rename.</summary>
+/// <param name="Id">Windows endpoint id.</param>
+/// <param name="Direction">Render = the cable's playback side, capture = its recording side.</param>
+/// <param name="PreviousName">Device description before.</param>
+/// <param name="Name">Device description after.</param>
+public sealed record RenamedEndpoint(string Id, StreamDirection Direction, string PreviousName, string Name);
+
+/// <summary>Result of a rename or restore.</summary>
+/// <param name="Line">Line number.</param>
+/// <param name="Target">Channel id or streaming.</param>
+/// <param name="Name">Windows name of the line now.</param>
+/// <param name="Endpoints">Endpoints that changed (empty when they already had the name).</param>
+/// <param name="DeviceNames">Updated device-name state.</param>
+public sealed record DeviceRenameResult(int Line, string Target, string Name, IReadOnlyList<RenamedEndpoint> Endpoints, DeviceNames DeviceNames);
+
+/// <summary>Rename (POST) the Windows endpoints of a line: playback and recording.</summary>
+/// <param name="Name">New Windows name, 1..32 characters after trimming (letters, digits, spaces, -_.,'&amp;+!()[]#@~). Omit to use the channel's display name.</param>
+/// <param name="Restore">True: put back the driver's original name ("Line N"); name must be omitted.</param>
+public sealed record DeviceRenameRequest([property: MaxLength(32)] string? Name, bool? Restore) : IApiRequest;
+
+/// <summary>Device-name settings (PATCH).</summary>
+/// <param name="ReapplyOnStart">Re-apply the names at start.</param>
+public sealed record DeviceNamesUpdate(bool? ReapplyOnStart) : IApiRequest;

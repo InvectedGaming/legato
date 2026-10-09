@@ -25,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AudioMixer.Engine\AudioMixer.Engine.csproj" />
     <ProjectReference Include="..\..\src\AudioMixer.App\AudioMixer.App.csproj" />
+    <ProjectReference Include="..\..\src\AudioMixer.Helper\AudioMixer.Helper.csproj" />
   </ItemGroup>
 
 </Project>

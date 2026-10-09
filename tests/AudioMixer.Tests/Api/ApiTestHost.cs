@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 using AudioMixer.App.Api;
 using AudioMixer.Engine;
 using AudioMixer.Engine.Backends;
+using AudioMixer.Engine.DeviceNames;
+using AudioMixer.Tests.Helper;
 using AudioMixer.Engine.Devices;
 using AudioMixer.Engine.Routing;
 using AudioMixer.Engine.Settings;
@@ -37,6 +39,13 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
     public FakeSessions Sessions { get; } = new();
     public FakePolicy Policy { get; } = new();
     public FakeEngine Engine { get; } = new();
+    /// <summary>The device-rename helper; not installed unless a test sets Installed (or HelperInstalled).</summary>
+    public FakeRenameHelper RenameHelper => _renameHelper ??= new FakeRenameHelper(Endpoints) { Installed = HelperInstalled };
+    private FakeRenameHelper? _renameHelper;
+    /// <summary>Start with the rename helper reachable.</summary>
+    public bool HelperInstalled { get; init; }
+    /// <summary>Settings file content to start with (null = none).</summary>
+    public string? InitialSettingsJson { get; init; }
     public string SettingsPath { get; } = Path.Combine(Path.GetTempPath(), "audiomixer-tests", Guid.NewGuid().ToString("n"), "settings.json");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -46,8 +55,16 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
         builder.UseSetting("AudioMixer:Audio", "false");
         builder.UseSetting("AudioMixer:Token", Token);
         builder.UseSetting("AudioMixer:SessionPollMs", SessionPollMs.ToString());
+        builder.UseSetting("AudioMixer:HelperPollMs", "200");
+        if (InitialSettingsJson is not null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            File.WriteAllText(SettingsPath, InitialSettingsJson);
+        }
         builder.ConfigureServices(s =>
         {
+            s.RemoveAll<IRenameHelperClient>();
+            s.AddSingleton<IRenameHelperClient>(RenameHelper);
             s.RemoveAll<MixerService>();
             s.AddSingleton(sp => new MixerService(new SettingsStore(SettingsPath), Endpoints, new VacBackend(), Sessions, Policy,
                 sp.GetRequiredService<ILoggerFactory>().CreateLogger("test"), (_, _) => EngineDown ? new NullAudioEngine() : Engine));
@@ -80,17 +97,31 @@ public sealed class FakeEndpoints : IEndpointProvider
     public const string Webcam = "{0.0.1.00000000}.{webcam}";
     private const string VacPath = @"\\?\root#{83ed7f0e-2028-4956-b0b4-39c76fdaef1d}#0000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\wave";
 
-    public static string VacRender(int line) => $"{{0.0.0.00000000}}.{{vac-render-{line}}}";
+    // Well-formed MMDevice ids (the rename helper rejects anything else) and real VAC wave-filter paths.
+    public static string VacRender(int line) => $"{{0.0.0.00000000}}.{{00000000-0000-0000-0000-00000000000{line}}}";
+    public static string VacCapture(int line) => $"{{0.0.1.00000000}}.{{00000000-0000-0000-0000-00000000010{line}}}";
 
     public List<EndpointInfo> All { get; } = Build();
+
+    /// <summary>What Windows would do after a device-description write: description and friendly name change.</summary>
+    public void SetDescription(string id, string description)
+    {
+        lock (All)
+        {
+            var i = All.FindIndex(e => e.Id == id);
+            if (i >= 0) All[i] = All[i] with { DeviceDescription = description, FriendlyName = $"{description} ({All[i].InterfaceName})" };
+        }
+    }
 
     private static List<EndpointInfo> Build()
     {
         var list = new List<EndpointInfo>();
         for (var i = 1; i <= 6; i++)
         {
-            list.Add(new(VacRender(i), $"Line {i} (Virtual Audio Cable)", $"Line {i}", "Virtual Audio Cable", VacPath + i, EndpointFlow.Render, true));
-            list.Add(new($"{{0.0.1.00000000}}.{{vac-capture-{i}}}", $"Line {i} (Virtual Audio Cable)", $"Line {i}", "Virtual Audio Cable", VacPath + i, EndpointFlow.Capture, true));
+            list.Add(new(VacRender(i), $"Line {i} (Virtual Audio Cable)", $"Line {i}", "Virtual Audio Cable", VacPath + i + "_r_rt", EndpointFlow.Render, true));
+            list.Add(new(VacCapture(i), $"Line {i} (Virtual Audio Cable)", $"Line {i}", "Virtual Audio Cable", VacPath + i + "_c_rt", EndpointFlow.Capture, true));
+            // Inactive VAC port types that share the line's wave filter.
+            list.Add(new($"{{0.0.1.00000000}}.{{00000000-0000-0000-0000-00000000020{i}}}", $"Mic {i} (Virtual Audio Cable)", $"Mic {i}", "Virtual Audio Cable", VacPath + i + "_c_rt", EndpointFlow.Capture, false));
         }
         list.Add(new(Headphones, "Headphones (2- Arctis Nova 7 Gen 2)", "Headphones", "Arctis Nova 7 Gen 2", @"\\?\usb#1", EndpointFlow.Render, true));
         list.Add(new(Speakers, "Speakers (Realtek)", "Speakers", "Realtek", @"\\?\hda#1", EndpointFlow.Render, true));
@@ -99,7 +130,10 @@ public sealed class FakeEndpoints : IEndpointProvider
         return list;
     }
 
-    public IReadOnlyList<EndpointInfo> GetEndpoints() => All.ToList();
+    public IReadOnlyList<EndpointInfo> GetEndpoints()
+    {
+        lock (All) return All.ToList();
+    }
 
     public string? GetDefaultEndpointId(EndpointFlow flow) => flow == EndpointFlow.Render ? Speakers : Webcam;
 }

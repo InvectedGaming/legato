@@ -24,7 +24,8 @@ public static class ApiEndpoints
         });
 
         // ---------- meta ----------
-        api.MapGet("/version", () => TypedResults.Ok(ApiMapper.Version(MixerHost.MeterRateHz)))
+        api.MapGet("/version", (AudioMixer.Engine.DeviceNames.DeviceRenameService rename) =>
+                TypedResults.Ok(ApiMapper.Version(MixerHost.MeterRateHz, rename.Status.Available)))
             .WithName("getVersion").WithTags("Meta").WithSummary("API version, capabilities and limits");
         api.MapGet("/health", (StateTracker t) => TypedResults.Ok(t.Health()))
             .WithName("getHealth").WithTags("Meta").WithSummary("Health summary (always 200, no token needed; check status, which is down when the engine is down)");
@@ -172,6 +173,9 @@ public static class ApiEndpoints
             })
             .WithName("restoreSettings").WithTags("Settings").WithSummary("Replace all settings with a previously exported document")
             .ProducesProblem(400);
+
+        // ---------- Windows device names (rename helper) ----------
+        api.MapDeviceRename();
 
         // ---------- events ----------
         app.Map(Prefix + "/events", EventsEndpoint).ExcludeFromDescription();

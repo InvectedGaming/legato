@@ -261,6 +261,15 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
 
     public void Rename(ChannelId channel, string name) => Mutate(s => SetName(s, channel, name ?? string.Empty));
 
+    /// <summary>Records the Windows name the app gave a cable line (null = back to the driver's name). Used by <see cref="DeviceNames.DeviceRenameService"/>.</summary>
+    public void SetWindowsDeviceName(int line, string? name) => Mutate(s =>
+    {
+        if (name is null) s.WindowsDeviceNames.Remove(line);
+        else s.WindowsDeviceNames[line] = name;
+    });
+
+    public void SetReapplyDeviceNames(bool enabled) => Mutate(s => s.ReapplyDeviceNames = enabled);
+
     public void SetOutputDevice(string id)
     {
         lock (_lock)

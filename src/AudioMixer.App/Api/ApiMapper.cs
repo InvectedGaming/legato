@@ -144,11 +144,13 @@ public static class ApiMapper
             MeterScale.ToLevel(m.MicOut), MeterScale.ToLevel(m.Monitor), MeterScale.ToLevel(m.Stream));
     }
 
-    public static VersionInfo Version(int meterRateHz) => new(
+    /// <param name="meterRateHz">Meter rate.</param>
+    /// <param name="deviceRename">True when the rename helper answers (capabilities.deviceRename).</param>
+    public static VersionInfo Version(int meterRateHz, bool deviceRename = false) => new(
         ApiVersion,
         typeof(ApiMapper).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
         new Capabilities(Channels: true, ChannelRename: true, ChatMix: true, DeviceSelection: true, AppRouting: true, Meters: true,
-            SettingsBackup: true, Eq: false, Presets: false, MicProcessing: false, DeviceRename: false, AppIcons: false),
+            SettingsBackup: true, Eq: false, Presets: false, MicProcessing: false, DeviceRename: deviceRename, AppIcons: false),
         new Limits(0, 100, MixerService.MaxNameLength, -1, 1, meterRateHz, MeterScale.FloorDb,
             Enum.GetValues<ApiChannelId>(),
             ModelChannels.AppChannels.Select(ToApi).ToList(),

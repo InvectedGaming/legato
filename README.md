@@ -5,6 +5,7 @@ A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) line
 - **Engine** (`src/AudioMixer.Engine`): WASAPI shared-mode, event-driven capture and render, float32 mixing, drift-compensated resampling, device mapping, per-app routing, settings.
 - **App** (`src/AudioMixer.App`): the host. It serves the versioned **v1 API** (REST + WebSocket) and a throwaway test UI, on `127.0.0.1` only. Any frontend can use the API without backend changes. See [docs/API.md](docs/API.md).
 - **Contract** (`api/`): `openapi.json` (OpenAPI 3) and `events.schema.json` (WebSocket messages). Both are generated from the code. Tests fail if the committed copies differ from the generated ones.
+- **Helper** (`src/AudioMixer.Helper`, `src/AudioMixer.Helper.Protocol`): optional Windows service (SYSTEM) that renames the VAC endpoints in Windows for the app. See "Windows device names" below.
 - **TypeScript client** (`clients/ts`): types generated from the spec, plus a typed WebSocket wrapper.
 - **Tests** (`tests/AudioMixer.Tests`): xUnit tests:
   - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip, DSP, and routing against a fake policy store;
@@ -69,7 +70,39 @@ The mixer finds VAC endpoints by their properties, not by fixed GUIDs:
 - the device path contains the VAC product GUID, or the interface name is "Virtual Audio Cable";
 - the line number comes from the device description "Line N".
 
-Renaming a device in Windows does not break the mapping. Channel names (Game, Chat, ...) are stored in the app settings. To change a name, double-click it in the UI, or use `PATCH /api/v1/channels/{id}` with a `name`. The app never renames Windows devices.
+Renaming a device in Windows does not break the mapping: when the description no longer says "Line N", the line number comes from the endpoint's wave-filter device path (`...\wave<N>_r_rt` / `_c_rt`). Channel names (Game, Chat, ...) are stored in the app settings. To change a name, double-click it in the UI, or use `PATCH /api/v1/channels/{id}` with a `name`. The app renames the Windows devices only when you ask it to, through the optional helper service (next section).
+
+## Windows device names (optional helper service)
+
+With the helper installed, the app can rename the cables in Windows, so Sound settings, Discord and OBS show `Game (Virtual Audio Cable)` instead of `Line 1 (Virtual Audio Cable)`. Use the "Rename in Windows" button in the UI, or `POST /api/v1/channels/{id}/rename-device` (see [docs/API.md](docs/API.md#windows-device-names)). Without the helper, `capabilities.deviceRename` is `false` and those calls return 503 `helper_unavailable`.
+
+> **Warning: the helper is a Windows service that runs as SYSTEM.** Writing endpoint names needs Administrator or SYSTEM rights, and the service is what lets the app rename without a UAC prompt. Install it only if you want this feature.
+
+Install and remove (from an **elevated** PowerShell, in the repo folder):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\install-helper.ps1
+powershell -ExecutionPolicy Bypass -File scripts\uninstall-helper.ps1
+```
+
+- Install publishes `src/AudioMixer.Helper` to `%ProgramFiles%\audiomixer\helper` (writable by Administrators and SYSTEM only), registers the service `AudioMixerHelper` (automatic start, LocalSystem, restart on failure) and starts it. Run it again to update.
+- Uninstall first restores every name the helper changed, then removes the service and its files. If restoring fails it stops; `-Force` removes the service anyway.
+
+What the helper accepts (everything else is refused and logged):
+- **One local named pipe**, `\\.\pipe\audiomixer.helper.v1`. Its DACL is protected: SYSTEM full control, INTERACTIVE users read/write only, NETWORK denied. Remote clients are also refused by computer name. Only the service can create pipe instances, and it fails to start if another process already owns the name.
+- **Three operations**: ping, rename an endpoint, restore an endpoint (or all). A fixed JSON schema (unknown properties rejected), at most 1 KB per request, 5 s per connection.
+- **Targets**: re-read from Windows on every request. The device path must contain the VAC driver GUID `83ed7f0e-2028-4956-b0b4-39c76fdaef1d`, and the endpoint must be a line endpoint (`Line N`, or one the helper renamed before). Other devices, and VAC's `Mic N`/`S/PDIF N` endpoints, are refused.
+- **Names**: 1-32 characters after trimming; letters, digits, single spaces and `-_.,'&+!()[]#@~`. No control, format (bidi override, zero-width) or path characters. Driver labels such as `Line 3` are reserved.
+- **Rate limit**: 24 changes and 120 pings per minute.
+- **Audit**: every change and every rejection goes to the Application event log, source `audiomixer helper`, with the client process id.
+- **Originals**: the first rename of an endpoint stores its original name in `%ProgramData%\audiomixer\helper\originals.json`. The folder grants only SYSTEM and Administrators; the service refuses to write through a folder that a user owns or that is a junction.
+- No registry, file or process operations beyond these.
+
+How the rename works: the helper sets `PKEY_Device_DeviceDesc` ({a45c254e-df1c-4efd-8020-67d146a850e0},2) through `IMMDevice::OpenPropertyStore(STGM_READWRITE)` + `IPropertyStore::SetValue` + `Commit`. Windows builds the visible name from that description and the interface name `Virtual Audio Cable` (`PKEY_Device_FriendlyName` is empty on VAC endpoints). The write goes through the AudioEndpointBuilder service, which updates the registry and notifies apps, so no restart should be needed. Not yet verified on this machine. Alternatives that were not used:
+- the undocumented `IPolicyConfig` interface that the Sound control panel uses: same rights needed, but its interface id changes between Windows builds;
+- writing `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\{Render|Capture}\{guid}\Properties` directly: the keys are owned by SYSTEM, Administrators have SetValue, but Windows does not notify apps and the endpoint builder may keep or restore its cached value until it restarts.
+
+The app stores the names you applied (`windowsDeviceNames` in the settings). At start, if `reapplyOnStart` is on (the default) and the helper answers, it renames lines again whose Windows name changed, for example after a VAC update.
 
 The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can replace it.
 

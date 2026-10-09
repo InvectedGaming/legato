@@ -144,6 +144,7 @@ function render() {
   if (document.activeElement !== cm) cm.value = s.chatMix.balance;
 
   renderSessions();
+  renderDeviceNames();
 
   // Engine status
   $('#engine tbody').innerHTML = s.engine.streams.map((e) => `<tr>
@@ -170,6 +171,28 @@ function renderSessions() {
       <td><button class="app-reset" data-pid="${a.pid}" ${a.route === 'default' ? 'disabled' : ''}>Reset</button></td>
     </tr>`).join('');
 }
+
+// Windows names of the cables (rename helper). Everything shown comes from state.deviceNames.
+function renderDeviceNames() {
+  const d = state.deviceNames;
+  if (!d) return;
+  const pill = $('#helper-status');
+  pill.textContent = d.helperAvailable ? `helper ${d.helperVersion} (${d.method})` : 'helper not available';
+  pill.className = 'pill ' + (d.helperAvailable ? 'ok' : 'bad');
+  pill.title = d.helperError || '';
+  if (document.activeElement !== $('#reapply')) $('#reapply').checked = d.reapplyOnStart;
+  const label = (target) => target === 'streaming' ? state.master.streaming.name : (state.channels.find((c) => c.id === target)?.name ?? target);
+  $('#device-names tbody').innerHTML = d.lines.map((l) => `<tr>
+    <td>${l.line}</td>
+    <td>${esc(label(l.target))}</td>
+    <td>${esc(l.playbackName ?? '-')} / ${esc(l.recordingName ?? '-')}</td>
+    <td>${esc(l.appliedName ?? '')}${l.upToDate ? '' : ' <span class="warn">(not applied)</span>'}</td>
+    <td><button class="dev-rename" data-target="${esc(l.target)}" ${d.helperAvailable ? '' : 'disabled'} title="Rename to the channel name">Rename in Windows</button>
+        <button class="dev-restore" data-target="${esc(l.target)}" ${d.helperAvailable && l.appliedName ? '' : 'disabled'}>Restore</button></td>
+  </tr>`).join('');
+}
+
+const renamePath = (target) => (target === 'streaming' ? '/master/streaming/rename-device' : `/channels/${target}/rename-device`);
 
 function setMeter(id, level) {
   const el = document.getElementById('meter-' + id);
@@ -217,6 +240,10 @@ document.addEventListener('click', (e) => {
     patchFader(t.dataset.target, t.dataset.mix, { muted: t.dataset.muted !== 'true' });
   } else if (t.matches('button.app-reset')) {
     api('DELETE', `/sessions/${t.dataset.pid}/route`);
+  } else if (t.matches('button.dev-rename')) {
+    api('POST', renamePath(t.dataset.target), {});
+  } else if (t.matches('button.dev-restore')) {
+    api('POST', renamePath(t.dataset.target), { restore: true });
   }
 });
 
@@ -242,6 +269,8 @@ document.addEventListener('dblclick', (e) => {
 });
 
 $('#refresh-devices').addEventListener('click', () => api('POST', '/devices/refresh'));
+$('#helper-check').addEventListener('click', () => api('GET', '/device-names'));
+$('#reapply').addEventListener('change', (e) => api('PATCH', '/device-names', { reapplyOnStart: e.target.checked }));
 $('#reset-all').addEventListener('click', () => {
   if (!confirm('Reset ALL apps to the Windows default output? This also clears per-app devices you set in Windows settings.')) return;
   api('POST', '/sessions/reset-routes');
@@ -258,6 +287,7 @@ function apply(e) {
     case 'devices.changed': state.devices = e.data; break;
     case 'sessions.changed': state.sessions = e.data; break;
     case 'engine.status': state.engine = e.data; break;
+    case 'devices.renamed': state.deviceNames = e.data; break;
     default: return false; // unknown event types are ignored (forward compatible)
   }
   state.version = e.version;
