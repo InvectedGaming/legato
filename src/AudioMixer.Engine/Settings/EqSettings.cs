@@ -34,8 +34,25 @@ public static class EqLimits
     public static readonly double[] DefaultFrequencies = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
     public const double DefaultQ = 1.41;
 
-    /// <summary>Channels that have an EQ: the captured app channels (the mic path is a separate feature).</summary>
-    public static bool HasEq(ChannelId c) => Channels.IsAppChannel(c);
+    /// <summary>Channels that have an EQ: the captured app channels and the mic (an EQ stage inside the mic processing chain).</summary>
+    public static bool HasEq(ChannelId c) => Channels.IsAppChannel(c) || c == ChannelId.Mic;
+
+    /// <summary>Preset category a channel uses: mic presets apply only to the mic, channel presets only to Game/Chat/Media/Aux.</summary>
+    public static EqPresetCategory CategoryFor(ChannelId c) => c == ChannelId.Mic ? EqPresetCategory.Mic : EqPresetCategory.Channel;
+
+    /// <summary>Every channel with an EQ, in API order: Game, Chat, Media, Aux, Mic.</summary>
+    public static IReadOnlyList<ChannelId> EqChannels { get; } = Channels.AppChannels.Append(ChannelId.Mic).ToArray();
+}
+
+/// <summary>
+/// Preset categories. A preset belongs to exactly one: channel presets (EQ of Game/Chat/Media/Aux, with the EQ's own safety limiter)
+/// and mic presets (the EQ stage of the mic chain, which never has a limiter of its own because the chain ends in the mic limiter).
+/// The category is derived from the preset's channel: Mic means a mic preset; null or an app channel means a channel preset.
+/// </summary>
+public enum EqPresetCategory
+{
+    Channel,
+    Mic,
 }
 
 /// <summary>One parametric band.</summary>
@@ -91,6 +108,16 @@ public sealed class EqValues
 
     public static EqValues Flat() => new();
 
+    /// <summary>Flat values for a preset category. Mic values never carry the EQ limiter (the mic chain has its own).</summary>
+    public static EqValues Flat(EqPresetCategory category) => new() { Limiter = category != EqPresetCategory.Mic };
+
+    /// <summary><see cref="Normalize"/> plus the category rule: mic values have no EQ limiter.</summary>
+    public void Normalize(EqPresetCategory category)
+    {
+        Normalize();
+        if (category == EqPresetCategory.Mic) Limiter = false;
+    }
+
     public EqValues Clone() => new()
     {
         Enabled = Enabled, Preamp = Preamp, BassBoost = BassBoost, TrebleBoost = TrebleBoost, VoiceClarity = VoiceClarity, Limiter = Limiter,
@@ -125,10 +152,17 @@ public sealed class ChannelEqSettings
 
     public ChannelEqSettings Clone() => new() { PresetId = PresetId, Values = Values.Clone() };
 
-    public void Normalize()
+    /// <summary>Default EQ of a channel: Flat (the mic gets the mic Flat preset, without the EQ limiter).</summary>
+    public static ChannelEqSettings Default(ChannelId channel) => EqLimits.CategoryFor(channel) == EqPresetCategory.Mic
+        ? new ChannelEqSettings { PresetId = EqPreset.MicFlatId, Values = EqValues.Flat(EqPresetCategory.Mic) }
+        : new ChannelEqSettings();
+
+    public void Normalize() => Normalize(EqPresetCategory.Channel);
+
+    public void Normalize(EqPresetCategory category)
     {
-        Values ??= EqValues.Flat();
-        Values.Normalize();
+        Values ??= EqValues.Flat(category);
+        Values.Normalize(category);
         if (string.IsNullOrWhiteSpace(PresetId)) PresetId = null;
     }
 }
@@ -144,11 +178,17 @@ public enum PresetSource
 public sealed class EqPreset
 {
     public const string FlatId = "flat";
+    public const string MicFlatId = "mic-flat";
 
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
-    /// <summary>Channel the preset is meant for (a UI hint and filter), or null for any channel. Any preset can be applied to any EQ channel.</summary>
+    /// <summary>Channel the preset is meant for, or null for any app channel. Mic = a mic preset (see <see cref="Category"/>).
+    /// Within the channel category this is only a UI hint: a channel preset can be applied to any of Game/Chat/Media/Aux.</summary>
     public ChannelId? Channel { get; set; }
+
+    /// <summary>Derived from <see cref="Channel"/>: Mic for mic presets, Channel otherwise. Presets apply only within their category.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public EqPresetCategory Category => Channel == ChannelId.Mic ? EqPresetCategory.Mic : EqPresetCategory.Channel;
     public PresetSource Source { get; set; } = PresetSource.User;
     /// <summary>For Sonar imports: the Sonar config id, so a re-import replaces instead of duplicating.</summary>
     public string? SourceId { get; set; }

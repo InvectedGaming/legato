@@ -8,7 +8,7 @@ A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) line
 - **Helper** (`src/AudioMixer.Helper`, `src/AudioMixer.Helper.Protocol`): optional Windows service (SYSTEM) that renames the VAC endpoints in Windows for the app. See "Windows device names" below.
 - **TypeScript client** (`clients/ts`): types generated from the spec, plus a typed WebSocket wrapper.
 - **Tests** (`tests/AudioMixer.Tests`): xUnit tests:
-  - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip, DSP, mic processing (gate, compressor, limiter, RNNoise framing, bypass, no allocations), and routing against a fake policy store;
+  - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip and migration, DSP, mic processing (gate, EQ placement, compressor, limiter, RNNoise framing, resampling at 44.1/96 kHz, bypass, no allocations), preset categories, Sonar import from a fixture, and routing against a fake policy store;
   - API contract: every endpoint, the validation errors, the WebSocket events checked against the schema, and spec drift. These tests use a fake engine, fake devices and a fake routing store.
 
 ## Run
@@ -51,7 +51,7 @@ The full guide is [docs/API.md](docs/API.md). It covers the concepts, every endp
 - WebSocket `/api/v1/events`: one snapshot when you connect, then typed delta events with a version number that only goes up, and level meters at 25 Hz.
 - `GET /api/v1/health` always answers 200 with a `status` (`ok`, `degraded`, `down`), so a UI can show a down engine.
 - App sessions are read every 2 s only while a WebSocket client is connected.
-- `GET /api/v1/version` lists capability flags (`eq`, `presets` and `micProcessing` are on; `deviceRename` is on only while the helper service answers), so a UI can detect features.
+- `GET /api/v1/version` lists capability flags (`eq`, `presets`, `micProcessing` and `micEq` are on; `deviceRename` is on only while the helper service answers), so a UI can detect features.
 - Spec: `GET /api/v1/openapi.json` (committed copy: `api/openapi.json`). Events: `api/events.schema.json`.
 - After a contract change, run `powershell -ExecutionPolicy Bypass -File scripts\regen-api.ps1`.
 
@@ -116,10 +116,10 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 ## EQ and presets
 
 - Game, Chat, Media and Aux each have an EQ: 10 parametric bands (RBJ biquads: peaking, low/high shelf, low/high pass, notch; 20 Hz-20 kHz, ±12 dB, Q 0.1-10), preamp, bass boost (100 Hz shelf), treble boost (8 kHz shelf), voice clarity (3 kHz peak) and a safety limiter that keeps the channel at or below 0 dBFS.
-- The EQ runs on the captured audio before the Monitoring/Streaming split, so both mixes hear it (as in Sonar). The mic has no EQ yet.
+- The EQ runs on the captured audio before the Monitoring/Streaming split, so both mixes hear it (as in Sonar). The mic has the same EQ as a stage of its processing chain (see below), without the safety limiter.
 - Changes crossfade over one buffer, so moving a band or switching a preset does not click. A flat EQ leaves the audio bit-for-bit unchanged.
-- Presets: built-in ones (Flat, Bass Boost, Bright, Loudness, Footsteps, Voice Clarity, Movie Dialog) plus your own. Your presets are saved in `presets.json` next to `settings.json`. A channel shows "modified" when you change it after applying a preset.
-- **Import from Sonar**: the "Import Sonar presets" button (or `POST /api/v1/presets/import/sonar`) reads a temporary read-only copy of SteelSeries Sonar's database. It never writes to Sonar's files. Features we lack (surround, reverb, smart volume, chat noise reduction) are skipped and listed.
+- Presets come in two categories. **Channel presets** (built-in: Flat, Bass Boost, Bright, Loudness, Footsteps, Voice Clarity, Movie Dialog) apply to Game, Chat, Media and Aux. **Mic presets** (built-in: Flat, Broadcast, Warm, Clarity) apply only to the mic EQ. You cannot apply one category to the other. Your presets are saved in `presets.json` next to `settings.json`. A channel shows "modified" when you change it after applying a preset.
+- **Import from Sonar**: the "Import Sonar presets" button (or `POST /api/v1/presets/import/sonar`) reads a temporary read-only copy of SteelSeries Sonar's database. It never writes to Sonar's files. Sonar's mic configs become mic presets. Features we lack (surround, reverb, smart volume, chat noise reduction, and Sonar's own mic noise cancelling, gate and volume stabilizer) are skipped and listed.
 
 ## Mic processing
 
@@ -127,12 +127,13 @@ The mic goes through a processing chain before it reaches Line 5, the sidetone a
 
 1. **Input gain** (-20..+20 dB).
 2. **High-pass** at about 80 Hz (adjustable 20..300 Hz). Removes rumble and handling noise.
-3. **Noise suppression** with RNNoise, an AI denoiser (BSD licence, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The strength blends denoised and original audio. It adds **20 ms** of latency, and it needs the mic at 48 kHz (otherwise it passes audio through and the UI says why).
+3. **Noise suppression** with RNNoise, an AI denoiser (BSD licence, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The strength blends denoised and original audio. It adds **20 ms** of latency at 48 kHz. RNNoise needs 48 kHz, so a mic at another rate (8..192 kHz) is resampled to 48 kHz and back (windowed-sinc, no allocation on the audio thread). That adds about 1.7 ms at 44.1 kHz and 1.5 ms at 96 kHz.
 4. **Noise gate** with threshold, hysteresis, attack, hold, release and range.
-5. **Compressor**: one "amount" knob, or manual threshold, ratio, attack, release, knee and makeup.
-6. **Limiter**: a ceiling (default -1 dBFS), so the mic never clips into Line 5.
+5. **EQ**: the same EQ as the channels (10 bands, preamp, bass/treble, voice clarity), with mic presets. It comes after the denoiser and the gate, so its boosts do not raise the noise they work on, and before the compressor, so the compressor reacts to the final tone. It has no limiter of its own (stage 7 is the limiter). On by default with the mic Flat preset, which changes nothing.
+6. **Compressor**: one "amount" knob, or manual threshold, ratio, attack, release, knee and makeup.
+7. **Limiter**: a ceiling (default -1 dBFS), so the mic never clips into Line 5.
 
-Processing is off by default (also for existing settings files). Turn it on in the Mic processing panel or with `PATCH /api/v1/channels/mic/processing` (see [docs/API.md](docs/API.md#mic-processing)). Each stage has its own switch. Changes are smooth: no clicks. The meters show the input and output level, whether the gate is open, and how much the gate, compressor and limiter reduce the level.
+Processing is off by default (also for existing settings files). Turn it on in the Mic processing panel or with `PATCH /api/v1/channels/mic/processing` (see [docs/API.md](docs/API.md#mic-processing)). The mic EQ uses the channel EQ endpoints with the channel id `mic` (`/api/v1/channels/mic/eq`, see [docs/API.md](docs/API.md#mic-eq)). Each stage has its own switch. Changes are smooth: no clicks. The meters show the input and output level, whether the gate is open, and how much the gate, compressor and limiter reduce the level.
 
 If you use the mixer's noise suppression, turn off Discord's own noise suppression (Krisp) and its automatic gain control.
 
@@ -169,4 +170,3 @@ Notes:
 - Virtual surround, reverb and smart volume (Sonar has them; the EQ import skips them).
 - App icons
 - Latency: all streams are shared mode, about 40-60 ms end to end. Exclusive mode and `IAudioClient3` are not used.
-- Noise suppression runs only when the mic is at 48 kHz. There is no resampler around it yet.

@@ -11,6 +11,8 @@ public enum MicStageId
     HighPass,
     NoiseSuppression,
     Gate,
+    /// <summary>The mic EQ. Its settings are the mic entry of the EQ API (GET/PATCH /api/v1/channels/mic/eq; eq.enabled is the stage switch).</summary>
+    Eq,
     Compressor,
     Limiter,
 }
@@ -27,8 +29,9 @@ public enum MicCompressorMode
 /// Mic cable (main fader) and the monitoring (sidetone) and streaming mixes.
 /// </summary>
 /// <param name="Enabled">Global switch. False = the whole chain is bypassed (the mic is untouched); stage settings are kept.</param>
-/// <param name="Order">Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, compressor, limiter.</param>
-/// <param name="LatencyMs">Total delay the chain adds right now, in ms (only noise suppression adds any).</param>
+/// <param name="Order">Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, eq, compressor, limiter.
+/// The eq stage is configured through /api/v1/channels/mic/eq (state.eq, channel mic), not here.</param>
+/// <param name="LatencyMs">Total delay the chain adds right now, in ms (only noise suppression adds any; the EQ adds none).</param>
 /// <param name="InputGain">Input gain (trim).</param>
 /// <param name="HighPass">High-pass (rumble) filter.</param>
 /// <param name="NoiseSuppression">AI noise suppression (RNNoise).</param>
@@ -53,10 +56,14 @@ public sealed record MicHighPass(bool Enabled, double FrequencyHz);
 /// <param name="Strength">0..100 %: blend of denoised (100) and original (0) audio.</param>
 /// <param name="Engine">Denoiser engine id. Always "rnnoise" in this version.</param>
 /// <param name="Available">True if the denoiser library loaded.</param>
-/// <param name="Active">True if it is denoising now (chain and stage on, library available, mic running at 48 kHz).</param>
+/// <param name="Active">True if it is denoising now (chain and stage on, library available, mic running at a supported rate).</param>
 /// <param name="Status">Why it is not active, for display; null when active.</param>
-/// <param name="LatencyMs">Delay the stage adds while active, in ms (20 ms: 10 ms framing + 10 ms model delay).</param>
-public sealed record MicNoiseSuppression(bool Enabled, double Strength, string Engine, bool Available, bool Active, string? Status, double LatencyMs);
+/// <param name="LatencyMs">Delay the stage adds while active, in ms: 20 ms at 48 kHz (10 ms framing + 10 ms model delay), plus the
+/// resampler delay at other rates (about 1.7 ms at 44.1 kHz, 1.5 ms at 96 kHz).</param>
+/// <param name="Resampled">True if the mic runs at another rate than 48 kHz, so the stage resamples to 48 kHz for the denoiser and
+/// back (supported mic rates: 8000..192000 Hz).</param>
+public sealed record MicNoiseSuppression(bool Enabled, double Strength, string Engine, bool Available, bool Active, string? Status, double LatencyMs,
+    bool Resampled);
 
 /// <summary>Noise gate stage. Opens above thresholdDb; closes below thresholdDb - hysteresisDb once holdMs has passed.</summary>
 /// <param name="Enabled">Stage switch.</param>

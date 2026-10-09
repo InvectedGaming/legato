@@ -22,16 +22,18 @@ public static class MicProcessingMapper
             : !p.Enabled ? "Mic processing is off."
             : !p.NoiseSuppression.Enabled ? "Noise suppression is off."
             : !running ? "The mic is not running."
-            : rate != NoiseSuppressor.SampleRate ? $"Needs a 48000 Hz mic format; the mic runs at {rate} Hz. Set the mic to 48000 Hz in Windows sound settings."
+            : !NoiseSuppressor.SupportsRate(rate) ? $"The mic runs at {rate} Hz; noise suppression supports {SincResampler.MinRate}..{SincResampler.MaxRate} Hz."
             : null;
         var active = status is null;
-        var nsLatency = Math.Round(NoiseSuppressor.LatencyMs, 2);
+        var resampled = running && rate != NoiseSuppressor.SampleRate && NoiseSuppressor.SupportsRate(rate);
+        var nsLatency = Math.Round(NoiseSuppressor.LatencyMsAt(running ? rate : NoiseSuppressor.SampleRate), 2);
         var c = p.Compressor;
         var eff = MicChainConfig.From(p).Compressor;
         return new MicProcessing(p.Enabled, Enum.GetValues<MicStageId>(), active ? nsLatency : 0,
             new MicInputGain(p.InputGain.Enabled, p.InputGain.GainDb),
             new MicHighPass(p.HighPass.Enabled, p.HighPass.FrequencyHz),
-            new MicNoiseSuppression(p.NoiseSuppression.Enabled, p.NoiseSuppression.Strength, DenoiserEngine, available, active, status, nsLatency),
+            new MicNoiseSuppression(p.NoiseSuppression.Enabled, p.NoiseSuppression.Strength, DenoiserEngine, available, active, status, nsLatency,
+                resampled),
             new MicGate(p.Gate.Enabled, p.Gate.ThresholdDb, p.Gate.HysteresisDb, p.Gate.AttackMs, p.Gate.HoldMs, p.Gate.ReleaseMs, p.Gate.RangeDb),
             new MicCompressor(c.Enabled, c.Mode == CompressorMode.Manual ? MicCompressorMode.Manual : MicCompressorMode.Simple, c.Amount,
                 c.ThresholdDb, c.Ratio, c.AttackMs, c.ReleaseMs, c.KneeDb, c.MakeupDb,
@@ -78,6 +80,7 @@ public static class MicProcessingEndpoints
             .ProducesProblem(400);
         api.MapPost(Path + "/reset", (MixerService svc, StateTracker t) =>
             {
+                svc.ApplyPreset(Engine.Model.ChannelId.Mic, EqPreset.MicFlatId); // the eq stage too
                 svc.UpdateMicProcessing(p =>
                 {
                     var d = new MicProcessingSettings { Enabled = p.Enabled };
@@ -91,7 +94,7 @@ public static class MicProcessingEndpoints
                 return TypedResults.Ok(t.Publish().MicProcessing);
             })
             .WithName("resetMicProcessing").WithTags("Mic processing")
-            .WithSummary("Reset every stage to its defaults (the global on/off switch is kept)");
+            .WithSummary("Reset every stage to its defaults, including the mic EQ (mic Flat preset, on). The global on/off switch is kept");
     }
 
     private static void Validate(MicProcessingUpdate b)

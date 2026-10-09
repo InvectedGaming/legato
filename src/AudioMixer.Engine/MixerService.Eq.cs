@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace AudioMixer.Engine;
 
 /// <summary>EQ state of one channel, for the API layer.</summary>
-/// <param name="Channel">Game, Chat, Media or Aux.</param>
+/// <param name="Channel">Game, Chat, Media, Aux or Mic.</param>
 /// <param name="Values">A copy of the values.</param>
 /// <param name="PresetId">Preset last applied, or null.</param>
 /// <param name="PresetName">Its name, or null.</param>
@@ -14,8 +14,10 @@ public sealed record ChannelEqDto(ChannelId Channel, EqValues Values, string? Pr
 
 /// <summary>
 /// Per-channel EQ and presets. The EQ sits on each captured app channel (Game, Chat, Media, Aux) before the split into the
-/// monitoring and streaming mixes, so both mixes hear it (as in Sonar). Values live in settings.json (MixerSettings.Eq);
-/// user and imported presets live in presets.json next to it.
+/// monitoring and streaming mixes, so both mixes hear it (as in Sonar). The mic has the same EQ as a stage of its processing
+/// chain (after the gate, before the compressor; without the EQ limiter, because the chain ends in its own limiter).
+/// Values live in settings.json (MixerSettings.Eq); user and imported presets live in presets.json next to it.
+/// Presets have a category (<see cref="EqPresetCategory"/>): mic presets apply only to the mic, channel presets only to the app channels.
 /// </summary>
 public sealed partial class MixerService
 {
@@ -36,7 +38,7 @@ public sealed partial class MixerService
 
     public IReadOnlyList<ChannelEqDto> GetEq()
     {
-        lock (_lock) return Channels.AppChannels.Select(EqDtoLocked).ToList();
+        lock (_lock) return EqLimits.EqChannels.Select(EqDtoLocked).ToList();
     }
 
     public ChannelEqDto GetEq(ChannelId channel)
@@ -71,25 +73,35 @@ public sealed partial class MixerService
             var e = _settings.ChannelEq(channel);
             var v = e.Values.Clone();
             edit(v);
-            v.Normalize();
+            v.Normalize(EqLimits.CategoryFor(channel));
             e.Values = v;
         }
         return AfterEqChange(channel);
     }
 
-    /// <summary>Copies a preset's values into a channel and links the channel to it (not modified).</summary>
+    /// <summary>Copies a preset's values into a channel and links the channel to it (not modified). The preset must be of the
+    /// channel's category (InvalidOperationException otherwise): mic presets only on the mic, channel presets only on Game..Aux.</summary>
     public ChannelEqDto ApplyPreset(ChannelId channel, string presetId)
     {
         RequireEqChannel(channel);
         lock (_lock)
         {
             var p = PresetsLocked.Find(presetId) ?? throw new KeyNotFoundException($"Unknown preset '{presetId}'.");
+            CheckCategory(p, channel);
             var e = _settings.ChannelEq(channel);
             e.Values = p.Values.Clone();
             e.PresetId = p.Id;
         }
         _logger.LogInformation("Applied preset {Preset} to {Channel}", presetId, channel);
         return AfterEqChange(channel);
+    }
+
+    private static void CheckCategory(EqPreset p, ChannelId channel)
+    {
+        if (p.Category == EqLimits.CategoryFor(channel)) return;
+        throw new InvalidOperationException(p.Category == EqPresetCategory.Mic
+            ? $"'{p.Name}' is a mic preset; it can only be applied to the mic."
+            : $"'{p.Name}' is a channel preset; the mic takes mic presets only.");
     }
 
     private ChannelEqDto AfterEqChange(ChannelId channel)
@@ -109,20 +121,31 @@ public sealed partial class MixerService
         return n;
     }
 
-    /// <summary>Creates a user preset from explicit values or from a channel's current EQ (exactly one of them).</summary>
+    /// <summary>
+    /// Creates a user preset from explicit values or from a channel's current EQ (exactly one of them). The category follows the
+    /// channel hint, or <paramref name="fromChannel"/> when there is no hint: channel Mic (or copying the mic) makes a mic preset.
+    /// A hint of the other category than <paramref name="fromChannel"/> is an ArgumentException.
+    /// </summary>
     public EqPreset CreatePreset(string name, ChannelId? channel, EqValues? values, ChannelId? fromChannel)
     {
         name = CheckPresetName(name);
         if (channel is { } c) RequireEqChannel(c);
         if ((values is null) == (fromChannel is null)) throw new ArgumentException("Give either values or fromChannel.");
-        if (fromChannel is { } fc) RequireEqChannel(fc);
+        if (fromChannel is { } fc)
+        {
+            RequireEqChannel(fc);
+            if (channel is { } hint && EqLimits.CategoryFor(hint) != EqLimits.CategoryFor(fc))
+                throw new ArgumentException("channel and fromChannel must both be the mic, or both app channels (mic and channel presets are separate).");
+            if (channel is null && fc == ChannelId.Mic) channel = ChannelId.Mic;
+        }
+        var category = channel is { } ch ? EqLimits.CategoryFor(ch) : EqPresetCategory.Channel;
         EqPreset preset;
         lock (_lock)
         {
             if (PresetsLocked.Stored.Count >= EqLimits.MaxUserPresets)
                 throw new InvalidOperationException($"At most {EqLimits.MaxUserPresets} presets can be stored.");
             var v = values?.Clone() ?? _settings.ChannelEq(fromChannel!.Value).Values.Clone();
-            v.Normalize();
+            v.Normalize(category);
             preset = new EqPreset { Id = PresetStore.NewId(), Name = name, Channel = channel, Source = PresetSource.User, Values = v };
             PresetsLocked.Upsert(preset);
             // Saving a channel's EQ as a preset links the channel to it, like Sonar's "save as".
@@ -133,8 +156,9 @@ public sealed partial class MixerService
         return preset.Clone();
     }
 
-    /// <summary>Changes a user or imported preset. Built-in presets are read-only (InvalidOperationException).</summary>
-    /// <param name="setChannel">True to change the channel hint to <paramref name="channel"/> (which may be null = any).</param>
+    /// <summary>Changes a user or imported preset. Built-in presets are read-only (InvalidOperationException). The category cannot
+    /// change: a mic preset keeps channel Mic, a channel preset cannot get channel Mic (ArgumentException).</summary>
+    /// <param name="setChannel">True to change the channel hint to <paramref name="channel"/> (which may be null = any app channel).</param>
     public EqPreset UpdatePreset(string id, string? name, bool setChannel, ChannelId? channel, EqValues? values)
     {
         if (name is not null) name = CheckPresetName(name);
@@ -144,12 +168,16 @@ public sealed partial class MixerService
         {
             var p = PresetsLocked.Find(id) ?? throw new KeyNotFoundException($"Unknown preset '{id}'.");
             if (p.BuiltIn) throw new InvalidOperationException("Built-in presets cannot be changed. Save a copy instead.");
+            if (setChannel && (channel is { } nc ? EqLimits.CategoryFor(nc) : EqPresetCategory.Channel) != p.Category)
+                throw new ArgumentException(p.Category == EqPresetCategory.Mic
+                    ? "A mic preset stays a mic preset: its channel is always mic."
+                    : "A channel preset cannot become a mic preset. Create a mic preset instead.");
             if (name is not null) p.Name = name;
             if (setChannel) p.Channel = channel;
             if (values is not null)
             {
                 var v = values.Clone();
-                v.Normalize();
+                v.Normalize(p.Category);
                 p.Values = v;
             }
             SavePresetsLocked();
@@ -177,7 +205,8 @@ public sealed partial class MixerService
     /// <summary>
     /// Imports SteelSeries Sonar configs as presets (read-only, from a copy of Sonar's database). By default only the user's own
     /// configs are imported; <paramref name="includeBuiltIn"/> also imports SteelSeries' shipped presets. Re-importing a config
-    /// replaces the earlier import of it. Mic configs and unknown roles are skipped and reported.
+    /// replaces the earlier import of it. Mic configs (role 3) become mic presets; Sonar's mic-only features (noise reduction,
+    /// gate, compressor and so on) are not imported and are listed in IgnoredFields. Unknown roles are skipped and reported.
     /// </summary>
     public SonarImportResult ImportSonar(bool includeBuiltIn)
     {
@@ -204,13 +233,11 @@ public sealed partial class MixerService
                 }
                 if (SonarImport.ChannelForRole(row.Role) is not { } channel)
                 {
-                    skipped.Add(new SonarSkippedItem(row.Name, row.Role, row.Role == 3
-                        ? "Mic config: the mic channel has no EQ in this version."
-                        : $"Unknown Sonar role {row.Role}."));
+                    skipped.Add(new SonarSkippedItem(row.Name, row.Role, $"Unknown Sonar role {row.Role}."));
                     continue;
                 }
                 SonarMapped mapped;
-                try { mapped = SonarImport.Map(row.Data); }
+                try { mapped = SonarImport.Map(row.Data, EqLimits.CategoryFor(channel)); }
                 catch (System.Text.Json.JsonException ex)
                 {
                     skipped.Add(new SonarSkippedItem(row.Name, row.Role, "Invalid config JSON: " + ex.Message));
@@ -252,7 +279,8 @@ public sealed partial class MixerService
         }
     }
 
-    /// <summary>Hands changed EQ values to the audio engine (a reference swap; the engine crossfades).</summary>
+    /// <summary>Hands changed EQ values to the audio engine (a reference swap; the engine crossfades). The mic EQ goes to the
+    /// mic chain with the rest of the mic processing settings.</summary>
     private void PushEq()
     {
         lock (_lock)
@@ -265,6 +293,19 @@ public sealed partial class MixerService
                 _pushedEq[c] = snapshot;
                 _engine.SetChannelEq(c, snapshot);
             }
+            PushMicProcessing();
         }
+    }
+
+    /// <summary>Snapshot of the mic EQ last handed to the mic chain. Reused while the values are unchanged, so the chain only
+    /// crossfades its EQ when the EQ really changed. Call under _lock.</summary>
+    private EqValues MicEqSnapshotLocked()
+    {
+        var v = _settings.ChannelEq(ChannelId.Mic).Values;
+        if (_pushedEq.TryGetValue(ChannelId.Mic, out var last) && last.ValueEquals(v)) return last;
+        var snapshot = v.Clone();
+        snapshot.Limiter = false; // the mic chain ends in its own limiter; never double-limit
+        _pushedEq[ChannelId.Mic] = snapshot;
+        return snapshot;
     }
 }

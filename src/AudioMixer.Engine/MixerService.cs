@@ -76,10 +76,10 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         PushMicProcessing();
     }
 
-    /// <summary>Hands the current mic processing settings to the engine (if it can process the mic). Call under _lock or before sharing.</summary>
+    /// <summary>Hands the current mic processing settings and the mic EQ to the engine (if it can process the mic). Call under _lock or before sharing.</summary>
     private void PushMicProcessing()
     {
-        if (_engine is IMicProcessingEngine mic) mic.SetMicProcessing(MicChainConfig.From(_settings.Mic.Processing));
+        if (_engine is IMicProcessingEngine mic) mic.SetMicProcessing(MicChainConfig.From(_settings.Mic.Processing, MicEqSnapshotLocked()));
     }
 
     /// <summary>Raised (on any thread) after settings or devices change.</summary>

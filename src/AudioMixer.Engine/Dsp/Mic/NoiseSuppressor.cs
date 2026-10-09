@@ -52,9 +52,14 @@ internal static unsafe class RnNoiseNative
 /// <summary>
 /// AI noise suppression (RNNoise). Downmixes the interleaved input to mono, runs RNNoise on 480-sample frames and writes the
 /// result to every channel. <see cref="Strength"/> blends the denoised signal with the time-aligned dry signal (100 = fully
-/// denoised). Any buffer size works: samples are collected into frames, and the output is always exactly
-/// <see cref="LatencySamples"/> behind the input (the frame collection plus RNNoise's own analysis delay).
-/// Runs only at 48 kHz; at other rates (or without the native library) it passes audio through untouched and reports why.
+/// denoised). Any buffer size works: samples are collected into frames, and the output is always exactly a fixed delay behind
+/// the input (the frame collection plus RNNoise's own analysis delay).
+/// <para>RNNoise only works at 48 kHz. At any other rate from <see cref="SincResampler.MinRate"/> to <see cref="SincResampler.MaxRate"/>
+/// the mono signal is resampled to 48 kHz (windowed-sinc, <see cref="SincResampler"/>), denoised, and resampled back. A small FIFO
+/// at the device rate, primed with <see cref="ResamplePrimeSamples"/> samples of silence, turns the resamplers' variable output counts
+/// into exactly one output sample per input sample, so the delay stays fixed (<see cref="LatencyMsAt"/>). All buffers are
+/// allocated in the constructor; Process never allocates. Outside that range (or without the native library) the stage passes
+/// audio through untouched and reports why.</para>
 /// </summary>
 public sealed class NoiseSuppressor : IAudioEffect, IDisposable
 {
@@ -64,11 +69,15 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
     /// <summary>RNNoise's internal delay (overlap-add analysis/synthesis): its output lags its input by one frame.</summary>
     public const int RnNoiseDelaySamples = FrameSize;
 
-    /// <summary>Total added latency: frame collection (480) + RNNoise delay (480) = 960 samples = 20 ms at 48 kHz.</summary>
+    /// <summary>Added latency at 48 kHz: frame collection (480) + RNNoise delay (480) = 960 samples = 20 ms.</summary>
     public const int LatencySamples = FrameSize + RnNoiseDelaySamples;
 
+    /// <summary>Latency at 48 kHz (no resampling): 20 ms.</summary>
     public static double LatencyMs => LatencySamples * 1000.0 / SampleRate;
 
+    /// <summary>Device-rate samples per resampling step (bounds every internal buffer).</summary>
+    private const int Chunk = 1024;
+    private const int FifoSize = 16384; // power of two, > prime + Chunk + resampler jitter
     private const int DryRingSize = 4096; // power of two, > LatencySamples
     private const float Scale = 32768f;
 
@@ -77,6 +86,16 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
     private readonly float[] _nativeIn = new float[FrameSize];
     private readonly float[] _nativeOut = new float[FrameSize];
     private readonly float[] _dry = new float[DryRingSize];
+
+    // Resampled path (rate != 48 kHz). Sized for the whole supported rate range.
+    private readonly SincResampler _down = new(Chunk);
+    private readonly SincResampler _up;
+    private readonly float[] _mono = new float[Chunk];
+    private readonly float[] _core;
+    private readonly float[] _upOut;
+    private readonly float[] _fifo = new float[FifoSize];
+    private long _fifoRead, _fifoWrite;
+
     private IntPtr _state;
     private long _written; // mono samples written into the dry ring
     private int _pos;
@@ -87,6 +106,10 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
 
     public NoiseSuppressor()
     {
+        var coreMax = (int)Math.Ceiling(Chunk * (double)SampleRate / SincResampler.MinRate) + 4;
+        _core = new float[coreMax];
+        _up = new SincResampler(coreMax);
+        _upOut = new float[(int)Math.Ceiling(coreMax * (double)SincResampler.MaxRate / SampleRate) + 4];
         Error = RnNoiseNative.Error;
         if (Error is null)
         {
@@ -106,24 +129,54 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
     /// <summary>0..100: blend of denoised (100) and dry (0) signal.</summary>
     public float Strength { get; set; } = 100;
 
-    /// <summary>True when the last Process call actually denoised (enabled, library loaded, 48 kHz).</summary>
+    /// <summary>True when the last Process call actually denoised (enabled, library loaded, supported rate).</summary>
     public bool Active { get; private set; }
 
+    /// <summary>True when a sample rate can be denoised: 48 kHz directly, or any rate the resampler supports.</summary>
+    public static bool SupportsRate(int rate) => rate == SampleRate || SincResampler.Supports(rate);
+
     /// <summary>True when the current format can be denoised.</summary>
-    public bool CanRun => _state != IntPtr.Zero && _rate == SampleRate;
+    public bool CanRun => _state != IntPtr.Zero && SupportsRate(_rate);
+
+    /// <summary>True when the current rate is not 48 kHz, so the stage resamples around RNNoise.</summary>
+    public bool Resampling => _rate != SampleRate && SincResampler.Supports(_rate);
+
+    /// <summary>Times the output FIFO ran short (never expected; the priming covers the resamplers' lag). For tests and diagnostics.</summary>
+    public long Underruns { get; private set; }
 
     /// <summary>RNNoise's voice-activity probability for the last frame, 0..1.</summary>
     public float VoiceProbability => BitConverter.Int32BitsToSingle(Volatile.Read(ref _vadBits));
+
+    /// <summary>
+    /// Silence the output FIFO starts with at a device rate other than 48 kHz: the most the two resamplers can hold back (their kernel
+    /// half-widths, the up-resampler's converted to the device rate) plus rounding. 0 at 48 kHz.
+    /// </summary>
+    public static int ResamplePrimeSamples(int rate)
+    {
+        if (rate == SampleRate || !SincResampler.Supports(rate)) return 0;
+        var down = SincResampler.HalfWidthFor(rate, SampleRate) + 1;           // device-rate samples
+        var up = SincResampler.HalfWidthFor(SampleRate, rate) + 1;             // 48 kHz samples
+        return down + (int)Math.Ceiling(up * (double)rate / SampleRate) + 2;
+    }
+
+    /// <summary>Total added latency in ms at a device rate: 20 ms, plus the resampling FIFO when the rate is not 48 kHz.</summary>
+    public static double LatencyMsAt(int rate) =>
+        rate <= 0 || rate == SampleRate || !SincResampler.Supports(rate) ? LatencyMs : LatencyMs + ResamplePrimeSamples(rate) * 1000.0 / rate;
 
     public void Prepare(int sampleRate, int channels)
     {
         _rate = sampleRate;
         _channels = Math.Max(1, channels);
+        if (Resampling)
+        {
+            _down.Configure(sampleRate, SampleRate);
+            _up.Configure(SampleRate, sampleRate);
+        }
         Reset();
     }
 
-    /// <summary>Clears the frame buffers. RNNoise's own recurrent state is kept: rnnoise_init allocates in some versions,
-    /// so it is never called on the audio thread, and the network re-adapts within a few frames anyway.</summary>
+    /// <summary>Clears the frame buffers and the resampling state. RNNoise's own recurrent state is kept: rnnoise_init allocates in
+    /// some versions, so it is never called on the audio thread, and the network re-adapts within a few frames anyway.</summary>
     public void Reset()
     {
         Array.Clear(_in);
@@ -133,6 +186,11 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
         _pos = 0;
         _mix = Math.Clamp(Strength, 0, 100) / 100f;
         Volatile.Write(ref _vadBits, 0);
+        _down.Reset();
+        _up.Reset();
+        Array.Clear(_fifo);
+        _fifoRead = 0;
+        _fifoWrite = ResamplePrimeSamples(_rate);
     }
 
     public void Process(Span<float> buf)
@@ -140,6 +198,13 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
         Active = false;
         if (!Enabled || !CanRun) return;
         Active = true;
+        if (_rate == SampleRate) ProcessDirect(buf);
+        else ProcessResampled(buf);
+    }
+
+    /// <summary>48 kHz: one mono sample in, one (delayed) sample out.</summary>
+    private void ProcessDirect(Span<float> buf)
+    {
         var ch = _channels;
         var frames = buf.Length / ch;
         var inv = 1f / ch;
@@ -148,21 +213,64 @@ public sealed class NoiseSuppressor : IAudioEffect, IDisposable
             var o = f * ch;
             var mono = 0f;
             for (var c = 0; c < ch; c++) mono += buf[o + c];
-            mono *= inv;
-            if (!float.IsFinite(mono)) mono = 0;
-
-            var y = _out[_pos];
+            var y = Tick(mono * inv);
             for (var c = 0; c < ch; c++) buf[o + c] = y;
+        }
+    }
 
-            _in[_pos] = mono;
-            _dry[(int)(_written & (DryRingSize - 1))] = mono;
-            _written++;
-            if (++_pos == FrameSize)
+    /// <summary>Other rates: mono → 48 kHz → RNNoise framing → device rate → FIFO, in chunks of at most <see cref="Chunk"/> frames.</summary>
+    private void ProcessResampled(Span<float> buf)
+    {
+        var ch = _channels;
+        var frames = buf.Length / ch;
+        var inv = 1f / ch;
+        for (var start = 0; start < frames; start += Chunk)
+        {
+            var n = Math.Min(Chunk, frames - start);
+            for (var f = 0; f < n; f++)
             {
-                RunFrame();
-                _pos = 0;
+                var o = (start + f) * ch;
+                var mono = 0f;
+                for (var c = 0; c < ch; c++) mono += buf[o + c];
+                _mono[f] = mono * inv;
+            }
+            var m = _down.Process(_mono.AsSpan(0, n), _core);
+            for (var i = 0; i < m; i++) _core[i] = Tick(_core[i]);
+            var k = _up.Process(_core.AsSpan(0, m), _upOut);
+            for (var i = 0; i < k; i++)
+            {
+                if (_fifoWrite - _fifoRead >= FifoSize) _fifoRead++; // cannot happen in steady state; drop the oldest rather than corrupt
+                _fifo[(int)(_fifoWrite++ & (FifoSize - 1))] = _upOut[i];
+            }
+            for (var f = 0; f < n; f++)
+            {
+                float y;
+                if (_fifoRead < _fifoWrite) y = _fifo[(int)(_fifoRead++ & (FifoSize - 1))];
+                else
+                {
+                    y = 0;
+                    Underruns++;
+                }
+                var o = (start + f) * ch;
+                for (var c = 0; c < ch; c++) buf[o + c] = y;
             }
         }
+    }
+
+    /// <summary>One 48 kHz mono sample in, the output <see cref="LatencySamples"/> earlier out (denoised/dry blend).</summary>
+    private float Tick(float mono)
+    {
+        if (!float.IsFinite(mono)) mono = 0;
+        var y = _out[_pos];
+        _in[_pos] = mono;
+        _dry[(int)(_written & (DryRingSize - 1))] = mono;
+        _written++;
+        if (++_pos == FrameSize)
+        {
+            RunFrame();
+            _pos = 0;
+        }
+        return y;
     }
 
     private void RunFrame()

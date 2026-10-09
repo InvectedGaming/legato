@@ -3,6 +3,8 @@ using AudioMixer.Engine.Settings;
 namespace AudioMixer.Engine.Dsp.Mic;
 
 /// <summary>Immutable snapshot of the chain parameters, handed from the control thread to the audio thread.</summary>
+/// <param name="Eq">Mic EQ values (the EQ stage; its Enabled is the stage switch). Never mutated after it is handed over. Its
+/// limiter flag is ignored: the chain ends in its own limiter. Null = EQ stage off.</param>
 public sealed record MicChainConfig(
     bool Enabled,
     bool InputGainEnabled, float InputGainDb,
@@ -10,9 +12,12 @@ public sealed record MicChainConfig(
     bool NoiseSuppressionEnabled, float NoiseSuppressionStrength,
     bool GateEnabled, float GateThresholdDb, float GateHysteresisDb, float GateAttackMs, float GateHoldMs, float GateReleaseMs, float GateRangeDb,
     bool CompressorEnabled, CompressorParams Compressor,
-    bool LimiterEnabled, float LimiterCeilingDb, float LimiterReleaseMs)
+    bool LimiterEnabled, float LimiterCeilingDb, float LimiterReleaseMs,
+    EqValues? Eq = null)
 {
-    public static MicChainConfig From(MicProcessingSettings s)
+    /// <param name="s">Processing settings.</param>
+    /// <param name="eq">Mic EQ snapshot (not copied: the caller hands over an instance it never mutates again), or null for no EQ.</param>
+    public static MicChainConfig From(MicProcessingSettings s, EqValues? eq = null)
     {
         var c = s.Compressor;
         var comp = c.Mode == CompressorMode.Simple
@@ -25,8 +30,11 @@ public sealed record MicChainConfig(
             s.Gate.Enabled, (float)s.Gate.ThresholdDb, (float)s.Gate.HysteresisDb, (float)s.Gate.AttackMs, (float)s.Gate.HoldMs,
             (float)s.Gate.ReleaseMs, (float)s.Gate.RangeDb,
             c.Enabled, comp,
-            s.Limiter.Enabled, (float)s.Limiter.CeilingDb, (float)s.Limiter.ReleaseMs);
+            s.Limiter.Enabled, (float)s.Limiter.CeilingDb, (float)s.Limiter.ReleaseMs,
+            eq);
     }
+
+    public bool EqEnabled => Eq is { Enabled: true };
 
     public static readonly MicChainConfig Off = From(new MicProcessingSettings());
 }
@@ -47,7 +55,10 @@ public sealed record MicProcessingMeters(bool Active, float Input, float Output,
 }
 
 /// <summary>
-/// The mic processing chain: input gain → high-pass → noise suppression (RNNoise) → noise gate → compressor → limiter.
+/// The mic processing chain: input gain → high-pass → noise suppression (RNNoise) → noise gate → EQ → compressor → limiter.
+/// <para>The EQ is the channel EQ (<see cref="EqProcessor"/>: preamp, 10 bands, bass/treble, voice clarity) without its safety
+/// limiter, because the chain's own limiter comes last. It sits after the denoiser and the gate, so boosts do not raise the noise
+/// floor those stages work on, and before the compressor, so the compressor reacts to the tone the listener hears.</para>
 /// <para>Threading: <see cref="Configure"/> and <see cref="TakeMeters"/> may be called from any thread; <see cref="Process"/>
 /// runs on the mic capture thread only. A new config is a reference swap picked up at the next buffer.</para>
 /// <para>Glitch-free changes: parameter changes ramp or move envelopes/targets only; switching a stage (or the whole chain)
@@ -64,13 +75,15 @@ public sealed class MicChain : IDisposable
     private readonly HighPassFilter _highPass = new();
     private readonly NoiseSuppressor _denoise;
     private readonly NoiseGate _gate = new();
+    private readonly EqProcessor _eq = new();
     private readonly Compressor _comp = new();
     private readonly Limiter _limiter = new();
     private readonly Slot[] _slots;
-    private readonly Slot _gainSlot, _hpfSlot, _nsSlot, _gateSlot, _compSlot, _limSlot;
+    private readonly Slot _gainSlot, _hpfSlot, _nsSlot, _gateSlot, _eqSlot, _compSlot, _limSlot;
 
     private volatile MicChainConfig _pending = MicChainConfig.Off;
     private MicChainConfig? _applied;
+    private EqValues? _eqSource;
     private float[] _bypass = new float[8192 * Channels];
     private float[] _scratch = new float[8192 * Channels];
     private float _globalMix; // 0 = bypassed, 1 = processed
@@ -93,13 +106,14 @@ public sealed class MicChain : IDisposable
         _hpfSlot = new Slot(_highPass);
         _nsSlot = new Slot(_denoise);
         _gateSlot = new Slot(_gate);
+        _eqSlot = new Slot(_eq);
         _compSlot = new Slot(_comp);
         _limSlot = new Slot(_limiter);
-        _slots = new[] { _gainSlot, _hpfSlot, _nsSlot, _gateSlot, _compSlot, _limSlot };
+        _slots = new[] { _gainSlot, _hpfSlot, _nsSlot, _gateSlot, _eqSlot, _compSlot, _limSlot };
     }
 
     /// <summary>Stage ids in processing order (the wire names).</summary>
-    public static readonly IReadOnlyList<string> Order = new[] { "inputGain", "highPass", "noiseSuppression", "gate", "compressor", "limiter" };
+    public static readonly IReadOnlyList<string> Order = new[] { "inputGain", "highPass", "noiseSuppression", "gate", "eq", "compressor", "limiter" };
 
     /// <summary>Why the denoiser cannot run at all (native library missing), else null.</summary>
     public string? NoiseSuppressorError => _denoise.Error;
@@ -152,6 +166,7 @@ public sealed class MicChain : IDisposable
             _gateOpen = _gate.IsOpen;
         }
         else _gateOpen = true;
+        RunSlot(_eqSlot, buf);
         RunSlot(_compSlot, buf);
         if (_compSlot.Mix > 0) _compGr.Push(_comp.MaxReductionDbLastBlock * _compSlot.Mix);
         RunSlot(_limSlot, buf);
@@ -205,10 +220,17 @@ public sealed class MicChain : IDisposable
         _comp.Params = c.Compressor;
         _limiter.CeilingDb = c.LimiterCeilingDb;
         _limiter.ReleaseMs = c.LimiterReleaseMs;
+        // A new values reference makes the EQ crossfade to the new curve over one buffer (same reference = no change).
+        if (!ReferenceEquals(_eqSource, c.Eq))
+        {
+            _eqSource = c.Eq;
+            _eq.SetValues(c.Eq is { Limiter: true } ? WithoutLimiter(c.Eq) : c.Eq);
+        }
         _gainSlot.Want = c.InputGainEnabled;
         _hpfSlot.Want = c.HighPassEnabled;
         _nsSlot.Want = c.NoiseSuppressionEnabled;
         _gateSlot.Want = c.GateEnabled;
+        _eqSlot.Want = c.EqEnabled;
         _compSlot.Want = c.CompressorEnabled;
         _limSlot.Want = c.LimiterEnabled;
         if (_applied is null)
@@ -218,6 +240,15 @@ public sealed class MicChain : IDisposable
             _globalMix = c.Enabled ? 1 : 0;
         }
         _applied = c;
+    }
+
+    /// <summary>Defensive copy for a config built with the EQ limiter on (MixerService never does that). Allocates, but only on a
+    /// misconfigured config change, never per buffer.</summary>
+    private static EqValues WithoutLimiter(EqValues v)
+    {
+        var c = v.Clone();
+        c.Limiter = false;
+        return c;
     }
 
     private void RunSlot(Slot slot, Span<float> buf)

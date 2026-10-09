@@ -31,7 +31,7 @@ public class EqSettingsTests : IDisposable
             NullLogger.Instance, (_, _) => engine ?? new RecordingEngine()) { SonarSource = new FixtureSonarSource() };
 
     [Fact]
-    public void Old_settings_without_eq_get_flat_eq_on_every_app_channel()
+    public void Old_settings_without_eq_get_flat_eq_on_every_channel()
     {
         var s = SettingsStore.Deserialize("""{ "version": 1, "eq": null }""");
         foreach (var c in Channels.AppChannels)
@@ -39,7 +39,8 @@ public class EqSettingsTests : IDisposable
             Assert.Equal(EqPreset.FlatId, s.ChannelEq(c).PresetId);
             Assert.True(s.ChannelEq(c).Values.ValueEquals(EqValues.Flat()));
         }
-        Assert.False(s.Eq!.ContainsKey(ChannelId.Mic));
+        Assert.Equal(EqPreset.MicFlatId, s.ChannelEq(ChannelId.Mic).PresetId);
+        Assert.True(s.ChannelEq(ChannelId.Mic).Values.ValueEquals(EqValues.Flat(EqPresetCategory.Mic)));
     }
 
     [Fact]
@@ -85,8 +86,11 @@ public class EqSettingsTests : IDisposable
         svc.UpdateEq(ChannelId.Game, v => v.Bands[0].Gain = 0); // no change: nothing pushed
         Assert.Equal(3, engine.Calls.Count);
 
-        Assert.Throws<KeyNotFoundException>(() => svc.UpdateEq(ChannelId.Mic, _ => { }));
+        Assert.Throws<KeyNotFoundException>(() => svc.UpdateEq(ChannelId.Stream, _ => { }));
         Assert.Throws<KeyNotFoundException>(() => svc.ApplyPreset(ChannelId.Chat, "nope"));
+        Assert.Equal(3, engine.Calls.Count);
+        svc.UpdateEq(ChannelId.Mic, v => v.TrebleBoost = 2); // the mic EQ goes to the mic chain, not SetChannelEq
+        Assert.Equal(3, engine.Calls.Count);
     }
 
     [Fact]
@@ -207,14 +211,14 @@ public class EqSettingsTests : IDisposable
     [Theory]
     [InlineData(1, ChannelId.Game)]
     [InlineData(2, ChannelId.Chat)]
+    [InlineData(3, ChannelId.Mic)]
     [InlineData(4, ChannelId.Media)]
     [InlineData(5, ChannelId.Aux)]
     public void Sonar_roles_map_to_channels(int role, ChannelId channel) => Assert.Equal(channel, SonarImport.ChannelForRole(role));
 
     [Fact]
-    public void Sonar_mic_and_unknown_roles_have_no_channel()
+    public void Sonar_unknown_roles_have_no_channel()
     {
-        Assert.Null(SonarImport.ChannelForRole(3));
         Assert.Null(SonarImport.ChannelForRole(0));
         Assert.Null(SonarImport.ChannelForRole(6));
     }
@@ -224,9 +228,9 @@ public class EqSettingsTests : IDisposable
     {
         using var svc = Service();
         var r = svc.ImportSonar(includeBuiltIn: false);
-        Assert.Equal(2, r.Imported.Count); // game + chat customs
+        Assert.Equal(3, r.Imported.Count); // game + chat + mic customs
         Assert.Equal(1, r.BuiltInSkipped);
-        Assert.Contains(r.Skipped, s => s.Role == 3 && s.Reason.Contains("Mic"));
+        Assert.DoesNotContain(r.Skipped, s => s.Role == 3);
         Assert.Contains(r.Skipped, s => s.Role == 9);
         Assert.Contains(r.Skipped, s => s.Name == "Broken" && s.Reason.Contains("JSON"));
         Assert.All(r.Imported, i => Assert.False(i.Replaced));
@@ -234,10 +238,10 @@ public class EqSettingsTests : IDisposable
         Assert.Equal(PresetSource.Sonar, r.Imported[0].Preset.Source);
 
         var again = svc.ImportSonar(includeBuiltIn: true);
-        Assert.Equal(3, again.Imported.Count);
-        Assert.Equal(2, again.Imported.Count(i => i.Replaced));
+        Assert.Equal(4, again.Imported.Count);
+        Assert.Equal(3, again.Imported.Count(i => i.Replaced));
         Assert.Equal(0, again.BuiltInSkipped);
-        Assert.Equal(3, svc.GetPresets().Count(p => p.Source == PresetSource.Sonar));
+        Assert.Equal(4, svc.GetPresets().Count(p => p.Source == PresetSource.Sonar));
         var bass = svc.GetPresets().Single(p => p.Name == "Sonar Media: Music: Deep Bass");
         Assert.Equal(6, bass.Values.BassBoost);
     }

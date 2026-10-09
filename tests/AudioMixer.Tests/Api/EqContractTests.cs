@@ -43,7 +43,8 @@ public class EqContractTests
         var v = await Read<VersionInfo>(await host.Client().GetAsync("/api/v1/version"));
         Assert.True(v.Capabilities.Eq && v.Capabilities.Presets);
         var eq = v.Limits.Eq;
-        Assert.Equal(new[] { ApiChannelId.Game, ApiChannelId.Chat, ApiChannelId.Media, ApiChannelId.Aux }, eq.ChannelIds);
+        Assert.Equal(new[] { ApiChannelId.Game, ApiChannelId.Chat, ApiChannelId.Media, ApiChannelId.Aux, ApiChannelId.Mic }, eq.ChannelIds);
+        Assert.True(v.Capabilities.MicEq);
         Assert.Equal(10, eq.BandCount);
         Assert.Equal((20, 20000, -12, 12, 0.1, 10), (eq.FrequencyMin, eq.FrequencyMax, eq.GainMin, eq.GainMax, eq.QMin, eq.QMax));
         Assert.Equal(0, eq.LimiterCeilingDb);
@@ -54,8 +55,8 @@ public class EqContractTests
     {
         using var host = new ApiTestHost();
         var s = await Read<State>(await host.Client().GetAsync("/api/v1/state"));
-        Assert.Equal(4, s.Eq.Count);
-        Assert.All(s.Eq, e =>
+        Assert.Equal(5, s.Eq.Count);
+        Assert.All(s.Eq.Where(e => e.Channel != ApiChannelId.Mic), e =>
         {
             Assert.Equal("flat", e.PresetId);
             Assert.Equal("Flat", e.PresetName);
@@ -63,8 +64,11 @@ public class EqContractTests
             Assert.True(e.Eq.Enabled && e.Eq.Limiter);
             Assert.Equal(10, e.Eq.Bands.Count);
         });
+        var mic = s.Eq.Single(e => e.Channel == ApiChannelId.Mic);
+        Assert.Equal(("mic-flat", "Flat", false, true, false), (mic.PresetId, mic.PresetName, mic.Modified, mic.Eq.Enabled, mic.Eq.Limiter));
         Assert.Equal("flat", s.Presets[0].Id);
         Assert.All(s.Presets, p => Assert.True(p.BuiltIn && p.Origin == PresetOrigin.BuiltIn));
+        Assert.All(s.Presets, p => Assert.Equal(p.Channel == ApiChannelId.Mic ? PresetCategory.Mic : PresetCategory.Channel, p.Category));
     }
 
     [Fact]
@@ -115,9 +119,9 @@ public class EqContractTests
     }
 
     [Theory]
-    [InlineData("/api/v1/channels/mic/eq")]
     [InlineData("/api/v1/channels/stream/eq")]
-    [InlineData("/api/v1/channels/mic/eq/response")]
+    [InlineData("/api/v1/channels/stream/eq/response")]
+    [InlineData("/api/v1/channels/nope/eq")]
     public async Task Channels_without_eq_are_not_found(string url)
     {
         using var host = new ApiTestHost();
@@ -181,9 +185,13 @@ public class EqContractTests
         Assert.DoesNotContain(forGame, x => x.Id == p.Id);
         Assert.Contains(forGame, x => x.Id == "footsteps");
         Assert.DoesNotContain(forGame, x => x.Id == "movie-dialog");
+        Assert.DoesNotContain(forGame, x => x.Category == PresetCategory.Mic);
         var forMedia = await Read<List<Preset>>(await c.GetAsync("/api/v1/presets?channel=media"));
         Assert.Contains(forMedia, x => x.Id == p.Id);
-        await Problem(await c.GetAsync("/api/v1/presets?channel=mic"), 400, "validation_failed");
+        var forMic = await Read<List<Preset>>(await c.GetAsync("/api/v1/presets?channel=mic"));
+        Assert.All(forMic, x => Assert.Equal(PresetCategory.Mic, x.Category));
+        Assert.Contains(forMic, x => x.Id == "mic-broadcast");
+        await Problem(await c.GetAsync("/api/v1/presets?channel=stream"), 400, "validation_failed");
 
         var u = await Read<Preset>(await Patch(c, $"/api/v1/presets/{p.Id}", """{"name":"Late night","clearChannel":true,"eq":{"preamp":-2}}"""));
         Assert.Equal("Late night", u.Name);
@@ -210,7 +218,8 @@ public class EqContractTests
         await Problem(await Post(c, "/api/v1/presets", """{"name":"  "}"""), 400, "validation_failed");
         await Problem(await Post(c, "/api/v1/presets", """{"eq":{}}"""), 400, "validation_failed");
         await Problem(await Post(c, "/api/v1/presets", """{"name":"x","eq":{},"fromChannel":"game"}"""), 400, "validation_failed");
-        await Problem(await Post(c, "/api/v1/presets", """{"name":"x","channel":"mic"}"""), 400, "validation_failed");
+        await Problem(await Post(c, "/api/v1/presets", """{"name":"x","channel":"stream"}"""), 400, "bad_request"); // not a channel id
+        await Problem(await Post(c, "/api/v1/presets", """{"name":"x","channel":"game","fromChannel":"mic"}"""), 400, "validation_failed");
         await Problem(await Patch(c, $"/api/v1/presets/{p.Id}", """{"channel":"game","clearChannel":true}"""), 400, "validation_failed");
 
         // Persisted next to the settings file.
@@ -227,19 +236,22 @@ public class EqContractTests
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var report = await Read<SonarImportReport>(r);
         Assert.Equal("fixture:sonar-configs.json", report.Source);
-        Assert.Equal(2, report.Imported.Count);
+        Assert.Equal(3, report.Imported.Count); // game, chat and mic
         Assert.Equal(1, report.BuiltInSkipped);
-        Assert.Equal(3, report.Skipped.Count);
+        Assert.Equal(2, report.Skipped.Count); // unknown role, broken JSON
+        var mic = report.Imported.Single(i => i.Preset.Channel == ApiChannelId.Mic);
+        Assert.Equal((PresetCategory.Mic, "Sonar Mic: Custom", false), (mic.Preset.Category, mic.Preset.Name, mic.Preset.Eq.Limiter));
+        Assert.Contains("noiseCancelingState", mic.IgnoredFields);
         var game = report.Imported.Single(i => i.Preset.Channel == ApiChannelId.Game);
         Assert.Equal(PresetOrigin.Sonar, game.Preset.Origin);
         Assert.Contains("reverbGainDB", game.IgnoredFields);
         Assert.NotEmpty(game.Warnings);
 
         var all = await Read<SonarImportReport>(await Post(c, "/api/v1/presets/import/sonar", """{"includeBuiltIn":true}"""));
-        Assert.Equal(3, all.Imported.Count);
-        Assert.Equal(2, all.Imported.Count(i => i.Replaced));
+        Assert.Equal(4, all.Imported.Count);
+        Assert.Equal(3, all.Imported.Count(i => i.Replaced));
         var state = await Read<State>(await c.GetAsync("/api/v1/state"));
-        Assert.Equal(3, state.Presets.Count(p => p.Origin == PresetOrigin.Sonar));
+        Assert.Equal(4, state.Presets.Count(p => p.Origin == PresetOrigin.Sonar));
 
         await Problem(await Post(c, "/api/v1/presets/import/sonar", """{"builtIn":true}"""), 400, "bad_request");
     }
@@ -275,7 +287,7 @@ public class EqContractTests
         var c = host.Client();
         using var ws = await Connect(host);
         var snap = await Receive(ws);
-        Assert.Equal(4, snap["data"]!["eq"]!.AsArray().Count);
+        Assert.Equal(5, snap["data"]!["eq"]!.AsArray().Count);
         var v0 = snap["version"]!.GetValue<long>();
 
         var r = await Patch(c, "/api/v1/channels/chat/eq", """{"voiceClarity":3}""");

@@ -10,7 +10,7 @@ public static class EqEndpoints
     {
         // ---------- per-channel EQ ----------
         api.MapGet("/eq", (StateTracker t) => TypedResults.Ok(t.Current.Eq))
-            .WithName("listChannelEq").WithTags("EQ").WithSummary("EQ of every channel that has one (game, chat, media, aux)");
+            .WithName("listChannelEq").WithTags("EQ").WithSummary("EQ of every channel that has one (game, chat, media, aux, mic)");
         api.MapGet("/channels/{channelId}/eq", (string channelId, StateTracker t) => TypedResults.Ok(FindEq(t.Current, EqChannel(channelId))))
             .WithName("getChannelEq").WithTags("EQ").WithSummary("EQ of one channel")
             .ProducesProblem(404);
@@ -18,7 +18,7 @@ public static class EqEndpoints
             {
                 var id = EqChannel(channelId);
                 var v = new Validator();
-                EqMapper.Validate(v, "", body);
+                EqMapper.Validate(v, "", body, Category(id));
                 v.ThrowIfAny();
                 svc.UpdateEq(ApiMapper.ToEngine(id), values => EqMapper.Apply(values, body));
                 return TypedResults.Ok(FindEq(t.Publish(), id));
@@ -34,8 +34,9 @@ public static class EqEndpoints
                 svc.ApplyPreset(ApiMapper.ToEngine(id), body.PresetId!);
                 return TypedResults.Ok(FindEq(t.Publish(), id));
             })
-            .WithName("applyChannelPreset").WithTags("EQ").WithSummary("Apply a preset to a channel (copies its values; the channel then tracks 'modified')")
-            .ProducesProblem(400).ProducesProblem(404);
+            .WithName("applyChannelPreset").WithTags("EQ")
+            .WithSummary("Apply a preset to a channel (copies its values; the channel then tracks 'modified'). Mic presets only on the mic, channel presets only on the others (409)")
+            .ProducesProblem(400).ProducesProblem(404).ProducesProblem(409);
         api.MapGet("/channels/{channelId}/eq/response", (string channelId, int? points, MixerService svc) =>
             {
                 var id = EqChannel(channelId);
@@ -55,10 +56,11 @@ public static class EqEndpoints
                 var all = t.Current.Presets;
                 if (channel is null) return TypedResults.Ok(all);
                 var id = ParseEqChannelQuery(channel);
-                return TypedResults.Ok((IReadOnlyList<Preset>)all.Where(p => p.Channel is null || p.Channel == id).ToList());
+                var category = EqMapper.ToApi(Category(id));
+                return TypedResults.Ok((IReadOnlyList<Preset>)all.Where(p => p.Category == category && (p.Channel is null || p.Channel == id)).ToList());
             })
             .WithName("listPresets").WithTags("Presets")
-            .WithSummary("All presets: built-in first, then user and imported ones. ?channel=game lists the ones meant for that channel or for any channel")
+            .WithSummary("All presets: built-in first, then user and imported ones. ?channel=game lists the ones that can be applied to that channel and are meant for it or for any channel; ?channel=mic lists the mic presets")
             .ProducesProblem(400);
         api.MapGet("/presets/{presetId}", (string presetId, StateTracker t) => TypedResults.Ok(FindPreset(t.Current, presetId)))
             .WithName("getPreset").WithTags("Presets").WithSummary("One preset")
@@ -71,19 +73,23 @@ public static class EqEndpoints
                 CheckEqChannel(v, "channel", body.Channel);
                 CheckEqChannel(v, "fromChannel", body.FromChannel);
                 if (body.Eq is not null && body.FromChannel is not null) v.Add("fromChannel", "Give eq or fromChannel, not both.");
-                EqMapper.Validate(v, "eq.", body.Eq);
+                if (body is { Channel: { } hint, FromChannel: { } from } && Category(hint) != Category(from))
+                    v.Add("channel", "channel and fromChannel must both be mic, or both app channels (mic and channel presets are separate).");
+                var category = body.Channel is { } ch ? Category(ch) : body.FromChannel is { } fch ? Category(fch) : EqPresetCategory.Channel;
+                EqMapper.Validate(v, "eq.", body.Eq, category);
                 v.ThrowIfAny();
                 EqValues? values = null;
                 if (body.FromChannel is null)
                 {
-                    values = EqValues.Flat();
+                    values = EqValues.Flat(category);
                     EqMapper.Apply(values, body.Eq);
                 }
                 var p = svc.CreatePreset(body.Name!, body.Channel is { } c ? ApiMapper.ToEngine(c) : null, values,
                     body.FromChannel is { } fc ? ApiMapper.ToEngine(fc) : null);
                 return TypedResults.Ok(FindPreset(t.Publish(), p.Id));
             })
-            .WithName("createPreset").WithTags("Presets").WithSummary("Create a user preset from values or from a channel's current EQ")
+            .WithName("createPreset").WithTags("Presets")
+            .WithSummary("Create a user preset from values or from a channel's current EQ (channel or fromChannel mic makes a mic preset)")
             .ProducesProblem(400).ProducesProblem(409);
         api.MapPatch("/presets/{presetId}", (string presetId, PresetUpdate body, MixerService svc, StateTracker t) =>
             {
@@ -92,7 +98,13 @@ public static class EqEndpoints
                 v.Name("name", body.Name, EqLimits.PresetNameMaxLength);
                 CheckEqChannel(v, "channel", body.Channel);
                 if (body.Channel is not null && body.ClearChannel == true) v.Add("clearChannel", "Give channel or clearChannel, not both.");
-                EqMapper.Validate(v, "eq.", body.Eq);
+                var category = svc.GetPreset(presetId).Category; // 404 for an unknown preset
+                if (body.Channel is { } nc && Category(nc) != category)
+                    v.Add("channel", category == EqPresetCategory.Mic
+                        ? "A mic preset's channel is always mic."
+                        : "A channel preset cannot become a mic preset; create a mic preset instead.");
+                if (body.ClearChannel == true && category == EqPresetCategory.Mic) v.Add("clearChannel", "A mic preset's channel is always mic.");
+                EqMapper.Validate(v, "eq.", body.Eq, category);
                 v.ThrowIfAny();
                 EqValues? values = null;
                 if (body.Eq is not null)
@@ -121,11 +133,11 @@ public static class EqEndpoints
                 return TypedResults.Ok(EqMapper.Report(result));
             })
             .WithName("importSonarPresets").WithTags("Presets")
-            .WithSummary("Import SteelSeries Sonar EQ configs as presets (reads a private copy of Sonar's database; never writes to it)")
+            .WithSummary("Import SteelSeries Sonar EQ configs as presets, mic configs as mic presets (reads a private copy of Sonar's database; never writes to it)")
             .ProducesProblem(400).ProducesProblem(404).ProducesProblem(409);
     }
 
-    /// <summary>Path channel that has an EQ. Unknown ids and mic return 404.</summary>
+    /// <summary>Path channel that has an EQ (game, chat, media, aux, mic). Unknown ids return 404.</summary>
     private static ApiChannelId EqChannel(string id)
     {
         if (!ApiMapper.TryParseChannel(id, out var c)) throw ApiException.NotFound($"Unknown channel '{id}'.");
@@ -137,15 +149,17 @@ public static class EqEndpoints
     {
         if (ApiMapper.TryParseChannel(id, out var c) && EqLimits.HasEq(ApiMapper.ToEngine(c))) return c;
         var v = new Validator();
-        v.Add("channel", "Must be game, chat, media or aux.");
+        v.Add("channel", "Must be game, chat, media, aux or mic.");
         v.ThrowIfAny();
         return default;
     }
 
     private static void CheckEqChannel(Validator v, string field, ApiChannelId? id)
     {
-        if (id is { } c && !EqLimits.HasEq(ApiMapper.ToEngine(c))) v.Add(field, "Must be game, chat, media or aux.");
+        if (id is { } c && !EqLimits.HasEq(ApiMapper.ToEngine(c))) v.Add(field, "Must be game, chat, media, aux or mic.");
     }
+
+    private static EqPresetCategory Category(ApiChannelId id) => EqLimits.CategoryFor(ApiMapper.ToEngine(id));
 
     private static ChannelEq FindEq(State s, ApiChannelId id) => s.Eq.First(e => e.Channel == id);
 

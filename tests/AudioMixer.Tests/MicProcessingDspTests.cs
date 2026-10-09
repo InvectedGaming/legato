@@ -245,10 +245,11 @@ public class MicProcessingDspTests
     }
 
     [RnNoiseFact]
-    public void NoiseSuppression_passes_through_at_other_sample_rates()
+    public void NoiseSuppression_passes_through_at_unsupported_sample_rates()
     {
+        // 44.1/96 kHz etc. are resampled (ResamplerTests); below 8 kHz there is nothing to resample to, so audio passes through.
         using var ns = new NoiseSuppressor();
-        ns.Prepare(44100, 2);
+        ns.Prepare(4000, 2);
         var buf = Sine(440, 0.3, 4410);
         var copy = (float[])buf.Clone();
         ns.Process(buf);

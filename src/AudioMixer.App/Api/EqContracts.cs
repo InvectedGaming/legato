@@ -15,6 +15,16 @@ public enum EqBandType
     Notch,
 }
 
+/// <summary>
+/// Preset category. Channel presets apply to game, chat, media and aux; mic presets apply only to the mic EQ (the EQ stage of the
+/// mic processing chain). Applying a preset of the other category returns 409.
+/// </summary>
+public enum PresetCategory
+{
+    Channel,
+    Mic,
+}
+
 /// <summary>Where a preset comes from. BuiltIn presets are read-only.</summary>
 public enum PresetOrigin
 {
@@ -37,12 +47,14 @@ public sealed record EqBand(bool Enabled, EqBandType Type, double Frequency, dou
 /// <param name="BassBoost">Low shelf at limits.eq.bassFrequency, dB.</param>
 /// <param name="TrebleBoost">High shelf at limits.eq.trebleFrequency, dB.</param>
 /// <param name="VoiceClarity">Presence peak at limits.eq.voiceClarityFrequency, dB.</param>
-/// <param name="Limiter">Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip.</param>
+/// <param name="Limiter">Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip. Always false on the mic EQ and on
+/// mic presets: the mic chain ends in its own limiter (micProcessing.limiter), so the EQ never limits twice.</param>
 /// <param name="Bands">Exactly limits.eq.bandCount bands, index 0 first.</param>
 public sealed record EqParameters(bool Enabled, double Preamp, double BassBoost, double TrebleBoost, double VoiceClarity, bool Limiter, IReadOnlyList<EqBand> Bands);
 
-/// <summary>EQ of one channel. Applied before the monitoring/streaming split, so both mixes hear it.</summary>
-/// <param name="Channel">game, chat, media or aux (limits.eq.channelIds).</param>
+/// <summary>EQ of one channel. On game, chat, media and aux it is applied before the monitoring/streaming split, so both mixes hear
+/// it. On the mic it is the eq stage of the mic processing chain (after the gate, before the compressor).</summary>
+/// <param name="Channel">game, chat, media, aux or mic (limits.eq.channelIds).</param>
 /// <param name="PresetId">Preset last applied to the channel, or null (custom).</param>
 /// <param name="PresetName">Name of that preset, or null.</param>
 /// <param name="Modified">True if the values were changed after the preset was applied (always false without a preset).</param>
@@ -54,9 +66,11 @@ public sealed record ChannelEq(ApiChannelId Channel, string? PresetId, string? P
 /// <param name="Name">Display name (max limits.eq.presetNameMaxLength).</param>
 /// <param name="BuiltIn">True for presets shipped with the app (read-only).</param>
 /// <param name="Origin">builtIn, user or sonar (imported from SteelSeries Sonar).</param>
-/// <param name="Channel">Channel the preset is meant for (a filter hint), or null for any. Any preset can be applied to any EQ channel.</param>
+/// <param name="Channel">Channel the preset is meant for. For channel presets a filter hint (game, chat, media, aux) or null for any
+/// of them; a channel preset can be applied to any of the four. Always mic for mic presets.</param>
 /// <param name="Eq">The values.</param>
-public sealed record Preset(string Id, string Name, bool BuiltIn, PresetOrigin Origin, ApiChannelId? Channel, EqParameters Eq);
+/// <param name="Category">channel or mic. A preset can only be applied to a channel of its category.</param>
+public sealed record Preset(string Id, string Name, bool BuiltIn, PresetOrigin Origin, ApiChannelId? Channel, EqParameters Eq, PresetCategory Category);
 
 /// <summary>One point of a magnitude response.</summary>
 /// <param name="Frequency">Hz.</param>
@@ -71,7 +85,7 @@ public sealed record EqResponsePoint(double Frequency, double GainDb);
 public sealed record EqResponse(ApiChannelId Channel, bool Enabled, int SampleRate, IReadOnlyList<EqResponsePoint> Points);
 
 /// <summary>EQ ranges and fixed frequencies, so a UI never hardcodes them.</summary>
-/// <param name="ChannelIds">Channels that have an EQ.</param>
+/// <param name="ChannelIds">Channels that have an EQ: game, chat, media, aux and mic.</param>
 /// <param name="BandCount">Number of parametric bands.</param>
 /// <param name="FrequencyMin">Lowest band frequency (Hz).</param>
 /// <param name="FrequencyMax">Highest band frequency (Hz).</param>
@@ -84,7 +98,7 @@ public sealed record EqResponse(ApiChannelId Channel, bool Enabled, int SampleRa
 /// <param name="BassFrequency">Bass boost shelf frequency (Hz).</param>
 /// <param name="TrebleFrequency">Treble boost shelf frequency (Hz).</param>
 /// <param name="VoiceClarityFrequency">Voice clarity peak frequency (Hz).</param>
-/// <param name="LimiterCeilingDb">Safety limiter ceiling (dBFS).</param>
+/// <param name="LimiterCeilingDb">Safety limiter ceiling (dBFS) of the channel EQ (the mic EQ has no limiter).</param>
 /// <param name="PresetNameMaxLength">Maximum preset name length after trimming.</param>
 /// <param name="ResponsePointsMax">Maximum points for GET /channels/{channelId}/eq/response.</param>
 public sealed record EqRanges(IReadOnlyList<ApiChannelId> ChannelIds, int BandCount, double FrequencyMin, double FrequencyMax, double GainMin, double GainMax,
@@ -129,27 +143,29 @@ public sealed record EqBandUpdate([property: Required, Range(0, 9)] int? Index, 
 /// <param name="BassBoost">dB.</param>
 /// <param name="TrebleBoost">dB.</param>
 /// <param name="VoiceClarity">dB.</param>
-/// <param name="Limiter">Safety limiter on/off.</param>
+/// <param name="Limiter">Safety limiter on/off. Must not be true for the mic EQ or a mic preset (400): the mic chain has its own limiter.</param>
 /// <param name="Bands">Bands to change, each addressed by index (any subset, each index at most once).</param>
 public sealed record EqUpdate(bool? Enabled, [property: Range(-12, 12)] double? Preamp, [property: Range(-12, 12)] double? BassBoost,
     [property: Range(-12, 12)] double? TrebleBoost, [property: Range(-12, 12)] double? VoiceClarity, bool? Limiter,
     IReadOnlyList<EqBandUpdate>? Bands) : IApiRequest;
 
-/// <summary>Apply a preset to a channel (PUT).</summary>
+/// <summary>Apply a preset to a channel (PUT). The preset must be of the channel's category (mic presets on the mic only), else 409.</summary>
 /// <param name="PresetId">Preset id from GET /api/v1/presets.</param>
 public sealed record PresetSelection([property: Required] string? PresetId) : IApiRequest;
 
-/// <summary>Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel's current EQ and links the channel to the new preset), not both.</summary>
+/// <summary>Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel's current EQ and links the
+/// channel to the new preset), not both. The category follows channel, or fromChannel when channel is omitted: mic makes a mic preset.</summary>
 /// <param name="Name">Display name (required, max limits.eq.presetNameMaxLength after trimming).</param>
-/// <param name="Channel">Channel hint, or omit for any channel.</param>
+/// <param name="Channel">Channel hint (game, chat, media, aux), mic for a mic preset, or omit for any app channel. Must be of the same
+/// category as fromChannel.</param>
 /// <param name="Eq">Values, as changes to Flat.</param>
 /// <param name="FromChannel">Copy the current EQ of this channel.</param>
 public sealed record PresetCreate([property: Required, MaxLength(40)] string? Name, ApiChannelId? Channel, EqUpdate? Eq, ApiChannelId? FromChannel) : IApiRequest;
 
-/// <summary>Partial preset update (PATCH). Built-in presets cannot be changed (409).</summary>
+/// <summary>Partial preset update (PATCH). Built-in presets cannot be changed (409). The category cannot change (400).</summary>
 /// <param name="Name">New name.</param>
-/// <param name="Channel">New channel hint.</param>
-/// <param name="ClearChannel">True to make the preset apply to any channel (channel = null).</param>
+/// <param name="Channel">New channel hint (channel presets: game, chat, media or aux; mic presets: only mic).</param>
+/// <param name="ClearChannel">True to make a channel preset apply to any app channel (channel = null). Not allowed for mic presets.</param>
 /// <param name="Eq">Changes to the preset's values.</param>
 public sealed record PresetUpdate([property: MaxLength(40)] string? Name, ApiChannelId? Channel, bool? ClearChannel, EqUpdate? Eq) : IApiRequest;
 

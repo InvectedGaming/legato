@@ -51,12 +51,16 @@ public sealed class MicSettings
 
 public sealed class MixerSettings
 {
-    /// <summary>1 = original (eq was a reserved, unused field); 2 = adds mic.processing and per-channel eq.
-    /// <see cref="Normalize"/> migrates every older shape additively: a v1 file, a v1 file that already carries eq (written by the
-    /// pre-merge EQ build) and a v2 file without eq (written by the pre-merge mic build). Missing mic processing gets the defaults
-    /// with processing off; missing eq channels get the flat EQ. 3 = adds windowsDeviceNames and reapplyDeviceNames (rename helper);
-    /// missing ones mean no names applied and re-apply on.</summary>
-    public const int CurrentVersion = 3;
+    /// <summary>1 = original (eq was a reserved, unused field); 2 = adds mic.processing and per-channel eq; 3 was used by two
+    /// separately built branches: the rename build (adds windowsDeviceNames and reapplyDeviceNames) and the mic EQ build (adds
+    /// eq.Mic, the EQ stage of the mic chain); 4 = both.
+    /// <see cref="Normalize"/> migrates every older shape additively, by the fields present rather than the version number: a v1
+    /// file, a v1 file that already carries eq (written by the pre-merge EQ build), a v2 file without eq (written by the pre-merge
+    /// mic build), a v2 file without the mic EQ, a rename v3 file (device names, no mic EQ) and a mic EQ v3 file (mic EQ, no device
+    /// names). Missing mic processing gets the defaults with processing off; missing eq channels get the flat EQ (the mic: the mic
+    /// Flat preset, which is on and transparent, so an upgraded mic sounds exactly as before); missing device names mean no names
+    /// applied and re-apply on.</summary>
+    public const int CurrentVersion = 4;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -92,14 +96,14 @@ public sealed class MixerSettings
     /// <summary>At start, rename the cables again when Windows shows a different name (a driver update resets them). Needs the helper.</summary>
     public bool ReapplyDeviceNames { get; set; } = true;
 
-    /// <summary>Per-channel EQ (Game, Chat, Media, Aux). Presets themselves live in presets.json.</summary>
+    /// <summary>Per-channel EQ (Game, Chat, Media, Aux, and since version 3 Mic). Presets themselves live in presets.json.</summary>
     public Dictionary<ChannelId, ChannelEqSettings>? Eq { get; set; }
 
     public ChannelEqSettings ChannelEq(ChannelId id)
     {
         Eq ??= new();
         if (!Eq.TryGetValue(id, out var e) || e is null)
-            Eq[id] = e = new ChannelEqSettings();
+            Eq[id] = e = ChannelEqSettings.Default(id);
         return e;
     }
 
@@ -142,7 +146,7 @@ public sealed class MixerSettings
         foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;
         Eq ??= new();
         foreach (var k in Eq.Keys.Where(k => !EqLimits.HasEq(k)).ToList()) Eq.Remove(k);
-        foreach (var c in Model.Channels.AppChannels) ChannelEq(c).Normalize();
+        foreach (var c in EqLimits.EqChannels) ChannelEq(c).Normalize(EqLimits.CategoryFor(c));
         WindowsDeviceNames = (WindowsDeviceNames ?? new())
             .Where(kv => kv.Key is >= 1 and <= 64 && Helper.Protocol.NameRules.TryNormalize(kv.Value, out _, out _) && !Helper.Protocol.NameRules.IsDriverLabel(kv.Value))
             .ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
