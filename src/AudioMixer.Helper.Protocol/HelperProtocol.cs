@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 
 namespace AudioMixer.Helper.Protocol;
@@ -195,16 +197,33 @@ public static class EndpointIdRules
 }
 
 /// <summary>
-/// Windows device names the helper may write. 1..32 characters after trimming, built only from letters, combining marks,
-/// digits, the ASCII space and a small punctuation/symbol allowlist. Rejected: control and format characters
-/// (including bidi overrides and zero-width joiners), separators other than U+0020, surrogates and private-use code points,
+/// Windows device names the helper may write. The name is trimmed and NFC-normalized first; the length limit
+/// (1..32 UTF-16 code units) applies to the normalized form. Allowed: letters, combining marks, digits, the ASCII space and a
+/// small punctuation/symbol allowlist. Rejected: control and format characters, bidi controls and zero-width / invisible
+/// characters (listed explicitly in <see cref="IsInvisibleOrBidi"/>, including ones whose Unicode category would otherwise be
+/// allowed, such as variation selectors and Hangul fillers), separators other than U+0020, surrogates, private-use code points,
 /// and path characters (\ / : * ? " &lt; &gt; |).
 /// </summary>
+/// <remarks>
+/// Confusables: reserved driver labels ("Line 3") are matched on a <see cref="Skeleton"/> of the name, not on the name itself.
+/// The skeleton is NFKD (fullwidth and other compatibility forms become ASCII, accents split off), combining marks removed,
+/// common Cyrillic/Greek/Latin look-alikes mapped to their Latin letter, then lower-cased. So "L\u0456ne 3" (Cyrillic i),
+/// "Line \uFF13" (fullwidth 3) and "L\u00EFne 3" are all treated as "line 3" and refused. Mixed-script names are otherwise
+/// allowed (a user may want "Spiel \u03A9"); only the reserved-label check uses the skeleton.
+/// </remarks>
 public static class NameRules
 {
     public const int MaxLength = 32;
 
     private const string AllowedPunctuation = "-_.,'&+!()[]#@~";
+
+    private const RegexOptions Invariant = RegexOptions.CultureInvariant;
+
+    private static readonly Regex DriverLabel = new(@"^(line|mic|s/pdif) *[0-9]+$", Invariant);
+
+    private static readonly Regex DriverLabelLoose = new(@"^(line|mic|s/pdif)( *)([0-9oil\u0437]+)$", Invariant);
+
+    private static readonly Regex LineLabel = new(@"^Line +[0-9]+$", Invariant | RegexOptions.IgnoreCase);
 
     public static bool TryNormalize(string? raw, out string normalized, out string error)
     {
@@ -215,6 +234,30 @@ public static class NameRules
             return false;
         }
         var t = raw.Trim();
+        // Explicit checks on the raw text first: normalization must never see (or be able to hide) these.
+        foreach (var ch in t)
+        {
+            if (char.IsSurrogate(ch))
+            {
+                error = $"The name must not contain 'U+{(int)ch:X4}'.";
+                return false;
+            }
+            if (IsInvisibleOrBidi(ch))
+            {
+                error = $"The name must not contain invisible or bidirectional control characters (U+{(int)ch:X4}).";
+                return false;
+            }
+        }
+        try
+        {
+            if (!t.IsNormalized(NormalizationForm.FormC)) t = t.Normalize(NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            error = "The name is not valid Unicode text.";
+            return false;
+        }
+        // Length is checked on the normalized form: that is what gets written.
         if (t.Length == 0)
         {
             error = "The name is empty.";
@@ -225,14 +268,13 @@ public static class NameRules
             error = $"The name must be at most {MaxLength} characters.";
             return false;
         }
-        if (!t.IsNormalized(NormalizationForm.FormC)) t = t.Normalize(NormalizationForm.FormC);
         var prevSpace = false;
         foreach (var ch in t)
         {
-            if (!IsAllowed(ch))
+            if (!IsAllowed(ch) || IsInvisibleOrBidi(ch))
             {
                 error = char.IsControl(ch) ? "The name must not contain control characters."
-                    : $"The name must not contain '{(char.IsSurrogate(ch) || char.GetUnicodeCategory(ch) is System.Globalization.UnicodeCategory.Format ? $"U+{(int)ch:X4}" : ch.ToString())}'.";
+                    : $"The name must not contain '{(char.IsSurrogate(ch) || char.GetUnicodeCategory(ch) is UnicodeCategory.Format ? $"U+{(int)ch:X4}" : ch.ToString())}'.";
                 return false;
             }
             if (ch == ' ' && prevSpace)
@@ -248,15 +290,72 @@ public static class NameRules
     }
 
     /// <summary>
-    /// True for the driver's own labels ("Line 3", "Mic 2", "S/PDIF 1"). The app maps channels by the "Line N" description,
-    /// so renaming Line 1 to "Line 3" would mislead it; such names are only written back by restore.
+    /// True for the driver's own labels ("Line 3", "Mic 2", "S/PDIF 1") and for names that look like them
+    /// (see <see cref="Skeleton"/>). The app maps channels by the "Line N" description, so renaming Line 1 to "Line 3"
+    /// would mislead it; such names are only written back by restore.
     /// </summary>
-    public static bool IsDriverLabel(string name) =>
-        System.Text.RegularExpressions.Regex.IsMatch(name.Trim(), @"^(Line|Mic|S/PDIF)\s*\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    public static bool IsDriverLabel(string name) => DriverLabel.IsMatch(Skeleton(name));
 
-    /// <summary>True for a VAC line endpoint's original description, "Line N".</summary>
-    public static bool IsLineLabel(string? name) =>
-        name is not null && System.Text.RegularExpressions.Regex.IsMatch(name.Trim(), @"^Line\s+\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    /// <summary>True for a VAC line endpoint's original description, "Line N" (ASCII digits only).</summary>
+    public static bool IsLineLabel(string? name) => name is not null && LineLabel.IsMatch(name.Trim());
+
+    /// <summary>
+    /// Bidi controls, zero-width characters and other invisible code points. Most are category Cf (already outside the
+    /// allowlist); the rest (combining grapheme joiner, variation selectors, Mongolian selectors, Khmer inherent vowels,
+    /// Hangul fillers) are letters or marks by category and would otherwise pass.
+    /// </summary>
+    public static bool IsInvisibleOrBidi(char ch) => ch switch
+    {
+        '\u00AD' or '\u034F' or '\u061C' or '\u115F' or '\u1160' or '\u17B4' or '\u17B5' or '\u3164' or '\uFEFF' or '\uFFA0' => true,
+        >= '\u180B' and <= '\u180F' => true, // Mongolian free variation selectors, vowel separator
+        >= '\u200B' and <= '\u200F' => true, // zero-width space / non-joiner / joiner, LRM, RLM
+        >= '\u2028' and <= '\u202E' => true, // line/paragraph separators, LRE, RLE, PDF, LRO, RLO
+        >= '\u2060' and <= '\u206F' => true, // word joiner, invisible operators, LRI, RLI, FSI, PDI, deprecated format chars
+        >= '\uFE00' and <= '\uFE0F' => true, // variation selectors
+        _ => false,
+    };
+
+    /// <summary>
+    /// Look-alike skeleton, used only for the reserved-label check: NFKD, combining marks and invisible characters removed,
+    /// Cyrillic/Greek/Latin look-alikes mapped to Latin, lower-cased (invariant). After a label word, look-alikes of digits
+    /// (o, i, l, Cyrillic Ze) count as digits ("Line O" reads as "Line 0").
+    /// </summary>
+    public static string Skeleton(string name)
+    {
+        string d;
+        try { d = name.Trim().Normalize(NormalizationForm.FormKD); }
+        catch (ArgumentException) { d = name.Trim(); }
+        var sb = new StringBuilder(d.Length);
+        foreach (var ch in d)
+        {
+            var cat = char.GetUnicodeCategory(ch);
+            if (cat is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark || IsInvisibleOrBidi(ch)) continue;
+            sb.Append(char.ToLowerInvariant(MapConfusable(ch)));
+        }
+        var s = sb.ToString();
+        var m = DriverLabelLoose.Match(s);
+        if (m.Success)
+            s = m.Groups[1].Value + m.Groups[2].Value + m.Groups[3].Value.Replace('o', '0').Replace('i', '1').Replace('l', '1').Replace('\u0437', '3');
+        return s;
+    }
+
+    private static char MapConfusable(char ch) => ch switch
+    {
+        // Cyrillic
+        '\u0410' => 'A', '\u0430' => 'a', '\u0412' => 'B', '\u0432' => 'b', '\u0415' => 'E', '\u0435' => 'e', '\u041A' => 'K', '\u043A' => 'k',
+        '\u041C' => 'M', '\u043C' => 'm', '\u041D' => 'H', '\u043D' => 'h', '\u041E' => 'O', '\u043E' => 'o', '\u0420' => 'P', '\u0440' => 'p',
+        '\u0421' => 'C', '\u0441' => 'c', '\u0422' => 'T', '\u0442' => 't', '\u0423' => 'Y', '\u0443' => 'y', '\u0425' => 'X', '\u0445' => 'x',
+        '\u0406' => 'I', '\u0456' => 'i', '\u0408' => 'J', '\u0458' => 'j', '\u0405' => 'S', '\u0455' => 's', '\u0500' => 'D', '\u0501' => 'd',
+        '\u04C0' => 'l', '\u04CF' => 'l', '\u051A' => 'Q', '\u051B' => 'q', '\u051C' => 'W', '\u051D' => 'w', '\u0417' => '\u0437',
+        // Greek
+        '\u0391' => 'A', '\u03B1' => 'a', '\u0392' => 'B', '\u0395' => 'E', '\u0396' => 'Z', '\u0397' => 'H', '\u0399' => 'I', '\u03B9' => 'i',
+        '\u039A' => 'K', '\u03BA' => 'k', '\u039C' => 'M', '\u039D' => 'N', '\u03BD' => 'v', '\u039F' => 'O', '\u03BF' => 'o', '\u03A1' => 'P',
+        '\u03C1' => 'p', '\u03A4' => 'T', '\u03C4' => 't', '\u03A5' => 'Y', '\u03C5' => 'u', '\u03A7' => 'X', '\u03C7' => 'x', '\u03F2' => 'c',
+        '\u03F9' => 'C', '\u03F3' => 'j',
+        // Latin and others
+        '\u0131' => 'i', '\u01C0' => 'l', '\u0196' => 'l', '\u0269' => 'i', '\u0261' => 'g', '\uA4F2' => 'l',
+        _ => ch,
+    };
 
     private static bool IsAllowed(char ch)
     {
@@ -264,12 +363,10 @@ public static class NameRules
         if (AllowedPunctuation.Contains(ch)) return true;
         return char.GetUnicodeCategory(ch) switch
         {
-            System.Globalization.UnicodeCategory.UppercaseLetter or System.Globalization.UnicodeCategory.LowercaseLetter
-                or System.Globalization.UnicodeCategory.TitlecaseLetter or System.Globalization.UnicodeCategory.ModifierLetter
-                or System.Globalization.UnicodeCategory.OtherLetter
-                or System.Globalization.UnicodeCategory.NonSpacingMark or System.Globalization.UnicodeCategory.SpacingCombiningMark
-                or System.Globalization.UnicodeCategory.DecimalDigitNumber or System.Globalization.UnicodeCategory.LetterNumber
-                or System.Globalization.UnicodeCategory.OtherNumber => true,
+            UnicodeCategory.UppercaseLetter or UnicodeCategory.LowercaseLetter or UnicodeCategory.TitlecaseLetter
+                or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter
+                or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark
+                or UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber => true,
             _ => false,
         };
     }

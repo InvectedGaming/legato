@@ -34,14 +34,32 @@ public sealed class OriginalsFileStore : IOriginalsStore
     private readonly object _lock = new();
     private readonly string _path;
     private readonly bool _applyAcl;
+    private readonly Action<string>? _onInvalid;
     private Dictionary<string, OriginalName>? _cache;
 
     /// <param name="path">File path.</param>
     /// <param name="applyAcl">True in the service: lock the folder down to SYSTEM and Administrators. Tests pass false.</param>
-    public OriginalsFileStore(string path, bool applyAcl)
+    /// <param name="onInvalid">Told about each entry skipped on load (the service writes it to the audit log).</param>
+    public OriginalsFileStore(string path, bool applyAcl, Action<string>? onInvalid = null)
     {
         _path = path;
         _applyAcl = applyAcl;
+        _onInvalid = onInvalid;
+    }
+
+    /// <summary>
+    /// An entry is loaded only if its key is a well-formed endpoint id and its name passes <see cref="Protocol.NameRules"/>
+    /// unchanged and is a driver line label ("Line N"): the helper only ever stores such names, so anything else was not
+    /// written by it and is never restored.
+    /// </summary>
+    public static string? EntryProblem(string endpointId, OriginalName? original)
+    {
+        if (!Protocol.EndpointIdRules.IsWellFormed(endpointId)) return "the key is not an endpoint id";
+        if (original?.Name is null) return "no name";
+        if (!Protocol.NameRules.TryNormalize(original.Name, out var normalized, out var why)) return why;
+        if (!string.Equals(normalized, original.Name, StringComparison.Ordinal)) return "the name is not in normalized form";
+        if (!Protocol.NameRules.IsLineLabel(original.Name)) return "the name is not a driver line label (\"Line N\")";
+        return null;
     }
 
     public static string DefaultPath =>
@@ -60,16 +78,11 @@ public sealed class OriginalsFileStore : IOriginalsStore
         return s;
     }
 
-    /// <summary>The folder must exist, must not be a reparse point, and must be owned by SYSTEM or Administrators.</summary>
-    private static void RequireTrustedFolder(DirectoryInfo d)
-    {
-        d.Refresh();
-        if (!d.Exists) throw new InvalidOperationException($"{d.FullName} does not exist. Run scripts\\install-helper.ps1.");
-        if (d.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidOperationException($"{d.FullName} is a reparse point; refusing to write.");
-        var owner = d.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
-        if (owner is null || !(owner.IsWellKnown(WellKnownSidType.LocalSystemSid) || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)))
-            throw new InvalidOperationException($"{d.FullName} is not owned by SYSTEM or Administrators; refusing to write.");
-    }
+    /// <summary>
+    /// The folder must exist, no folder on its path may be a reparse point, its owner must be SYSTEM, Administrators or
+    /// TrustedInstaller, and its DACL must not let anyone else write, delete or change permissions (<see cref="FolderTrust"/>).
+    /// </summary>
+    private static void RequireTrustedFolder(DirectoryInfo d) => FolderTrust.Require(d);
 
     public OriginalName? Get(string endpointId)
     {
@@ -113,7 +126,11 @@ public sealed class OriginalsFileStore : IOriginalsStore
             var loaded = JsonSerializer.Deserialize<Dictionary<string, OriginalName>>(File.ReadAllText(_path), Json);
             if (loaded is not null)
                 foreach (var (k, v) in loaded)
-                    if (Protocol.EndpointIdRules.IsWellFormed(k) && v?.Name is { Length: > 0 and <= 256 }) d[k] = v;
+                {
+                    var problem = EntryProblem(k, v);
+                    if (problem is null) d[k] = v;
+                    else _onInvalid?.Invoke($"Ignored an entry in {_path}: {problem} (key {(Protocol.EndpointIdRules.IsWellFormed(k) ? k : "?")}).");
+                }
         }
         return _cache = d;
     }

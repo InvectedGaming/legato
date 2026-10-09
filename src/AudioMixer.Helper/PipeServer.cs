@@ -13,25 +13,31 @@ namespace AudioMixer.Helper;
 /// Pipe DACL. Protected (no inherited entries):
 /// - deny NETWORK (S-1-5-2) everything: remote (SMB) clients carry this SID;
 /// - allow SYSTEM full control;
-/// - allow INTERACTIVE (S-1-5-4, users logged on at the console or over RDP) read/write/synchronize only.
+/// - allow the one configured user account (the user who installed the helper) read/write/synchronize only.
 /// Nobody else gets FILE_CREATE_PIPE_INSTANCE, so no other process can add an instance to this pipe name.
+/// The owner is SYSTEM (or the test account). Clients check it: a non-elevated process cannot create a pipe owned by
+/// SYSTEM or Administrators.
 /// </summary>
 public static class PipeAcl
 {
     public const PipeAccessRights ClientRights = PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize;
 
+    /// <param name="allowedUser">The only client account (from the service configuration).</param>
     /// <param name="serverAccount">
     /// Account the server runs as, when it is not SYSTEM (tests run as the current user). It gets full control so it can
-    /// create pipe instances. The service passes null: SYSTEM is already in the list.
+    /// create pipe instances, and owns the pipe. The service passes null: SYSTEM is already in the list and owns the pipe.
     /// </param>
-    public static PipeSecurity Build(SecurityIdentifier? serverAccount = null)
+    public static PipeSecurity Build(SecurityIdentifier allowedUser, SecurityIdentifier? serverAccount = null)
     {
+        var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
         var s = new PipeSecurity();
         s.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        s.SetOwner(serverAccount ?? system);
         s.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid, null), PipeAccessRights.FullControl, AccessControlType.Deny));
-        s.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
-        s.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null), ClientRights, AccessControlType.Allow));
-        if (serverAccount is not null && !serverAccount.IsWellKnown(WellKnownSidType.LocalSystemSid))
+        s.AddAccessRule(new PipeAccessRule(system, PipeAccessRights.FullControl, AccessControlType.Allow));
+        if (allowedUser != system && allowedUser != serverAccount)
+            s.AddAccessRule(new PipeAccessRule(allowedUser, ClientRights, AccessControlType.Allow));
+        if (serverAccount is not null && serverAccount != system)
             s.AddAccessRule(new PipeAccessRule(serverAccount, PipeAccessRights.FullControl, AccessControlType.Allow));
         return s;
     }
@@ -40,48 +46,108 @@ public static class PipeAcl
     public static string Sddl(PipeSecurity s) => s.GetSecurityDescriptorSddlForm(AccessControlSections.Access);
 }
 
+/// <summary>Who is at the other end of a connected pipe.</summary>
+public interface IPipeClientIdentity
+{
+    /// <summary>The client's account SID, or null if it cannot be read. Called after the request has been read.</summary>
+    SecurityIdentifier? GetClientSid(NamedPipeServerStream pipe);
+}
+
 /// <summary>
-/// Serves <see cref="HelperProtocol.PipeName"/>. One request per connection, handled one at a time, with a 5 s deadline.
-/// Two pipe instances at most: the next instance is created before the current one is closed, so the name is never free
-/// for another process to claim; the first is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so the service fails to start
-/// if someone else already owns the name.
+/// Reads the client SID with ImpersonateNamedPipeClient (the client connects at Identification level, so the token can only be
+/// queried, never used to act), then reverts at once. The SID comes from the connection's own token, so it cannot be raced
+/// the way a process-id lookup can.
+/// </summary>
+public sealed class ImpersonationClientIdentity : IPipeClientIdentity
+{
+    public SecurityIdentifier? GetClientSid(NamedPipeServerStream pipe)
+    {
+        SecurityIdentifier? sid = null;
+        try
+        {
+            pipe.RunAsClient(() =>
+            {
+                using var id = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+                sid = id.User;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
+        {
+            return null;
+        }
+        return sid;
+    }
+}
+
+/// <summary>
+/// Serves <see cref="HelperProtocol.PipeName"/>. One request per connection.
+/// - Several listeners (default 4) serve connections concurrently, so a slow or stalled client holds one listener only.
+/// - Each connection has one deadline (default 5 s) covering the read, the reply and the wait for the client to close.
+///   All I/O is asynchronous and is cancelled at the deadline or at service stop, so stop always finishes promptly.
+/// - The client's SID (from its token) must be the configured user; anyone else gets "forbidden".
+/// - The pipe name is never left free: each listener creates its next instance before closing the current one, and an
+///   instance created while none of ours exists uses FILE_FLAG_FIRST_PIPE_INSTANCE, so the service fails rather than join a
+///   pipe someone else created.
 /// </summary>
 public sealed class PipeServer : BackgroundService
 {
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(5);
+    public const int DefaultListeners = 4;
 
     private readonly RenameHandler _handler;
     private readonly ILogger<PipeServer> _logger;
     private readonly IAuditLog _audit;
     private readonly string _pipeName;
     private readonly PipeSecurity _security;
+    private readonly SecurityIdentifier _allowedClient;
+    private readonly IPipeClientIdentity _identity;
+    private readonly TimeSpan _deadline;
+    private readonly int _listeners;
+    private int _live;
 
-    public PipeServer(RenameHandler handler, IAuditLog audit, ILogger<PipeServer> logger)
-        : this(handler, audit, logger, HelperProtocol.PipeName, PipeAcl.Build()) { }
+    public PipeServer(RenameHandler handler, IAuditLog audit, ILogger<PipeServer> logger, SecurityIdentifier allowedClient)
+        : this(handler, audit, logger, HelperProtocol.PipeName, PipeAcl.Build(allowedClient), allowedClient) { }
 
-    public PipeServer(RenameHandler handler, IAuditLog audit, ILogger<PipeServer> logger, string pipeName, PipeSecurity security)
+    public PipeServer(RenameHandler handler, IAuditLog audit, ILogger<PipeServer> logger, string pipeName, PipeSecurity security,
+        SecurityIdentifier allowedClient, IPipeClientIdentity? identity = null, TimeSpan? deadline = null, int listeners = DefaultListeners)
     {
         _handler = handler;
         _audit = audit;
         _logger = logger;
         _pipeName = pipeName;
         _security = security;
+        _allowedClient = allowedClient;
+        _identity = identity ?? new ImpersonationClientIdentity();
+        _deadline = deadline ?? DefaultDeadline;
+        _listeners = Math.Clamp(listeners, 1, 32);
     }
 
     /// <summary>Set once the first pipe instance exists (for tests).</summary>
     public TaskCompletionSource Listening { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private NamedPipeServerStream Create(bool first) =>
-        NamedPipeServerStreamAcl.Create(_pipeName, PipeDirection.InOut, 2, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None),
-            4096, 4096, _security);
+    private NamedPipeServerStream Create()
+    {
+        // None of our instances exists: insist on creating the first one, so we never join a pipe someone else created.
+        var first = Volatile.Read(ref _live) == 0;
+        var pipe = NamedPipeServerStreamAcl.Create(_pipeName, PipeDirection.InOut, _listeners * 2, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None), 4096, 4096, _security);
+        Interlocked.Increment(ref _live);
+        return pipe;
+    }
+
+    private void Release(NamedPipeServerStream pipe)
+    {
+        try { pipe.Dispose(); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Pipe dispose failed"); }
+        Interlocked.Decrement(ref _live);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        NamedPipeServerStream? next;
+        NamedPipeServerStream first;
         try
         {
-            next = Create(first: true);
+            first = Create();
         }
         catch (Exception ex)
         {
@@ -89,48 +155,91 @@ public sealed class PipeServer : BackgroundService
             _audit.Write(AuditKind.Failed, $"Could not create pipe {_pipeName} (already in use?): {ex.Message}");
             throw;
         }
-        _logger.LogInformation(@"Listening on \\.\pipe\{Pipe} with DACL {Sddl}", _pipeName, PipeAcl.Sddl(_security));
-        _audit.Write(AuditKind.Started, $"audiomixer helper {RenameHandler.HelperVersion} started; pipe {_pipeName}.");
+        _logger.LogInformation(@"Listening on \\.\pipe\{Pipe} with DACL {Sddl}; serving {Sid} only", _pipeName, PipeAcl.Sddl(_security), _allowedClient.Value);
+        _audit.Write(AuditKind.Started, $"audiomixer helper {RenameHandler.HelperVersion} started; pipe {_pipeName}; serving {_allowedClient.Value} only.");
         Listening.TrySetResult();
+        var listeners = new Task[_listeners];
+        listeners[0] = ListenAsync(first, ct);
+        for (var i = 1; i < listeners.Length; i++) listeners[i] = ListenAsync(null, ct);
+        await Task.WhenAll(listeners);
+    }
+
+    private async Task ListenAsync(NamedPipeServerStream? current, CancellationToken ct)
+    {
+        await Task.Yield();
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                var current = next!;
-                next = null;
+                current ??= await CreateWithRetryAsync(ct);
+                if (current is null) break;
                 try
                 {
                     await current.WaitForConnectionAsync(ct);
                 }
                 catch (OperationCanceledException)
                 {
-                    current.Dispose();
                     break;
                 }
-                try { next = Create(first: false); }
-                catch (Exception ex) { _logger.LogWarning(ex, "Could not create the spare pipe instance"); }
-                await using (current)
+                catch (IOException ex)
                 {
-                    try { await ServeAsync(current, ct); }
-                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                    {
-                        _logger.LogWarning(ex, "Client connection ended with an error");
-                    }
+                    _logger.LogWarning(ex, "Waiting for a client failed");
+                    Release(current);
+                    current = null;
+                    continue;
                 }
-                next ??= Create(first: true); // no instance is left, so this one must be the first again
+                // Spare instance before this one closes, so the name stays ours.
+                NamedPipeServerStream? next = null;
+                try { next = Create(); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Could not create the spare pipe instance"); }
+                try
+                {
+                    await ServeAsync(current, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Client connection ended with an error");
+                }
+                finally
+                {
+                    Release(current);
+                }
+                current = next;
             }
         }
         finally
         {
-            next?.Dispose();
+            if (current is not null) Release(current);
         }
+    }
+
+    private async Task<NamedPipeServerStream?> CreateWithRetryAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                return Create();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not create a pipe instance; retrying");
+                try { await Task.Delay(TimeSpan.FromSeconds(1), ct); }
+                catch (OperationCanceledException) { return null; }
+            }
+        }
+        return null;
     }
 
     private async Task ServeAsync(NamedPipeServerStream pipe, CancellationToken stop)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        cts.CancelAfter(Deadline);
-        var client = Identify(pipe);
+        cts.CancelAfter(_deadline); // one deadline for read + reply + close
+        var token = cts.Token;
+        var client = new ClientInfo(ClientProcessId(pipe), null);
         if (IsRemote(pipe))
         {
             _audit.Write(AuditKind.Rejected, $"Rejected a remote pipe client ({client}).");
@@ -139,26 +248,42 @@ public sealed class PipeServer : BackgroundService
         HelperResponse response;
         try
         {
-            var body = await HelperProtocol.ReadFrameAsync(pipe, HelperProtocol.MaxRequestBytes, cts.Token);
-            response = _handler.Handle(body, client);
+            var body = await HelperProtocol.ReadFrameAsync(pipe, HelperProtocol.MaxRequestBytes, token);
+            var sid = _identity.GetClientSid(pipe);
+            client = new ClientInfo(client.ProcessId, AccountName(sid), sid?.Value);
+            response = sid is not null && sid == _allowedClient ? _handler.Handle(body, client) : Forbidden(client);
         }
         catch (ProtocolException ex)
         {
             _audit.Write(AuditKind.Rejected, $"Rejected ({ex.Code}) from {client}: {ex.Message}");
             response = HelperResponse.Error(RenameHandler.HelperVersion, "", ex.Code, ex.Message);
         }
-        await HelperProtocol.WriteFrameAsync(pipe, response, cts.Token);
-        try { pipe.WaitForPipeDrain(); } catch (IOException) { }
+        await HelperProtocol.WriteFrameAsync(pipe, response, token);
+        // Let the client read the reply: wait, within the same deadline, until it closes its end. This never blocks on the
+        // client: the read is asynchronous and is cancelled at the deadline or at stop.
+        var sink = new byte[64];
+        try
+        {
+            while (await pipe.ReadAsync(sink, token) > 0) { }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException) { }
     }
 
-    private static ClientInfo Identify(NamedPipeServerStream pipe)
+    private HelperResponse Forbidden(ClientInfo client)
     {
-        var handle = pipe.SafePipeHandle.DangerousGetHandle();
-        GetNamedPipeClientProcessId(handle, out var pid);
-        string? user = null;
-        try { user = pipe.GetImpersonationUserName(); } catch { }
-        return new ClientInfo(pid, user);
+        _audit.Write(AuditKind.Rejected, $"Rejected ({HelperErrors.Forbidden}) a client that is not the configured user ({client}).");
+        return HelperResponse.Error(RenameHandler.HelperVersion, "", HelperErrors.Forbidden, "This helper only serves the user who installed it.");
     }
+
+    private static string? AccountName(SecurityIdentifier? sid)
+    {
+        if (sid is null) return null;
+        try { return sid.Translate(typeof(NTAccount)).Value; }
+        catch (Exception ex) when (ex is IdentityNotMappedException or SystemException) { return null; }
+    }
+
+    private static uint ClientProcessId(NamedPipeServerStream pipe) =>
+        GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var pid) ? pid : 0;
 
     /// <summary>
     /// Defence in depth on top of the NETWORK deny entry: a client that connected over SMB has a computer name that is not ours.
