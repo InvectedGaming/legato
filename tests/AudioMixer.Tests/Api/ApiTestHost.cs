@@ -37,6 +37,7 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
     public FakeSessions Sessions { get; } = new();
     public FakePolicy Policy { get; } = new();
     public FakeEngine Engine { get; } = new();
+    public FixtureSonarSource Sonar { get; } = new();
     public string SettingsPath { get; } = Path.Combine(Path.GetTempPath(), "audiomixer-tests", Guid.NewGuid().ToString("n"), "settings.json");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -50,7 +51,10 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
         {
             s.RemoveAll<MixerService>();
             s.AddSingleton(sp => new MixerService(new SettingsStore(SettingsPath), Endpoints, new VacBackend(), Sessions, Policy,
-                sp.GetRequiredService<ILoggerFactory>().CreateLogger("test"), (_, _) => EngineDown ? new NullAudioEngine() : Engine));
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger("test"), (_, _) => EngineDown ? new NullAudioEngine() : Engine)
+            {
+                SonarSource = Sonar, // never the real Sonar database
+            });
         });
     }
 

@@ -81,6 +81,11 @@ public sealed class AudioEngine : IAudioEngine
         set => _gains = value;
     }
 
+    public void SetChannelEq(ChannelId channel, Settings.EqValues values)
+    {
+        if (Channels.IsAppChannel(channel)) _sources[(int)channel].Eq?.SetValues(values);
+    }
+
     public void Start()
     {
         try
@@ -316,9 +321,13 @@ public sealed class AudioEngine : IAudioEngine
             MonitorRing = new AudioRing(RingFrames);
             StreamRing = new AudioRing(RingFrames);
             MicOutRing = new AudioRing(RingFrames);
+            if (Channels.IsAppChannel(id)) Eq = new EqProcessor();
         }
 
         public ChannelId Id { get; }
+        /// <summary>Per-channel EQ (app channels only). Runs before the monitor/stream rings, so both mixes hear it.</summary>
+        public EqProcessor? Eq { get; }
+        private float[] _eqBuf = new float[8192];
         public AudioRing MonitorRing { get; }
         public AudioRing StreamRing { get; }
         public AudioRing MicOutRing { get; }
@@ -326,7 +335,16 @@ public sealed class AudioEngine : IAudioEngine
 
         public void OnCaptured(ReadOnlySpan<float> stereo, int rate)
         {
-            Meter.Push(stereo);
+            Meter.Push(stereo); // input level, before the EQ
+            if (Eq is not null)
+            {
+                if (_eqBuf.Length < stereo.Length) _eqBuf = new float[stereo.Length * 2]; // rare: only when the device period grows
+                var eqd = _eqBuf.AsSpan(0, stereo.Length);
+                stereo.CopyTo(eqd);
+                Eq.Prepare(rate, 2); // no-op unless the rate changed
+                Eq.Process(eqd);
+                stereo = eqd;
+            }
             MonitorRing.SampleRate = rate;
             StreamRing.SampleRate = rate;
             MonitorRing.Write(stereo);

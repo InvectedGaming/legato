@@ -31,7 +31,7 @@ Options (command line, environment variable, or the `AudioMixer` section in `app
 | `--no-audio` | `AUDIOMIXER_NO_AUDIO=1` | Open no audio streams. Devices and sessions are still read. Use this for UI work next to a running mixer. |
 | `--token T` | `AUDIOMIXER_TOKEN` | Use `T` as the API token instead of a random one (16-200 characters from `A-Z a-z 0-9 - _`). For tools and dev. The log shows only its first 4 characters. |
 
-Settings are saved in `%APPDATA%\audiomixer\settings.json`.
+Settings are saved in `%APPDATA%\audiomixer\settings.json`, EQ presets in `presets.json` in the same folder.
 
 To run a second instance next to a running mixer, without touching its audio or settings:
 
@@ -50,7 +50,7 @@ The full guide is [docs/API.md](docs/API.md). It covers the concepts, every endp
 - WebSocket `/api/v1/events`: one snapshot when you connect, then typed delta events with a version number that only goes up, and level meters at 25 Hz.
 - `GET /api/v1/health` always answers 200 with a `status` (`ok`, `degraded`, `down`), so a UI can show a down engine.
 - App sessions are read every 2 s only while a WebSocket client is connected.
-- `GET /api/v1/version` lists capability flags, so a UI can detect features such as EQ when they are added.
+- `GET /api/v1/version` lists capability flags (`eq` and `presets` are on), so a UI can detect features.
 - Spec: `GET /api/v1/openapi.json` (committed copy: `api/openapi.json`). Events: `api/events.schema.json`.
 - After a contract change, run `powershell -ExecutionPolicy Bypass -File scripts\regen-api.ps1`.
 
@@ -79,6 +79,14 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 - **Streaming** goes to Line 6. It mixes each channel's Stream fader and the mic's Stream fader. The master Stream fader sets the overall level.
 - **ChatMix** affects monitoring only. You pick the two channels (the pair, Game and Chat by default; for example Chat and Media) with the two drop-downs at the ends of the slider. In the centre, both are at 100%. Left end = left channel 100% and right silent; right end = right channel 100% and left silent. The side you move away from stays at 100% and the other fades linearly (in amplitude) to zero. Channels outside the pair are not affected. Changing the pair applies at once without clicks.
 - The Mic "Mic" fader and mute control what Line 5 receives. Muting the mic also mutes it in the sidetone and streaming mixes.
+
+## EQ and presets
+
+- Game, Chat, Media and Aux each have an EQ: 10 parametric bands (RBJ biquads: peaking, low/high shelf, low/high pass, notch; 20 Hz-20 kHz, ±12 dB, Q 0.1-10), preamp, bass boost (100 Hz shelf), treble boost (8 kHz shelf), voice clarity (3 kHz peak) and a safety limiter that keeps the channel at or below 0 dBFS.
+- The EQ runs on the captured audio before the Monitoring/Streaming split, so both mixes hear it (as in Sonar). The mic has no EQ yet.
+- Changes crossfade over one buffer, so moving a band or switching a preset does not click. A flat EQ leaves the audio bit-for-bit unchanged.
+- Presets: built-in ones (Flat, Bass Boost, Bright, Loudness, Footsteps, Voice Clarity, Movie Dialog) plus your own. Your presets are saved in `presets.json` next to `settings.json`. A channel shows "modified" when you change it after applying a preset.
+- **Import from Sonar**: the "Import Sonar presets" button (or `POST /api/v1/presets/import/sonar`) reads a temporary read-only copy of SteelSeries Sonar's database. It never writes to Sonar's files. Features we lack (surround, reverb, smart volume, chat noise reduction) are skipped and listed.
 
 ## Set up Discord, OBS and games
 
@@ -110,7 +118,7 @@ Notes:
 
 ## Not done yet
 
-- EQ and presets. The capability flags are `false`, and docs/API.md describes the planned endpoints.
+- Virtual surround, reverb and smart volume (Sonar has them; the EQ import skips them).
 - App icons
 - Latency: all streams are shared mode, about 40-60 ms end to end. Exclusive mode and `IAudioClient3` are not used.
 - No microphone processing, such as noise suppression, a gate, or a compressor.

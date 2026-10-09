@@ -527,6 +527,339 @@
         ]
       }
     },
+    "/api/v1/eq": {
+      "get": {
+        "tags": [
+          "EQ"
+        ],
+        "summary": "EQ of every channel that has one (game, chat, media, aux)",
+        "operationId": "listChannelEq",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelEq"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/channels/{channelId}/eq": {
+      "get": {
+        "tags": [
+          "EQ"
+        ],
+        "summary": "EQ of one channel",
+        "operationId": "getChannelEq",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "description": "Channel id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelEq"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "EQ"
+        ],
+        "summary": "Partially update a channel\u0027s EQ (switch, preamp, tone controls, limiter, bands by index)",
+        "operationId": "updateChannelEq",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "description": "Channel id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/EqUpdate"
+                  }
+                ],
+                "description": "Partial EQ update. Omitted or null properties are unchanged; all changes apply atomically. Out-of-range values return 400."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelEq"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/channels/{channelId}/eq/preset": {
+      "put": {
+        "tags": [
+          "EQ"
+        ],
+        "summary": "Apply a preset to a channel (copies its values; the channel then tracks \u0027modified\u0027)",
+        "operationId": "applyChannelPreset",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "description": "Channel id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PresetSelection"
+                  }
+                ],
+                "description": "Apply a preset to a channel (PUT)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelEq"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/channels/{channelId}/eq/response": {
+      "get": {
+        "tags": [
+          "EQ"
+        ],
+        "summary": "Magnitude response of a channel\u0027s EQ (dB vs Hz, log-spaced), so a UI can draw the curve without DSP code",
+        "operationId": "getChannelEqResponse",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "description": "Channel id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelId"
+            }
+          },
+          {
+            "name": "points",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EqResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/master": {
       "get": {
         "tags": [
@@ -662,6 +995,428 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/presets": {
+      "get": {
+        "tags": [
+          "Presets"
+        ],
+        "summary": "All presets: built-in first, then user and imported ones. ?channel=game lists the ones meant for that channel or for any channel",
+        "operationId": "listPresets",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Preset"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Presets"
+        ],
+        "summary": "Create a user preset from values or from a channel\u0027s current EQ",
+        "operationId": "createPreset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PresetCreate"
+                  }
+                ],
+                "description": "Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel\u0027s current EQ and links the channel to the new preset), not both."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/presets/{presetId}": {
+      "get": {
+        "tags": [
+          "Presets"
+        ],
+        "summary": "One preset",
+        "operationId": "getPreset",
+        "parameters": [
+          {
+            "name": "presetId",
+            "in": "path",
+            "description": "Preset id (from GET /api/v1/presets).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preset"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Presets"
+        ],
+        "summary": "Partially update a user or imported preset (built-in presets: 409)",
+        "operationId": "updatePreset",
+        "parameters": [
+          {
+            "name": "presetId",
+            "in": "path",
+            "description": "Preset id (from GET /api/v1/presets).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PresetUpdate"
+                  }
+                ],
+                "description": "Partial preset update (PATCH). Built-in presets cannot be changed (409)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preset"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Presets"
+        ],
+        "summary": "Delete a user or imported preset; returns the remaining presets. Channels using it keep their values (built-in presets: 409)",
+        "operationId": "deletePreset",
+        "parameters": [
+          {
+            "name": "presetId",
+            "in": "path",
+            "description": "Preset id (from GET /api/v1/presets).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Preset"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/presets/import/sonar": {
+      "post": {
+        "tags": [
+          "Presets"
+        ],
+        "summary": "Import SteelSeries Sonar EQ configs as presets (reads a private copy of Sonar\u0027s database; never writes to it)",
+        "operationId": "importSonarPresets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SonarImportRequest"
+                  }
+                ],
+                "description": "Sonar import options (POST)."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SonarImportReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/sessions": {
@@ -1231,11 +1986,11 @@
           },
           "eq": {
             "type": "boolean",
-            "description": "Per-channel EQ (not implemented yet)."
+            "description": "Per-channel EQ on game, chat, media and aux: 10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter."
           },
           "presets": {
             "type": "boolean",
-            "description": "Saved presets (not implemented yet)."
+            "description": "EQ presets: built-in, user CRUD, apply to a channel, Sonar import."
           },
           "micProcessing": {
             "type": "boolean",
@@ -1340,6 +2095,50 @@
         },
         "additionalProperties": false,
         "description": "An input channel strip."
+      },
+      "ChannelEq": {
+        "required": [
+          "channel",
+          "eq",
+          "modified",
+          "presetId",
+          "presetName"
+        ],
+        "type": "object",
+        "properties": {
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "game, chat, media or aux (limits.eq.channelIds)."
+          },
+          "presetId": {
+            "type": "string",
+            "description": "Preset last applied to the channel, or null (custom).",
+            "nullable": true
+          },
+          "presetName": {
+            "type": "string",
+            "description": "Name of that preset, or null.",
+            "nullable": true
+          },
+          "modified": {
+            "type": "boolean",
+            "description": "True if the values were changed after the preset was applied (always false without a preset)."
+          },
+          "eq": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqParameters"
+              }
+            ],
+            "description": "The values in use."
+          }
+        },
+        "additionalProperties": false,
+        "description": "EQ of one channel. Applied before the monitoring/streaming split, so both mixes hear it."
       },
       "ChannelId": {
         "enum": [
@@ -1818,6 +2617,413 @@
         "additionalProperties": false,
         "description": "One engine audio stream."
       },
+      "EqBand": {
+        "required": [
+          "enabled",
+          "frequency",
+          "gain",
+          "q",
+          "type"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Band on/off."
+          },
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqBandType"
+              }
+            ],
+            "description": "Filter shape."
+          },
+          "frequency": {
+            "type": "number",
+            "description": "Centre/corner frequency in Hz (limits.eq.frequencyMin..frequencyMax).",
+            "format": "double"
+          },
+          "gain": {
+            "type": "number",
+            "description": "Gain in dB (limits.eq.gainMin..gainMax). Used by peaking, lowShelf and highShelf; ignored by the others.",
+            "format": "double"
+          },
+          "q": {
+            "type": "number",
+            "description": "Q (limits.eq.qMin..qMax). For shelves this is the RBJ shelf Q (0.7071 = steepest without overshoot).",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "One parametric EQ band."
+      },
+      "EqBandType": {
+        "enum": [
+          "peaking",
+          "lowShelf",
+          "highShelf",
+          "lowPass",
+          "highPass",
+          "notch"
+        ],
+        "type": "string",
+        "description": "Filter shape of an EQ band (RBJ cookbook biquads)."
+      },
+      "EqBandUpdate": {
+        "required": [
+          "index"
+        ],
+        "type": "object",
+        "properties": {
+          "index": {
+            "maximum": 9,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Band index, 0..limits.eq.bandCount-1.",
+            "format": "int32"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Band on/off.",
+            "nullable": true
+          },
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqBandType"
+              }
+            ],
+            "description": "Filter shape.",
+            "nullable": true
+          },
+          "frequency": {
+            "maximum": 20000,
+            "minimum": 20,
+            "type": "number",
+            "description": "Hz.",
+            "format": "double",
+            "nullable": true
+          },
+          "gain": {
+            "maximum": 12,
+            "minimum": -12,
+            "type": "number",
+            "description": "dB.",
+            "format": "double",
+            "nullable": true
+          },
+          "q": {
+            "maximum": 10,
+            "minimum": 0.1,
+            "type": "number",
+            "description": "Q.",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial update of one band, addressed by index."
+      },
+      "EqParameters": {
+        "required": [
+          "bands",
+          "bassBoost",
+          "enabled",
+          "limiter",
+          "preamp",
+          "trebleBoost",
+          "voiceClarity"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Global EQ switch. False = the channel passes through untouched (limiter included)."
+          },
+          "preamp": {
+            "type": "number",
+            "description": "General gain before the filters, dB (limits.eq.toneMin..toneMax).",
+            "format": "double"
+          },
+          "bassBoost": {
+            "type": "number",
+            "description": "Low shelf at limits.eq.bassFrequency, dB.",
+            "format": "double"
+          },
+          "trebleBoost": {
+            "type": "number",
+            "description": "High shelf at limits.eq.trebleFrequency, dB.",
+            "format": "double"
+          },
+          "voiceClarity": {
+            "type": "number",
+            "description": "Presence peak at limits.eq.voiceClarityFrequency, dB.",
+            "format": "double"
+          },
+          "limiter": {
+            "type": "boolean",
+            "description": "Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip."
+          },
+          "bands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EqBand"
+            },
+            "description": "Exactly limits.eq.bandCount bands, index 0 first."
+          }
+        },
+        "additionalProperties": false,
+        "description": "A full set of EQ values. Processing order: preamp, bands, bass boost, treble boost, voice clarity, limiter."
+      },
+      "EqRanges": {
+        "required": [
+          "bandCount",
+          "bassFrequency",
+          "channelIds",
+          "frequencyMax",
+          "frequencyMin",
+          "gainMax",
+          "gainMin",
+          "limiterCeilingDb",
+          "presetNameMaxLength",
+          "qMax",
+          "qMin",
+          "responsePointsMax",
+          "toneMax",
+          "toneMin",
+          "trebleFrequency",
+          "voiceClarityFrequency"
+        ],
+        "type": "object",
+        "properties": {
+          "channelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelId"
+            },
+            "description": "Channels that have an EQ."
+          },
+          "bandCount": {
+            "type": "integer",
+            "description": "Number of parametric bands.",
+            "format": "int32"
+          },
+          "frequencyMin": {
+            "type": "number",
+            "description": "Lowest band frequency (Hz).",
+            "format": "double"
+          },
+          "frequencyMax": {
+            "type": "number",
+            "description": "Highest band frequency (Hz).",
+            "format": "double"
+          },
+          "gainMin": {
+            "type": "number",
+            "description": "Lowest band gain (dB).",
+            "format": "double"
+          },
+          "gainMax": {
+            "type": "number",
+            "description": "Highest band gain (dB).",
+            "format": "double"
+          },
+          "qMin": {
+            "type": "number",
+            "description": "Lowest Q.",
+            "format": "double"
+          },
+          "qMax": {
+            "type": "number",
+            "description": "Highest Q.",
+            "format": "double"
+          },
+          "toneMin": {
+            "type": "number",
+            "description": "Lowest preamp / bass boost / treble boost / voice clarity (dB).",
+            "format": "double"
+          },
+          "toneMax": {
+            "type": "number",
+            "description": "Highest preamp / bass boost / treble boost / voice clarity (dB).",
+            "format": "double"
+          },
+          "bassFrequency": {
+            "type": "number",
+            "description": "Bass boost shelf frequency (Hz).",
+            "format": "double"
+          },
+          "trebleFrequency": {
+            "type": "number",
+            "description": "Treble boost shelf frequency (Hz).",
+            "format": "double"
+          },
+          "voiceClarityFrequency": {
+            "type": "number",
+            "description": "Voice clarity peak frequency (Hz).",
+            "format": "double"
+          },
+          "limiterCeilingDb": {
+            "type": "number",
+            "description": "Safety limiter ceiling (dBFS).",
+            "format": "double"
+          },
+          "presetNameMaxLength": {
+            "type": "integer",
+            "description": "Maximum preset name length after trimming.",
+            "format": "int32"
+          },
+          "responsePointsMax": {
+            "type": "integer",
+            "description": "Maximum points for GET /channels/{channelId}/eq/response.",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false,
+        "description": "EQ ranges and fixed frequencies, so a UI never hardcodes them."
+      },
+      "EqResponse": {
+        "required": [
+          "channel",
+          "enabled",
+          "points",
+          "sampleRate"
+        ],
+        "type": "object",
+        "properties": {
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "The channel."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "The channel\u0027s global EQ switch. The curve shows the configured values either way; when false the audio is not processed."
+          },
+          "sampleRate": {
+            "type": "integer",
+            "description": "Sample rate the curve was computed at (Hz).",
+            "format": "int32"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EqResponsePoint"
+            },
+            "description": "The curve, low to high frequency."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Computed magnitude response of a channel\u0027s EQ, log-spaced from limits.eq.frequencyMin to frequencyMax. Draw it as-is."
+      },
+      "EqResponsePoint": {
+        "required": [
+          "frequency",
+          "gainDb"
+        ],
+        "type": "object",
+        "properties": {
+          "frequency": {
+            "type": "number",
+            "description": "Hz.",
+            "format": "double"
+          },
+          "gainDb": {
+            "type": "number",
+            "description": "Gain at that frequency in dB (preamp plus all active filters).",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "One point of a magnitude response."
+      },
+      "EqUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Global EQ switch.",
+            "nullable": true
+          },
+          "preamp": {
+            "maximum": 12,
+            "minimum": -12,
+            "type": "number",
+            "description": "dB.",
+            "format": "double",
+            "nullable": true
+          },
+          "bassBoost": {
+            "maximum": 12,
+            "minimum": -12,
+            "type": "number",
+            "description": "dB.",
+            "format": "double",
+            "nullable": true
+          },
+          "trebleBoost": {
+            "maximum": 12,
+            "minimum": -12,
+            "type": "number",
+            "description": "dB.",
+            "format": "double",
+            "nullable": true
+          },
+          "voiceClarity": {
+            "maximum": 12,
+            "minimum": -12,
+            "type": "number",
+            "description": "dB.",
+            "format": "double",
+            "nullable": true
+          },
+          "limiter": {
+            "type": "boolean",
+            "description": "Safety limiter on/off.",
+            "nullable": true
+          },
+          "bands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EqBandUpdate"
+            },
+            "description": "Bands to change, each addressed by index (any subset, each index at most once).",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial EQ update. Omitted or null properties are unchanged; all changes apply atomically. Out-of-range values return 400."
+      },
+      "EqUpdatedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "eq.updated"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ChannelEq"
+          }
+        },
+        "additionalProperties": false,
+        "description": "One channel\u0027s EQ changed (values, preset link or modified flag). Replace the eq entry with this channel."
+      },
       "Fader": {
         "required": [
           "gainDb",
@@ -1933,6 +3139,7 @@
           "channelIds",
           "chatMixMax",
           "chatMixMin",
+          "eq",
           "meterFloorDb",
           "meterRateHz",
           "mixIds",
@@ -1998,6 +3205,14 @@
               "$ref": "#/components/schemas/MixId"
             },
             "description": "Mix ids."
+          },
+          "eq": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqRanges"
+              }
+            ],
+            "description": "EQ ranges, fixed frequencies and the channels that have an EQ."
           }
         },
         "additionalProperties": false,
@@ -2276,6 +3491,190 @@
         "additionalProperties": false,
         "description": "A device an app currently has an audio session on."
       },
+      "Preset": {
+        "required": [
+          "builtIn",
+          "channel",
+          "eq",
+          "id",
+          "name",
+          "origin"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable id. Built-in ids are fixed words (flat, bass-boost, ...); user and imported ids start with \u0022u-\u0022."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name (max limits.eq.presetNameMaxLength)."
+          },
+          "builtIn": {
+            "type": "boolean",
+            "description": "True for presets shipped with the app (read-only)."
+          },
+          "origin": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PresetOrigin"
+              }
+            ],
+            "description": "builtIn, user or sonar (imported from SteelSeries Sonar)."
+          },
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "Channel the preset is meant for (a filter hint), or null for any. Any preset can be applied to any EQ channel.",
+            "nullable": true
+          },
+          "eq": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqParameters"
+              }
+            ],
+            "description": "The values."
+          }
+        },
+        "additionalProperties": false,
+        "description": "A saved set of EQ values."
+      },
+      "PresetCreate": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string",
+            "description": "Display name (required, max limits.eq.presetNameMaxLength after trimming)."
+          },
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "Channel hint, or omit for any channel.",
+            "nullable": true
+          },
+          "eq": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqUpdate"
+              }
+            ],
+            "description": "Values, as changes to Flat.",
+            "nullable": true
+          },
+          "fromChannel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "Copy the current EQ of this channel.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel\u0027s current EQ and links the channel to the new preset), not both."
+      },
+      "PresetOrigin": {
+        "enum": [
+          "builtIn",
+          "user",
+          "sonar"
+        ],
+        "type": "string",
+        "description": "Where a preset comes from. BuiltIn presets are read-only."
+      },
+      "PresetSelection": {
+        "required": [
+          "presetId"
+        ],
+        "type": "object",
+        "properties": {
+          "presetId": {
+            "minLength": 1,
+            "type": "string",
+            "description": "Preset id from GET /api/v1/presets."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Apply a preset to a channel (PUT)."
+      },
+      "PresetUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 40,
+            "type": "string",
+            "description": "New name.",
+            "nullable": true
+          },
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "New channel hint.",
+            "nullable": true
+          },
+          "clearChannel": {
+            "type": "boolean",
+            "description": "True to make the preset apply to any channel (channel = null).",
+            "nullable": true
+          },
+          "eq": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EqUpdate"
+              }
+            ],
+            "description": "Changes to the preset\u0027s values.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial preset update (PATCH). Built-in presets cannot be changed (409)."
+      },
+      "PresetsChangedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "presets.changed"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Preset"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "description": "A preset was created, changed, deleted or imported. Replace presets."
+      },
       "ProblemDetails": {
         "required": [
           "code",
@@ -2380,6 +3779,12 @@
           },
           {
             "$ref": "#/components/schemas/MetersEvent"
+          },
+          {
+            "$ref": "#/components/schemas/EqUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/PresetsChangedEvent"
           }
         ],
         "description": "Any message sent on the /api/v1/events WebSocket.",
@@ -2393,7 +3798,9 @@
             "devices.changed": "#/components/schemas/DevicesChangedEvent",
             "sessions.changed": "#/components/schemas/SessionsChangedEvent",
             "engine.status": "#/components/schemas/EngineStatusEvent",
-            "meters": "#/components/schemas/MetersEvent"
+            "meters": "#/components/schemas/MetersEvent",
+            "eq.updated": "#/components/schemas/EqUpdatedEvent",
+            "presets.changed": "#/components/schemas/PresetsChangedEvent"
           }
         }
       },
@@ -2494,13 +3901,127 @@
         "additionalProperties": false,
         "description": "Full state. Sent first on every connection. version = the state version it reflects."
       },
+      "SonarImportReport": {
+        "required": [
+          "builtInSkipped",
+          "imported",
+          "skipped",
+          "source"
+        ],
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Database that was read (a private read-only copy of it was opened, never the original)."
+          },
+          "imported": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SonarImportedPreset"
+            },
+            "description": "Imported presets."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SonarSkippedConfig"
+            },
+            "description": "Configs that were not imported, with reasons."
+          },
+          "builtInSkipped": {
+            "type": "integer",
+            "description": "Number of SteelSeries-shipped presets not imported because includeBuiltIn was false.",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Result of a Sonar import."
+      },
+      "SonarImportRequest": {
+        "type": "object",
+        "properties": {
+          "includeBuiltIn": {
+            "type": "boolean",
+            "description": "Also import the presets SteelSeries ships with Sonar (several hundred). Default false: only your own configs.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Sonar import options (POST)."
+      },
+      "SonarImportedPreset": {
+        "required": [
+          "ignoredFields",
+          "preset",
+          "replaced",
+          "warnings"
+        ],
+        "type": "object",
+        "properties": {
+          "preset": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Preset"
+              }
+            ],
+            "description": "The resulting preset."
+          },
+          "replaced": {
+            "type": "boolean",
+            "description": "True if it replaced an earlier import of the same Sonar config."
+          },
+          "ignoredFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sonar fields that exist in the config but were not imported (unsupported features such as virtual surround, reverb, smart volume, chat noise reduction, or unknown keys)."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Values that had to be changed (clamped to range, unknown filter type)."
+          }
+        },
+        "additionalProperties": false,
+        "description": "A Sonar config that was imported."
+      },
+      "SonarSkippedConfig": {
+        "required": [
+          "name",
+          "reason",
+          "role"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sonar config name."
+          },
+          "role": {
+            "type": "integer",
+            "description": "Sonar role (configs.vad): 1 game, 2 chat, 3 mic, 4 media, 5 aux.",
+            "format": "int32"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was skipped."
+          }
+        },
+        "additionalProperties": false,
+        "description": "A Sonar config that was not imported."
+      },
       "State": {
         "required": [
           "channels",
           "chatMix",
           "devices",
           "engine",
+          "eq",
           "master",
+          "presets",
           "sessions",
           "version"
         ],
@@ -2556,6 +4077,20 @@
               }
             ],
             "description": "Engine status."
+          },
+          "eq": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelEq"
+            },
+            "description": "EQ of each channel that has one (game, chat, media, aux)."
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Preset"
+            },
+            "description": "All EQ presets: built-in first, then user and imported ones."
           }
         },
         "additionalProperties": false,

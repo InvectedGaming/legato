@@ -18,6 +18,8 @@ public static class ApiEvents
     public const string SessionsChanged = "sessions.changed";
     public const string EngineStatus = "engine.status";
     public const string Meters = "meters";
+    public const string EqUpdated = "eq.updated";
+    public const string PresetsChanged = "presets.changed";
 
     /// <param name="Type">Event type string.</param>
     /// <param name="SchemaName">Name of the envelope schema (OpenAPI component / JSON Schema $defs).</param>
@@ -40,6 +42,9 @@ public static class ApiEvents
         new(EngineStatus, "EngineStatusEvent", typeof(Api.EngineStatus), false, true, "Engine/stream status changed. Replace engine."),
         new(Meters, "MetersEvent", typeof(Api.Meters), false, false,
             "Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0."),
+        new(EqUpdated, "EqUpdatedEvent", typeof(ChannelEq), false, true,
+            "One channel's EQ changed (values, preset link or modified flag). Replace the eq entry with this channel."),
+        new(PresetsChanged, "PresetsChangedEvent", typeof(Preset), true, true, "A preset was created, changed, deleted or imported. Replace presets."),
     };
 }
 

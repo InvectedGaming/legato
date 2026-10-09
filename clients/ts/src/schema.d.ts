@@ -142,6 +142,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/eq": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** EQ of every channel that has one (game, chat, media, aux) */
+        get: operations["listChannelEq"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelId}/eq": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** EQ of one channel */
+        get: operations["getChannelEq"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Partially update a channel's EQ (switch, preamp, tone controls, limiter, bands by index) */
+        patch: operations["updateChannelEq"];
+        trace?: never;
+    };
+    "/api/v1/channels/{channelId}/eq/preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Apply a preset to a channel (copies its values; the channel then tracks 'modified') */
+        put: operations["applyChannelPreset"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelId}/eq/response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Magnitude response of a channel's EQ (dB vs Hz, log-spaced), so a UI can draw the curve without DSP code */
+        get: operations["getChannelEqResponse"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/master": {
         parameters: {
             query?: never;
@@ -188,6 +257,60 @@ export interface paths {
         get: operations["getHealth"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** All presets: built-in first, then user and imported ones. ?channel=game lists the ones meant for that channel or for any channel */
+        get: operations["listPresets"];
+        put?: never;
+        /** Create a user preset from values or from a channel's current EQ */
+        post: operations["createPreset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/presets/{presetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One preset */
+        get: operations["getPreset"];
+        put?: never;
+        post?: never;
+        /** Delete a user or imported preset; returns the remaining presets. Channels using it keep their values (built-in presets: 409) */
+        delete: operations["deletePreset"];
+        options?: never;
+        head?: never;
+        /** Partially update a user or imported preset (built-in presets: 409) */
+        patch: operations["updatePreset"];
+        trace?: never;
+    };
+    "/api/v1/presets/import/sonar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import SteelSeries Sonar EQ configs as presets (reads a private copy of Sonar's database; never writes to it) */
+        post: operations["importSonarPresets"];
         delete?: never;
         options?: never;
         head?: never;
@@ -340,9 +463,9 @@ export interface components {
             meters: boolean;
             /** @description Settings document can be exported and restored. */
             settingsBackup: boolean;
-            /** @description Per-channel EQ (not implemented yet). */
+            /** @description Per-channel EQ on game, chat, media and aux: 10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter. */
             eq: boolean;
-            /** @description Saved presets (not implemented yet). */
+            /** @description EQ presets: built-in, user CRUD, apply to a channel, Sonar import. */
             presets: boolean;
             /** @description Noise suppression, gate, compressor (not implemented yet). */
             micProcessing: boolean;
@@ -373,6 +496,19 @@ export interface components {
             effective: components["schemas"]["EffectiveGain"];
             /** @description The cable behind the channel. */
             virtualDevice: components["schemas"]["VirtualDevice"];
+        };
+        /** @description EQ of one channel. Applied before the monitoring/streaming split, so both mixes hear it. */
+        ChannelEq: {
+            /** @description game, chat, media or aux (limits.eq.channelIds). */
+            channel: components["schemas"]["ChannelId"];
+            /** @description Preset last applied to the channel, or null (custom). */
+            presetId: string | null;
+            /** @description Name of that preset, or null. */
+            presetName: string | null;
+            /** @description True if the values were changed after the preset was applied (always false without a preset). */
+            modified: boolean;
+            /** @description The values in use. */
+            eq: components["schemas"]["EqParameters"];
         };
         /**
          * @description Stable channel id. Game, Chat, Media and Aux carry app audio; Mic is the processed microphone.
@@ -583,6 +719,239 @@ export interface components {
              */
             driftPpm: number | null;
         };
+        /** @description One parametric EQ band. */
+        EqBand: {
+            /** @description Band on/off. */
+            enabled: boolean;
+            /** @description Filter shape. */
+            type: components["schemas"]["EqBandType"];
+            /**
+             * Format: double
+             * @description Centre/corner frequency in Hz (limits.eq.frequencyMin..frequencyMax).
+             */
+            frequency: number;
+            /**
+             * Format: double
+             * @description Gain in dB (limits.eq.gainMin..gainMax). Used by peaking, lowShelf and highShelf; ignored by the others.
+             */
+            gain: number;
+            /**
+             * Format: double
+             * @description Q (limits.eq.qMin..qMax). For shelves this is the RBJ shelf Q (0.7071 = steepest without overshoot).
+             */
+            q: number;
+        };
+        /**
+         * @description Filter shape of an EQ band (RBJ cookbook biquads).
+         * @enum {string}
+         */
+        EqBandType: "peaking" | "lowShelf" | "highShelf" | "lowPass" | "highPass" | "notch";
+        /** @description Partial update of one band, addressed by index. */
+        EqBandUpdate: {
+            /**
+             * Format: int32
+             * @description Band index, 0..limits.eq.bandCount-1.
+             */
+            index: number;
+            /** @description Band on/off. */
+            enabled?: boolean | null;
+            /** @description Filter shape. */
+            type?: components["schemas"]["EqBandType"] | null;
+            /**
+             * Format: double
+             * @description Hz.
+             */
+            frequency?: number | null;
+            /**
+             * Format: double
+             * @description dB.
+             */
+            gain?: number | null;
+            /**
+             * Format: double
+             * @description Q.
+             */
+            q?: number | null;
+        };
+        /** @description A full set of EQ values. Processing order: preamp, bands, bass boost, treble boost, voice clarity, limiter. */
+        EqParameters: {
+            /** @description Global EQ switch. False = the channel passes through untouched (limiter included). */
+            enabled: boolean;
+            /**
+             * Format: double
+             * @description General gain before the filters, dB (limits.eq.toneMin..toneMax).
+             */
+            preamp: number;
+            /**
+             * Format: double
+             * @description Low shelf at limits.eq.bassFrequency, dB.
+             */
+            bassBoost: number;
+            /**
+             * Format: double
+             * @description High shelf at limits.eq.trebleFrequency, dB.
+             */
+            trebleBoost: number;
+            /**
+             * Format: double
+             * @description Presence peak at limits.eq.voiceClarityFrequency, dB.
+             */
+            voiceClarity: number;
+            /** @description Output safety limiter: the channel never exceeds 0 dBFS, so boosts cannot clip. */
+            limiter: boolean;
+            /** @description Exactly limits.eq.bandCount bands, index 0 first. */
+            bands: components["schemas"]["EqBand"][];
+        };
+        /** @description EQ ranges and fixed frequencies, so a UI never hardcodes them. */
+        EqRanges: {
+            /** @description Channels that have an EQ. */
+            channelIds: components["schemas"]["ChannelId"][];
+            /**
+             * Format: int32
+             * @description Number of parametric bands.
+             */
+            bandCount: number;
+            /**
+             * Format: double
+             * @description Lowest band frequency (Hz).
+             */
+            frequencyMin: number;
+            /**
+             * Format: double
+             * @description Highest band frequency (Hz).
+             */
+            frequencyMax: number;
+            /**
+             * Format: double
+             * @description Lowest band gain (dB).
+             */
+            gainMin: number;
+            /**
+             * Format: double
+             * @description Highest band gain (dB).
+             */
+            gainMax: number;
+            /**
+             * Format: double
+             * @description Lowest Q.
+             */
+            qMin: number;
+            /**
+             * Format: double
+             * @description Highest Q.
+             */
+            qMax: number;
+            /**
+             * Format: double
+             * @description Lowest preamp / bass boost / treble boost / voice clarity (dB).
+             */
+            toneMin: number;
+            /**
+             * Format: double
+             * @description Highest preamp / bass boost / treble boost / voice clarity (dB).
+             */
+            toneMax: number;
+            /**
+             * Format: double
+             * @description Bass boost shelf frequency (Hz).
+             */
+            bassFrequency: number;
+            /**
+             * Format: double
+             * @description Treble boost shelf frequency (Hz).
+             */
+            trebleFrequency: number;
+            /**
+             * Format: double
+             * @description Voice clarity peak frequency (Hz).
+             */
+            voiceClarityFrequency: number;
+            /**
+             * Format: double
+             * @description Safety limiter ceiling (dBFS).
+             */
+            limiterCeilingDb: number;
+            /**
+             * Format: int32
+             * @description Maximum preset name length after trimming.
+             */
+            presetNameMaxLength: number;
+            /**
+             * Format: int32
+             * @description Maximum points for GET /channels/{channelId}/eq/response.
+             */
+            responsePointsMax: number;
+        };
+        /** @description Computed magnitude response of a channel's EQ, log-spaced from limits.eq.frequencyMin to frequencyMax. Draw it as-is. */
+        EqResponse: {
+            /** @description The channel. */
+            channel: components["schemas"]["ChannelId"];
+            /** @description The channel's global EQ switch. The curve shows the configured values either way; when false the audio is not processed. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Sample rate the curve was computed at (Hz).
+             */
+            sampleRate: number;
+            /** @description The curve, low to high frequency. */
+            points: components["schemas"]["EqResponsePoint"][];
+        };
+        /** @description One point of a magnitude response. */
+        EqResponsePoint: {
+            /**
+             * Format: double
+             * @description Hz.
+             */
+            frequency: number;
+            /**
+             * Format: double
+             * @description Gain at that frequency in dB (preamp plus all active filters).
+             */
+            gainDb: number;
+        };
+        /** @description Partial EQ update. Omitted or null properties are unchanged; all changes apply atomically. Out-of-range values return 400. */
+        EqUpdate: {
+            /** @description Global EQ switch. */
+            enabled?: boolean | null;
+            /**
+             * Format: double
+             * @description dB.
+             */
+            preamp?: number | null;
+            /**
+             * Format: double
+             * @description dB.
+             */
+            bassBoost?: number | null;
+            /**
+             * Format: double
+             * @description dB.
+             */
+            trebleBoost?: number | null;
+            /**
+             * Format: double
+             * @description dB.
+             */
+            voiceClarity?: number | null;
+            /** @description Safety limiter on/off. */
+            limiter?: boolean | null;
+            /** @description Bands to change, each addressed by index (any subset, each index at most once). */
+            bands?: components["schemas"]["EqBandUpdate"][] | null;
+        };
+        /** @description One channel's EQ changed (values, preset link or modified flag). Replace the eq entry with this channel. */
+        EqUpdatedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "eq.updated";
+            /**
+             * Format: int64
+             * @description State version after this event (previous + 1).
+             */
+            version: number;
+            data: components["schemas"]["ChannelEq"];
+        };
         /** @description One fader. */
         Fader: {
             /**
@@ -682,6 +1051,8 @@ export interface components {
             routableChannelIds: components["schemas"]["ChannelId"][];
             /** @description Mix ids. */
             mixIds: components["schemas"]["MixId"][];
+            /** @description EQ ranges, fixed frequencies and the channels that have an EQ. */
+            eq: components["schemas"]["EqRanges"];
         };
         /** @description Both master sections. */
         Master: {
@@ -785,6 +1156,67 @@ export interface components {
             /** @description The channel, if the device is a mixer channel. */
             channel: components["schemas"]["ChannelId"] | null;
         };
+        /** @description A saved set of EQ values. */
+        Preset: {
+            /** @description Stable id. Built-in ids are fixed words (flat, bass-boost, ...); user and imported ids start with "u-". */
+            id: string;
+            /** @description Display name (max limits.eq.presetNameMaxLength). */
+            name: string;
+            /** @description True for presets shipped with the app (read-only). */
+            builtIn: boolean;
+            /** @description builtIn, user or sonar (imported from SteelSeries Sonar). */
+            origin: components["schemas"]["PresetOrigin"];
+            /** @description Channel the preset is meant for (a filter hint), or null for any. Any preset can be applied to any EQ channel. */
+            channel: components["schemas"]["ChannelId"] | null;
+            /** @description The values. */
+            eq: components["schemas"]["EqParameters"];
+        };
+        /** @description Create a user preset (POST). Give eq (applied on top of Flat) or fromChannel (copies that channel's current EQ and links the channel to the new preset), not both. */
+        PresetCreate: {
+            /** @description Display name (required, max limits.eq.presetNameMaxLength after trimming). */
+            name: string;
+            /** @description Channel hint, or omit for any channel. */
+            channel?: components["schemas"]["ChannelId"] | null;
+            /** @description Values, as changes to Flat. */
+            eq?: components["schemas"]["EqUpdate"] | null;
+            /** @description Copy the current EQ of this channel. */
+            fromChannel?: components["schemas"]["ChannelId"] | null;
+        };
+        /**
+         * @description Where a preset comes from. BuiltIn presets are read-only.
+         * @enum {string}
+         */
+        PresetOrigin: "builtIn" | "user" | "sonar";
+        /** @description Apply a preset to a channel (PUT). */
+        PresetSelection: {
+            /** @description Preset id from GET /api/v1/presets. */
+            presetId: string;
+        };
+        /** @description Partial preset update (PATCH). Built-in presets cannot be changed (409). */
+        PresetUpdate: {
+            /** @description New name. */
+            name?: string | null;
+            /** @description New channel hint. */
+            channel?: components["schemas"]["ChannelId"] | null;
+            /** @description True to make the preset apply to any channel (channel = null). */
+            clearChannel?: boolean | null;
+            /** @description Changes to the preset's values. */
+            eq?: components["schemas"]["EqUpdate"] | null;
+        };
+        /** @description A preset was created, changed, deleted or imported. Replace presets. */
+        PresetsChangedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "presets.changed";
+            /**
+             * Format: int64
+             * @description State version after this event (previous + 1).
+             */
+            version: number;
+            data: components["schemas"]["Preset"][];
+        };
         /** @description RFC 7807 problem details (application/problem+json). */
         ProblemDetails: {
             /** @description Always "about:blank"; use code instead. */
@@ -816,7 +1248,7 @@ export interface components {
             channel: components["schemas"]["ChannelId"];
         };
         /** @description Any message sent on the /api/v1/events WebSocket. */
-        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MetersEvent"];
+        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"];
         /**
          * @description How an app's output is routed. Default = follows the Windows default; Channel = pinned to a mixer channel;
          *                 OtherDevice = pinned (in Windows) to a device that is not a mixer channel.
@@ -863,6 +1295,48 @@ export interface components {
             version: number;
             data: components["schemas"]["State"];
         };
+        /** @description Result of a Sonar import. */
+        SonarImportReport: {
+            /** @description Database that was read (a private read-only copy of it was opened, never the original). */
+            source: string;
+            /** @description Imported presets. */
+            imported: components["schemas"]["SonarImportedPreset"][];
+            /** @description Configs that were not imported, with reasons. */
+            skipped: components["schemas"]["SonarSkippedConfig"][];
+            /**
+             * Format: int32
+             * @description Number of SteelSeries-shipped presets not imported because includeBuiltIn was false.
+             */
+            builtInSkipped: number;
+        };
+        /** @description Sonar import options (POST). */
+        SonarImportRequest: {
+            /** @description Also import the presets SteelSeries ships with Sonar (several hundred). Default false: only your own configs. */
+            includeBuiltIn?: boolean | null;
+        };
+        /** @description A Sonar config that was imported. */
+        SonarImportedPreset: {
+            /** @description The resulting preset. */
+            preset: components["schemas"]["Preset"];
+            /** @description True if it replaced an earlier import of the same Sonar config. */
+            replaced: boolean;
+            /** @description Sonar fields that exist in the config but were not imported (unsupported features such as virtual surround, reverb, smart volume, chat noise reduction, or unknown keys). */
+            ignoredFields: string[];
+            /** @description Values that had to be changed (clamped to range, unknown filter type). */
+            warnings: string[];
+        };
+        /** @description A Sonar config that was not imported. */
+        SonarSkippedConfig: {
+            /** @description Sonar config name. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Sonar role (configs.vad): 1 game, 2 chat, 3 mic, 4 media, 5 aux.
+             */
+            role: number;
+            /** @description Why it was skipped. */
+            reason: string;
+        };
         /** @description Full mixer state. Same data the WebSocket "snapshot" event carries. */
         State: {
             /**
@@ -882,6 +1356,10 @@ export interface components {
             sessions: components["schemas"]["AppSession"][];
             /** @description Engine status. */
             engine: components["schemas"]["EngineStatus"];
+            /** @description EQ of each channel that has one (game, chat, media, aux). */
+            eq: components["schemas"]["ChannelEq"][];
+            /** @description All EQ presets: built-in first, then user and imported ones. */
+            presets: components["schemas"]["Preset"][];
         };
         /** @enum {string} */
         StreamDirection: "capture" | "render";
@@ -1307,6 +1785,236 @@ export interface operations {
             };
         };
     };
+    listChannelEq: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelEq"][];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getChannelEq: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelEq"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateChannelEq: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EqUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelEq"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    applyChannelPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetSelection"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelEq"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getChannelEqResponse: {
+        parameters: {
+            query?: {
+                points?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EqResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     getMaster: {
         parameters: {
             query?: never;
@@ -1414,6 +2122,311 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    listPresets: {
+        parameters: {
+            query?: {
+                channel?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"][];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    createPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetCreate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getPreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preset id (from GET /api/v1/presets). */
+                presetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    deletePreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preset id (from GET /api/v1/presets). */
+                presetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"][];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updatePreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preset id (from GET /api/v1/presets). */
+                presetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preset"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    importSonarPresets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SonarImportRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SonarImportReport"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };

@@ -140,6 +140,10 @@ public static class OpenApiSetup
                 {
                     p.Description = "Process id of the app (from GET /api/v1/sessions).";
                 }
+                else if (p.Name == "presetId")
+                {
+                    p.Description = "Preset id (from GET /api/v1/presets).";
+                }
             }
         }
     }

@@ -144,6 +144,7 @@ function render() {
   if (document.activeElement !== cm) cm.value = s.chatMix.balance;
 
   renderSessions();
+  if (typeof renderEq === 'function') renderEq(); // eq.js
 
   // Engine status
   $('#engine tbody').innerHTML = s.engine.streams.map((e) => `<tr>
@@ -258,6 +259,8 @@ function apply(e) {
     case 'devices.changed': state.devices = e.data; break;
     case 'sessions.changed': state.sessions = e.data; break;
     case 'engine.status': state.engine = e.data; break;
+    case 'eq.updated': state.eq = state.eq.map((q) => (q.channel === e.data.channel ? e.data : q)); break;
+    case 'presets.changed': state.presets = e.data; break;
     default: return false; // unknown event types are ignored (forward compatible)
   }
   state.version = e.version;
@@ -291,7 +294,6 @@ function connect() {
 (async function start() {
   info = await api('GET', '/version');
   if (!info) { setTimeout(start, 1500); return; }
-  $('#eq-note').textContent = info.capabilities.eq ? 'Available (no UI yet).' : 'Not available yet (capabilities.eq = false).';
   const settings = await api('GET', '/settings');
   if (settings) $('#settings-path').textContent = 'Settings: ' + settings.path;
   connect();

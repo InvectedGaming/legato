@@ -35,6 +35,8 @@ Tests generate both spec files from the code and fail if the committed copies di
 | **Effective gain** | `channel.effective` is the total gain from a channel to each mix output. It includes mute, ChatMix, the mic main fader and the master fader. `null` means silent. |
 | **Devices** | Real Windows devices: monitoring outputs and microphones. Virtual-cable endpoints are never listed, because using them would cause feedback loops. |
 | **Sessions** | Apps that have audio sessions. You can route an app to a playback channel. Windows stores this setting for each app, and it stays after the mixer closes. |
+| **EQ** | A per-channel effect chain on game, chat, media and aux (10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter). It runs before the mixes split, so both mixes hear it. See [EQ](#eq). |
+| **Preset** | A named set of EQ values. Built-in presets are read-only; user and Sonar-imported presets can be edited. A channel remembers the preset it came from and whether it was `modified`. |
 | **Version** | A state version number. It only goes up. Each state delta event adds exactly 1. Use it to detect missed updates. |
 
 ## Conventions
@@ -106,6 +108,17 @@ Authorization: Bearer <token>
 | PUT | `/sessions/{pid}/route` | `{ "channel": "game" }` | `AppSession` | 400, 404, 409, 503 |
 | DELETE | `/sessions/{pid}/route` | | `AppSession` | 404, 503 |
 | POST | `/sessions/reset-routes` | | `AppSession[]` | 503 |
+| GET | `/eq` | | `ChannelEq[]` (game, chat, media, aux) | |
+| GET | `/channels/{channelId}/eq` | | `ChannelEq` | 404 |
+| PATCH | `/channels/{channelId}/eq` | `EqUpdate` | `ChannelEq` | 400, 404 |
+| PUT | `/channels/{channelId}/eq/preset` | `{ "presetId": "footsteps" }` | `ChannelEq` | 400, 404 |
+| GET | `/channels/{channelId}/eq/response?points=N` | | `EqResponse` (dB vs Hz) | 400, 404 |
+| GET | `/presets?channel=id` | | `Preset[]` | 400 |
+| GET | `/presets/{presetId}` | | `Preset` | 404 |
+| POST | `/presets` | `PresetCreate` | `Preset` | 400, 409 |
+| PATCH | `/presets/{presetId}` | `PresetUpdate` | `Preset` | 400, 404, 409 |
+| DELETE | `/presets/{presetId}` | | `Preset[]` (the remaining presets) | 404, 409 |
+| POST | `/presets/import/sonar` | `{ "includeBuiltIn"?: bool }` (body optional) | `SonarImportReport` | 400, 404, 409 |
 | GET | `/settings` | | `SettingsInfo` | |
 | PUT | `/settings` | `{ "document": { ... } }` | `SettingsInfo` | 400 |
 | GET | `/openapi.json` | | OpenAPI document | |
@@ -195,6 +208,59 @@ Errors:
 - 409 `conflict`: the channel's cable is not mapped.
 - 503 `unavailable`: the Windows routing API failed.
 
+### EQ
+
+Each app channel (`limits.eq.channelIds`: game, chat, media, aux) has an effect chain. It runs on the captured audio **before** the split into the monitoring and streaming mixes, so both mixes hear it (as in Sonar). The mic has no EQ in this version (404).
+
+Order: preamp, 10 parametric bands, bass boost (low shelf at `limits.eq.bassFrequency`, 100 Hz), treble boost (high shelf at `limits.eq.trebleFrequency`, 8 kHz), voice clarity (peak at `limits.eq.voiceClarityFrequency`, 3 kHz), safety limiter.
+
+- Bands are RBJ cookbook biquads. `type`: `peaking`, `lowShelf`, `highShelf`, `lowPass`, `highPass`, `notch`. `frequency` 20..20000 Hz, `gain` -12..+12 dB (peaking and shelves only), `q` 0.1..10. Each band has its own `enabled`.
+- `enabled` is the global switch. When it is false the channel passes through untouched, limiter included.
+- `limiter` keeps the channel at or below 0 dBFS (instant attack, 80 ms release), so boosts cannot clip. A flat EQ is bit-transparent: the limiter does nothing below full scale.
+- Changes are click-free: the engine designs the new coefficients off to the side and crossfades from the old filters across one audio buffer (about 10 ms). Nothing is allocated on the audio thread.
+
+```http
+PATCH /api/v1/channels/game/eq
+{ "bassBoost": 4, "bands": [ { "index": 0, "type": "highPass", "frequency": 80, "q": 0.7071 }, { "index": 5, "gain": -3.5 } ] }
+```
+
+returns the `ChannelEq`:
+
+```json
+{ "channel": "game", "presetId": "flat", "presetName": "Flat", "modified": true,
+  "eq": { "enabled": true, "preamp": 0, "bassBoost": 4, "trebleBoost": 0, "voiceClarity": 0, "limiter": true,
+          "bands": [ { "enabled": true, "type": "highPass", "frequency": 80, "gain": 0, "q": 0.7071 }, "...9 more" ] } }
+```
+
+- `bands` in a PATCH lists only the bands to change, each with its `index` (0..9, at most once per request). Out-of-range values return 400 `validation_failed` with field paths such as `bands[0].frequency`. Values are never clamped silently.
+- `presetId` is the preset last applied. `modified` is true when the values differ from that preset (Sonar's "modified" marker). `PUT /channels/{id}/eq/preset` copies a preset's values into the channel and clears `modified`; sending the same preset again reverts edits.
+- `GET /channels/{id}/eq/response?points=N` (2..`limits.eq.responsePointsMax`, default 128) returns the magnitude curve, log-spaced from 20 Hz to 20 kHz, computed at 48 kHz: `{ channel, enabled, sampleRate, points: [ { frequency, gainDb } ] }`. It shows the configured values even when `enabled` is false. Draw it as-is; a UI needs no DSP code.
+- EQ values are stored in the settings document (`GET /settings`), so a settings backup includes them.
+
+### Presets
+
+A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel, eq }`.
+
+- `origin`: `builtIn` (shipped, read-only: `flat`, `bass-boost`, `bright`, `loudness`, `footsteps`, `voice-clarity`, `movie-dialog`), `user`, or `sonar` (imported).
+- `channel` is a hint for the channel the preset is meant for, or `null` for any. `GET /presets?channel=game` lists the presets for game plus the ones for any channel. Any preset can be applied to any EQ channel.
+- `POST /presets` with `{ "name": "Night", "channel": "media", "eq": { "bassBoost": -4 } }` creates a preset from Flat plus those changes. With `{ "name": "Mine", "fromChannel": "chat" }` it copies chat's current EQ and links chat to the new preset ("save as"). Give `eq` or `fromChannel`, not both.
+- `PATCH /presets/{id}` changes `name`, `channel` (or `clearChannel: true` for any channel) and/or `eq` (changes to the preset's current values). Channels linked to the preset keep their values; their `modified` flag follows.
+- `DELETE /presets/{id}` returns the remaining presets. Channels linked to it keep their values and get `presetId: null`.
+- Built-in presets cannot be changed or deleted: 409 `conflict`.
+- User and imported presets are saved in `presets.json` next to `settings.json`. They are not part of the settings document.
+
+### Sonar import
+
+`POST /presets/import/sonar` imports SteelSeries Sonar EQ configs as presets.
+
+- The server copies `C:\ProgramData\SteelSeries\GG\apps\sonar\db\database.db` (and its `-wal`/`-shm` journal) to a private temp folder, opens the copy read-only, and deletes the folder afterwards. It never opens Sonar's own file for writing.
+- By default only your own configs (`is_preset = 0`, Sonar's "Custom" per channel) are imported. `{ "includeBuiltIn": true }` also imports the presets SteelSeries ships (several hundred, mostly per game). `builtInSkipped` counts the ones not requested.
+- Roles (`configs.vad`): 1 game, 2 chat, 3 mic, 4 media, 5 aux. Mic configs are skipped (no mic EQ yet). These values come from the database contents, not from the VAD driver role ids.
+- Mapping: `parametricEQ.filter1..10` become bands 0..9 (`peakingEQ` peaking, `lowShelving` lowShelf, `highShelving` highShelf, `lowPass`, `highPass`, `notchFilter` notch; `qFactor` becomes `q`). `bassBoostState`, `trebleBoostState` and `voiceClarityState` values (when enabled) become the dB tone controls, `generalGain` the preamp, `globalEnableState` the global switch. `parametricEQ.enabled: false` disables every band.
+- Fields we do not support (virtual surround, reverb, smart volume, chat noise reduction, unknown keys) are skipped and listed per preset in `ignoredFields`. Out-of-range values are clamped and listed in `warnings`; an unknown filter type disables that band and is listed in both.
+- A re-import replaces the earlier import of the same Sonar config (`replaced: true`), so importing twice does not duplicate.
+- Returns `{ source, imported: [ { preset, replaced, ignoredFields, warnings } ], skipped: [ { name, role, reason } ], builtInSkipped }`. 404 if Sonar is not installed, 409 if the database cannot be read.
+
 ### Settings
 
 `GET /settings` returns `{ path, document }`. Treat `document` as an opaque backup. Its shape is **not** part of the contract. To restore it, `PUT` it back unchanged as `{ "document": ... }`. The server fills in missing values and clamps values that are out of range. A document it cannot parse returns 400.
@@ -227,6 +293,8 @@ Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authen
 | `devices.changed` | `Devices` | +1 |
 | `sessions.changed` | `AppSession[]` | +1 |
 | `engine.status` | `EngineStatus` | +1. Sent at most about once per second. |
+| `eq.updated` | `ChannelEq` | +1. Replace the `eq` entry with the same `channel`. |
+| `presets.changed` | `Preset[]` | +1. Replace `presets`. |
 | `meters` | `Meters` | the current version, unchanged. Not part of the state. |
 
 Rules:
@@ -250,7 +318,11 @@ Example meter frame:
 
 The OpenAPI document is the source of truth for each property. In short:
 
-- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus }`
+- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[4], presets: Preset[] }`
+- `ChannelEq`: `{ channel, presetId, presetName, modified, eq: EqParameters }`
+- `EqParameters`: `{ enabled, preamp, bassBoost, trebleBoost, voiceClarity, limiter, bands: EqBand[10] }`
+- `EqBand`: `{ enabled, type, frequency, gain, q }`
+- `Preset`: `{ id, name, builtIn, origin: builtIn|user|sonar, channel, eq: EqParameters }`
 - `Channel`: `{ id, name, defaultName, kind: playback|microphone, routable, main: Fader|null, monitoring: Fader, streaming: Fader, effective: { monitoringDb, streamingDb }, virtualDevice }`
 - `Fader`: `{ volume, muted, gainDb }`
 - `Master`: `{ monitoring: MasterMix, streaming: MasterMix }`
@@ -329,7 +401,6 @@ These features do not exist yet. Their capability flags are `false`, and they ha
 
 | capability | planned shape |
 |---|---|
-| `eq`, `presets` | `GET/PUT /api/v1/channels/{id}/eq`, `GET/POST /api/v1/presets`, `PUT /api/v1/channels/{id}/preset`, plus a `channel.eq.updated` event. |
 | `micProcessing` | `GET/PATCH /api/v1/channels/mic/processing` (noise suppression, gate, compressor). |
 | `deviceRename` | A separate, explicit service. The mixer itself never renames Windows devices. |
 | `appIcons` | `AppSession.iconUrl`. |

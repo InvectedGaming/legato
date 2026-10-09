@@ -198,8 +198,10 @@ public sealed record Health(HealthStatus Status, long Version, string Backend, I
 /// <param name="Devices">Real devices.</param>
 /// <param name="Sessions">Apps with audio sessions.</param>
 /// <param name="Engine">Engine status.</param>
+/// <param name="Eq">EQ of each channel that has one (game, chat, media, aux).</param>
+/// <param name="Presets">All EQ presets: built-in first, then user and imported ones.</param>
 public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master Master, ChatMix ChatMix, Devices Devices,
-    IReadOnlyList<AppSession> Sessions, EngineStatus Engine);
+    IReadOnlyList<AppSession> Sessions, EngineStatus Engine, IReadOnlyList<ChannelEq> Eq, IReadOnlyList<Preset> Presets);
 
 /// <summary>Feature flags. A UI should hide features whose flag is false. Flags only ever turn on within v1.</summary>
 /// <param name="Channels">Channel faders and mutes.</param>
@@ -209,8 +211,8 @@ public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master
 /// <param name="AppRouting">Apps can be routed to channels.</param>
 /// <param name="Meters">Level meters on the event stream.</param>
 /// <param name="SettingsBackup">Settings document can be exported and restored.</param>
-/// <param name="Eq">Per-channel EQ (not implemented yet).</param>
-/// <param name="Presets">Saved presets (not implemented yet).</param>
+/// <param name="Eq">Per-channel EQ on game, chat, media and aux: 10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter.</param>
+/// <param name="Presets">EQ presets: built-in, user CRUD, apply to a channel, Sonar import.</param>
 /// <param name="MicProcessing">Noise suppression, gate, compressor (not implemented yet).</param>
 /// <param name="DeviceRename">Renaming Windows devices (not implemented; the mixer never renames Windows devices).</param>
 /// <param name="AppIcons">App icons for sessions (not implemented yet).</param>
@@ -228,8 +230,10 @@ public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMi
 /// <param name="ChannelIds">All channel ids, in display order.</param>
 /// <param name="RoutableChannelIds">Channel ids apps can be routed to.</param>
 /// <param name="MixIds">Mix ids.</param>
+/// <param name="Eq">EQ ranges, fixed frequencies and the channels that have an EQ.</param>
 public sealed record Limits(double VolumeMin, double VolumeMax, int NameMaxLength, double ChatMixMin, double ChatMixMax, int MeterRateHz,
-    double MeterFloorDb, IReadOnlyList<ApiChannelId> ChannelIds, IReadOnlyList<ApiChannelId> RoutableChannelIds, IReadOnlyList<MixId> MixIds);
+    double MeterFloorDb, IReadOnlyList<ApiChannelId> ChannelIds, IReadOnlyList<ApiChannelId> RoutableChannelIds, IReadOnlyList<MixId> MixIds,
+    EqRanges Eq);
 
 /// <summary>API and app version plus capabilities.</summary>
 /// <param name="Api">Contract version (semver). The major part matches the /api/vN prefix.</param>

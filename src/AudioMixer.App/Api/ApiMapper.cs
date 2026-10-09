@@ -148,11 +148,12 @@ public static class ApiMapper
         ApiVersion,
         typeof(ApiMapper).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
         new Capabilities(Channels: true, ChannelRename: true, ChatMix: true, DeviceSelection: true, AppRouting: true, Meters: true,
-            SettingsBackup: true, Eq: false, Presets: false, MicProcessing: false, DeviceRename: false, AppIcons: false),
+            SettingsBackup: true, Eq: true, Presets: true, MicProcessing: false, DeviceRename: false, AppIcons: false),
         new Limits(0, 100, MixerService.MaxNameLength, -1, 1, meterRateHz, MeterScale.FloorDb,
             Enum.GetValues<ApiChannelId>(),
             ModelChannels.AppChannels.Select(ToApi).ToList(),
-            Enum.GetValues<MixId>()));
+            Enum.GetValues<MixId>(),
+            EqMapper.Ranges()));
 
     public static SettingsInfo Settings(string path, MixerSettings settings) =>
         new(path, System.Text.Json.JsonSerializer.SerializeToElement(settings, SettingsStore.JsonOptions));
