@@ -123,6 +123,7 @@ public sealed class StateTracker : IDisposable
         var engine = ApiMapper.Engine(raw);
         var eq = EqMapper.ChannelEqs(_service.GetEq());
         var presets = EqMapper.Presets(_service.GetPresets());
+        var micProcessing = MicProcessingMapper.Map(raw);
 
         var events = new List<(string type, object data)>();
         foreach (var c in channels) Diff("channel:" + ApiMapper.WireName(c.Id), ApiEvents.ChannelUpdated, c);
@@ -133,6 +134,7 @@ public sealed class StateTracker : IDisposable
         Diff("engine", ApiEvents.EngineStatus, engine);
         foreach (var e in eq) Diff("eq:" + ApiMapper.WireName(e.Channel), ApiEvents.EqUpdated, e);
         Diff("presets", ApiEvents.PresetsChanged, presets);
+        Diff("micProcessing", ApiEvents.MicProcessingUpdated, micProcessing);
 
         var first = _state is null;
         if (first) events.Clear(); // the first publish is the baseline, not a change
@@ -141,7 +143,7 @@ public sealed class StateTracker : IDisposable
             _version++;
             Broadcast(ApiJson.Serialize(new ApiEvent(type, _version, data)), isMeter: false);
         }
-        _state = new State(_version, channels, master, chatMix, devices, sessions, engine, eq, presets);
+        _state = new State(_version, channels, master, chatMix, devices, sessions, engine, eq, presets, micProcessing);
         return _state;
 
         void Diff(string key, string type, object data)

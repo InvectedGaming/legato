@@ -44,11 +44,18 @@ public sealed class MicSettings
     public FaderSettings Monitor { get; set; } = new() { Volume = 50, Muted = true };
     /// <summary>Mic into the streaming mix.</summary>
     public FaderSettings Stream { get; set; } = new();
+    /// <summary>Mic processing chain (gain, high-pass, noise suppression, gate, compressor, limiter). Added in settings version 2;
+    /// older files get the defaults with processing off.</summary>
+    public MicProcessingSettings Processing { get; set; } = new();
 }
 
 public sealed class MixerSettings
 {
-    public const int CurrentVersion = 1;
+    /// <summary>1 = original (eq was a reserved, unused field); 2 = adds mic.processing and per-channel eq.
+    /// <see cref="Normalize"/> migrates every older shape additively: a v1 file, a v1 file that already carries eq (written by the
+    /// pre-merge EQ build) and a v2 file without eq (written by the pre-merge mic build). Missing mic processing gets the defaults
+    /// with processing off; missing eq channels get the flat EQ.</summary>
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -117,6 +124,8 @@ public sealed class MixerSettings
         Mic.Main ??= new FaderSettings();
         Mic.Monitor ??= new FaderSettings { Volume = 50, Muted = true };
         Mic.Stream ??= new FaderSettings();
+        Mic.Processing ??= new MicProcessingSettings();
+        Mic.Processing.Normalize();
         AppAssignments = new Dictionary<string, ChannelId>(AppAssignments ?? new(), StringComparer.OrdinalIgnoreCase);
         ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
         if (!IsValidChatMixPair(ChatMixLeft, ChatMixRight)) { ChatMixLeft = ChannelId.Game; ChatMixRight = ChannelId.Chat; }

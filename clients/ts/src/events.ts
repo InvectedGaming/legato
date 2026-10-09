@@ -41,6 +41,8 @@ export function applyEvent(state: State, e: ServerEvent): State {
       return { ...state, version: e.version, sessions: e.data };
     case "engine.status":
       return { ...state, version: e.version, engine: e.data };
+    case "mic.processing.updated":
+      return { ...state, version: e.version, micProcessing: e.data };
     default:
       return state;
   }

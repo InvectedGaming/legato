@@ -29,6 +29,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 | **Channel** | An input strip. Ids: `game`, `chat`, `media`, `aux` (apps play into them through a virtual cable) and `mic` (your real microphone). The ids are stable. Display names are separate and can be changed. |
 | **Mix** | An output. `monitoring` goes to your headphones. `streaming` goes to the stream cable that OBS records. Each channel has one fader for each mix. |
 | **Fader** | `volume` is 0..100, `muted` is true or false. The taper is square-law: 100 = 0 dB, 50 = -12 dB, 0 = silence. `gainDb` is the dB value at that position, for display. |
+| **Mic processing** | A chain of effects on the mic, in a fixed order: input gain, high-pass, AI noise suppression, noise gate, compressor, limiter. It runs before the mic main fader, so the Mic cable, sidetone and the streaming mix all get the processed mic. There is a global on/off switch and one switch per stage. |
 | **Main** | Only the mic has a main fader. It sets what the virtual mic sends to apps such as Discord. Muting it mutes the mic in every mix. |
 | **Master** | One master fader for each mix. Only the streaming mix can be renamed. |
 | **ChatMix** | A balance between two channels, the **pair** (`left` and `right`), in the **monitoring** mix only. The default pair is Game (left) and Chat (right). `balance` -1..+1: -1 = left channel 100%, right silent (exactly 0). 0 = both 100% (no attenuation). +1 = right 100%, left silent. Between the centre and an end, the side you move away from stays at 100% and the other side fades linearly in amplitude (`1 - |balance|`) to exactly 0. `leftLevel` and `rightLevel` are these amplitudes in percent. Channels outside the pair are not affected. |
@@ -95,6 +96,9 @@ Authorization: Bearer <token>
 | GET | `/channels` | | `Channel[]` | |
 | GET | `/channels/{channelId}` | | `Channel` | 404 |
 | PATCH | `/channels/{channelId}` | `ChannelUpdate` | `Channel` | 400, 404 |
+| GET | `/channels/mic/processing` | | `MicProcessing` | |
+| PATCH | `/channels/mic/processing` | `MicProcessingUpdate` | `MicProcessing` | 400 |
+| POST | `/channels/mic/processing/reset` | | `MicProcessing` (every stage back to defaults; the global switch is kept) | |
 | GET | `/master` | | `Master` | |
 | PATCH | `/master` | `MasterUpdate` | `Master` | 400 |
 | GET | `/chatmix` | | `ChatMix` | |
@@ -149,6 +153,49 @@ Content-Type: application/json
 - `name: ""` resets the name to `defaultName`. Names are trimmed. The maximum is `limits.nameMaxLength` (40) characters. Control characters are rejected.
 - `main` is accepted only for `mic`. Sending it for other channels returns 400.
 - `virtualDevice.appEndpoint` is the Windows device that other apps should select for this channel. For playback channels, apps play to it. For `mic`, apps record from it.
+
+### Mic processing
+
+Capability flag: `micProcessing`. The mic is processed in this fixed order (`order` in the response):
+
+1. `inputGain`: trim, `gainDb` -20..+20.
+2. `highPass`: 12 dB/octave Butterworth high-pass, `frequencyHz` 20..300 (80 removes rumble and handling noise).
+3. `noiseSuppression`: AI noise suppression with [RNNoise](https://gitlab.xiph.org/xiph/rnnoise). `strength` 0..100 blends the denoised and the original (time-aligned) signal. It works at 48 kHz only: if the mic runs at another rate, the stage passes audio through and `status` says why. While it is active it adds **20 ms** of latency (10 ms to collect a 480-sample frame, 10 ms model delay). The other stages add none.
+4. `gate`: opens when the peak level rises above `thresholdDb`. It closes when the level falls below `thresholdDb - hysteresisDb` and `holdMs` has passed, so a level near the threshold does not make it chatter. `attackMs` is the opening time, `releaseMs` the closing fade, `rangeDb` the attenuation when closed (-90 = mute).
+5. `compressor`: `mode: "simple"` uses one knob, `amount` 0..100 (light to heavy). `mode: "manual"` uses `thresholdDb`, `ratio`, `attackMs`, `releaseMs`, `kneeDb` and `makeupDb`. `effective` always shows the parameters in use. Manual values may be sent in simple mode; they are stored for later.
+6. `limiter`: the output never exceeds `ceilingDb` (no look-ahead, so no latency). It keeps the mic from clipping into the Mic cable.
+
+After the chain come the mic main fader (Mic cable), the sidetone fader (monitoring) and the mic streaming fader.
+
+```http
+PATCH /api/v1/channels/mic/processing
+{ "enabled": true, "gate": { "thresholdDb": -45 }, "compressor": { "mode": "simple", "amount": 60 } }
+```
+
+returns the whole chain:
+
+```json
+{
+  "enabled": true,
+  "order": ["inputGain", "highPass", "noiseSuppression", "gate", "compressor", "limiter"],
+  "latencyMs": 20,
+  "inputGain": { "enabled": true, "gainDb": 0 },
+  "highPass": { "enabled": true, "frequencyHz": 80 },
+  "noiseSuppression": { "enabled": true, "strength": 100, "engine": "rnnoise", "available": true, "active": true, "status": null, "latencyMs": 20 },
+  "gate": { "enabled": true, "thresholdDb": -45, "hysteresisDb": 6, "attackMs": 1, "holdMs": 100, "releaseMs": 150, "rangeDb": -60 },
+  "compressor": { "enabled": true, "mode": "simple", "amount": 60, "thresholdDb": -18, "ratio": 3, "attackMs": 5, "releaseMs": 120, "kneeDb": 6, "makeupDb": 0,
+                  "effective": { "thresholdDb": -25, "ratio": 4.2, "attackMs": 5, "releaseMs": 150, "kneeDb": 6, "makeupDb": 9.52 } },
+  "limiter": { "enabled": true, "ceilingDb": -1, "releaseMs": 50 }
+}
+```
+
+- `enabled` is the global switch. `false` bypasses the whole chain: the mic is bit-for-bit untouched. Stage settings are kept.
+- Each stage has its own `enabled`. Switching a stage or the whole chain on or off crossfades over 10 ms, and parameter changes are smoothed, so changes never click.
+- The ranges are in `limits.micProcessing` from `GET /version`. A value outside its range returns 400 `validation_failed` with the field path (for example `gate.thresholdDb`). An empty body returns 400 too.
+- `noiseSuppression.available` is false if the RNNoise library could not be loaded. `active` is true only when the denoiser runs now (chain and stage on, library loaded, the mic running at 48 kHz). Otherwise `status` gives the reason as display text.
+- `latencyMs` is the delay the chain adds right now.
+- The settings are saved with the other settings (`mic.processing` in the settings document). Settings files from before this feature get the defaults with processing **off**, so the mic sounds the same until the user turns it on.
+- Live values (input and output level, gate open or closed, gain reduction) are in the `meters` event, under `micProcessing`.
 
 ### Master
 
@@ -295,6 +342,7 @@ Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authen
 | `engine.status` | `EngineStatus` | +1. Sent at most about once per second. |
 | `eq.updated` | `ChannelEq` | +1. Replace the `eq` entry with the same `channel`. |
 | `presets.changed` | `Preset[]` | +1. Replace `presets`. |
+| `mic.processing.updated` | `MicProcessing` | +1. Replace `micProcessing`. Also sent when the denoiser's `active`/`status` changes (for example, the mic stopped). |
 | `meters` | `Meters` | the current version, unchanged. Not part of the state. |
 
 Rules:
@@ -302,7 +350,12 @@ Rules:
 1. The first frame is always `snapshot`. The snapshot and the events after it never have a gap between them.
 2. Each delta replaces one whole section. The server never sends a field-level patch. One change can cause several deltas. For example, moving ChatMix sends `channel.updated` for Game and/or Chat, then `chatmix.updated`, and each delta adds 1 to the version.
 3. If a delta's `version` is not your last version + 1, you missed something. Reconnect, which gives you a new snapshot, or call `GET /state`.
-4. Meter values are 0..1 on a dB scale from `limits.meterFloorDb` (-60 dBFS) to 0 dBFS. The server sends at most `limits.meterRateHz` (25) frames per second. It sends one all-zero frame when audio stops, then no frames until audio returns. Channel meters show the pre-fader input level. `monitoring`, `streaming` and `micOut` show the post-fader output level.
+4. Meter values are 0..1 on a dB scale from `limits.meterFloorDb` (-60 dBFS) to 0 dBFS. The server sends at most `limits.meterRateHz` (25) frames per second. It sends one all-zero frame when audio stops, then no frames until audio returns. Channel meters show the pre-fader input level (`mic` is the raw mic, before processing). `monitoring`, `streaming` and `micOut` show the post-fader output level. `micProcessing` holds the mic chain meters:
+   - `active`: the chain processed audio in this period.
+   - `input`, `output`: levels after the input gain and at the end of the chain (0..1, same scale).
+   - `gateOpen`: the gate state (true when the gate or the chain is off).
+   - `gateReductionDb`, `compressorReductionDb`, `limiterReductionDb`: the largest gain reduction in the period, in dB (0 = none).
+   - `voiceProbability`: RNNoise's voice-activity estimate 0..1, or `null` when the denoiser did not run.
 5. The server ignores messages that the client sends.
 6. Close codes:
    - `1013` (try again later): your client read events too slowly. Reconnect.
@@ -311,18 +364,20 @@ Rules:
 Example meter frame:
 
 ```json
-{ "type": "meters", "version": 42, "data": { "game": 0.71, "chat": 0, "media": 0.402, "aux": 0, "mic": 0.233, "micOut": 0.233, "monitoring": 0.69, "streaming": 0.66 } }
+{ "type": "meters", "version": 42, "data": { "game": 0.71, "chat": 0, "media": 0.402, "aux": 0, "mic": 0.233, "micOut": 0.31, "monitoring": 0.69, "streaming": 0.66,
+  "micProcessing": { "active": true, "input": 0.233, "output": 0.31, "gateOpen": true, "gateReductionDb": 0, "compressorReductionDb": 4.2, "limiterReductionDb": 0, "voiceProbability": 0.94 } } }
 ```
 
 ## Data types
 
 The OpenAPI document is the source of truth for each property. In short:
 
-- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[4], presets: Preset[] }`
+- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[4], presets: Preset[], micProcessing: MicProcessing }`
 - `ChannelEq`: `{ channel, presetId, presetName, modified, eq: EqParameters }`
 - `EqParameters`: `{ enabled, preamp, bassBoost, trebleBoost, voiceClarity, limiter, bands: EqBand[10] }`
 - `EqBand`: `{ enabled, type, frequency, gain, q }`
 - `Preset`: `{ id, name, builtIn, origin: builtIn|user|sonar, channel, eq: EqParameters }`
+- `MicProcessing`: `{ enabled, order, latencyMs, inputGain, highPass, noiseSuppression, gate, compressor, limiter }` (see [Mic processing](#mic-processing))
 - `Channel`: `{ id, name, defaultName, kind: playback|microphone, routable, main: Fader|null, monitoring: Fader, streaming: Fader, effective: { monitoringDb, streamingDb }, virtualDevice }`
 - `Fader`: `{ volume, muted, gainDb }`
 - `Master`: `{ monitoring: MasterMix, streaming: MasterMix }`
@@ -397,11 +452,10 @@ For UI development next to a running mixer, start a second instance with `--no-a
 
 ## Extension points
 
-These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes:
+These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets` and `micProcessing` were added this way, see [EQ](#eq), [Presets](#presets) and [Mic processing](#mic-processing)):
 
 | capability | planned shape |
 |---|---|
-| `micProcessing` | `GET/PATCH /api/v1/channels/mic/processing` (noise suppression, gate, compressor). |
 | `deviceRename` | A separate, explicit service. The mixer itself never renames Windows devices. |
 | `appIcons` | `AppSession.iconUrl`. |
 

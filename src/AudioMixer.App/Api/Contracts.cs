@@ -200,8 +200,10 @@ public sealed record Health(HealthStatus Status, long Version, string Backend, I
 /// <param name="Engine">Engine status.</param>
 /// <param name="Eq">EQ of each channel that has one (game, chat, media, aux).</param>
 /// <param name="Presets">All EQ presets: built-in first, then user and imported ones.</param>
+/// <param name="MicProcessing">Mic processing chain (noise suppression, gate, compressor, ...).</param>
 public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master Master, ChatMix ChatMix, Devices Devices,
-    IReadOnlyList<AppSession> Sessions, EngineStatus Engine, IReadOnlyList<ChannelEq> Eq, IReadOnlyList<Preset> Presets);
+    IReadOnlyList<AppSession> Sessions, EngineStatus Engine, IReadOnlyList<ChannelEq> Eq, IReadOnlyList<Preset> Presets,
+    MicProcessing MicProcessing);
 
 /// <summary>Feature flags. A UI should hide features whose flag is false. Flags only ever turn on within v1.</summary>
 /// <param name="Channels">Channel faders and mutes.</param>
@@ -213,7 +215,7 @@ public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master
 /// <param name="SettingsBackup">Settings document can be exported and restored.</param>
 /// <param name="Eq">Per-channel EQ on game, chat, media and aux: 10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter.</param>
 /// <param name="Presets">EQ presets: built-in, user CRUD, apply to a channel, Sonar import.</param>
-/// <param name="MicProcessing">Noise suppression, gate, compressor (not implemented yet).</param>
+/// <param name="MicProcessing">Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing).</param>
 /// <param name="DeviceRename">Renaming Windows devices (not implemented; the mixer never renames Windows devices).</param>
 /// <param name="AppIcons">App icons for sessions (not implemented yet).</param>
 public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMix, bool DeviceSelection, bool AppRouting, bool Meters,
@@ -231,9 +233,10 @@ public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMi
 /// <param name="RoutableChannelIds">Channel ids apps can be routed to.</param>
 /// <param name="MixIds">Mix ids.</param>
 /// <param name="Eq">EQ ranges, fixed frequencies and the channels that have an EQ.</param>
+/// <param name="MicProcessing">Ranges of every mic-processing parameter.</param>
 public sealed record Limits(double VolumeMin, double VolumeMax, int NameMaxLength, double ChatMixMin, double ChatMixMax, int MeterRateHz,
     double MeterFloorDb, IReadOnlyList<ApiChannelId> ChannelIds, IReadOnlyList<ApiChannelId> RoutableChannelIds, IReadOnlyList<MixId> MixIds,
-    EqRanges Eq);
+    EqRanges Eq, MicProcessingLimits MicProcessing);
 
 /// <summary>API and app version plus capabilities.</summary>
 /// <param name="Api">Contract version (semver). The major part matches the /api/vN prefix.</param>
@@ -243,7 +246,17 @@ public sealed record Limits(double VolumeMin, double VolumeMax, int NameMaxLengt
 public sealed record VersionInfo(string Api, string App, Capabilities Capabilities, Limits Limits);
 
 /// <summary>Level meters, 0..1 on a dB scale (see limits.meterFloorDb). Channel values are pre-fader input levels; mix values are post-fader output levels.</summary>
-public sealed record Meters(double Game, double Chat, double Media, double Aux, double Mic, double MicOut, double Monitoring, double Streaming);
+/// <param name="Game">Game input level.</param>
+/// <param name="Chat">Chat input level.</param>
+/// <param name="Media">Media input level.</param>
+/// <param name="Aux">Aux input level.</param>
+/// <param name="Mic">Raw mic input level, before processing.</param>
+/// <param name="MicOut">Level sent to the Mic cable, after processing and the mic main fader.</param>
+/// <param name="Monitoring">Monitoring output level.</param>
+/// <param name="Streaming">Streaming output level.</param>
+/// <param name="MicProcessing">Mic processing chain meters (levels, gate state, gain reduction).</param>
+public sealed record Meters(double Game, double Chat, double Media, double Aux, double Mic, double MicOut, double Monitoring, double Streaming,
+    MicMeters MicProcessing);
 
 /// <summary>The persisted settings document.</summary>
 /// <param name="Path">Settings file path.</param>

@@ -997,6 +997,137 @@
         }
       }
     },
+    "/api/v1/channels/mic/processing": {
+      "get": {
+        "tags": [
+          "Mic processing"
+        ],
+        "summary": "Mic processing chain (all stages)",
+        "operationId": "getMicProcessing",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicProcessing"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Mic processing"
+        ],
+        "summary": "Partially update the mic processing chain (global switch and/or any stage)",
+        "operationId": "updateMicProcessing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/MicProcessingUpdate"
+                  }
+                ],
+                "description": "Partial mic processing update (PATCH). Omitted or null properties are unchanged; all changes apply atomically and without clicks."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicProcessing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/channels/mic/processing/reset": {
+      "post": {
+        "tags": [
+          "Mic processing"
+        ],
+        "summary": "Reset every stage to its defaults (the global on/off switch is kept)",
+        "operationId": "resetMicProcessing",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicProcessing"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/presets": {
       "get": {
         "tags": [
@@ -1994,7 +2125,7 @@
           },
           "micProcessing": {
             "type": "boolean",
-            "description": "Noise suppression, gate, compressor (not implemented yet)."
+            "description": "Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing)."
           },
           "deviceRename": {
             "type": "boolean",
@@ -3142,6 +3273,7 @@
           "eq",
           "meterFloorDb",
           "meterRateHz",
+          "micProcessing",
           "mixIds",
           "nameMaxLength",
           "routableChannelIds",
@@ -3213,6 +3345,14 @@
               }
             ],
             "description": "EQ ranges, fixed frequencies and the channels that have an EQ."
+          },
+          "micProcessing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicProcessingLimits"
+              }
+            ],
+            "description": "Ranges of every mic-processing parameter."
           }
         },
         "additionalProperties": false,
@@ -3392,6 +3532,7 @@
           "media",
           "mic",
           "micOut",
+          "micProcessing",
           "monitoring",
           "streaming"
         ],
@@ -3399,35 +3540,51 @@
         "properties": {
           "game": {
             "type": "number",
+            "description": "Game input level.",
             "format": "double"
           },
           "chat": {
             "type": "number",
+            "description": "Chat input level.",
             "format": "double"
           },
           "media": {
             "type": "number",
+            "description": "Media input level.",
             "format": "double"
           },
           "aux": {
             "type": "number",
+            "description": "Aux input level.",
             "format": "double"
           },
           "mic": {
             "type": "number",
+            "description": "Raw mic input level, before processing.",
             "format": "double"
           },
           "micOut": {
             "type": "number",
+            "description": "Level sent to the Mic cable, after processing and the mic main fader.",
             "format": "double"
           },
           "monitoring": {
             "type": "number",
+            "description": "Monitoring output level.",
             "format": "double"
           },
           "streaming": {
             "type": "number",
+            "description": "Streaming output level.",
             "format": "double"
+          },
+          "micProcessing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicMeters"
+              }
+            ],
+            "description": "Mic processing chain meters (levels, gate state, gain reduction)."
           }
         },
         "additionalProperties": false,
@@ -3458,6 +3615,930 @@
         },
         "additionalProperties": false,
         "description": "Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0."
+      },
+      "MicCompressor": {
+        "required": [
+          "amount",
+          "attackMs",
+          "effective",
+          "enabled",
+          "kneeDb",
+          "makeupDb",
+          "mode",
+          "ratio",
+          "releaseMs",
+          "thresholdDb"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Stage switch."
+          },
+          "mode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicCompressorMode"
+              }
+            ],
+            "description": "simple: amount sets everything; manual: the parameters below are used."
+          },
+          "amount": {
+            "type": "number",
+            "description": "Simple mode, 0..100 (light to heavy).",
+            "format": "double"
+          },
+          "thresholdDb": {
+            "type": "number",
+            "description": "Manual threshold in dBFS.",
+            "format": "double"
+          },
+          "ratio": {
+            "type": "number",
+            "description": "Manual ratio (n:1).",
+            "format": "double"
+          },
+          "attackMs": {
+            "type": "number",
+            "description": "Manual attack in ms.",
+            "format": "double"
+          },
+          "releaseMs": {
+            "type": "number",
+            "description": "Manual release in ms.",
+            "format": "double"
+          },
+          "kneeDb": {
+            "type": "number",
+            "description": "Manual soft-knee width in dB.",
+            "format": "double"
+          },
+          "makeupDb": {
+            "type": "number",
+            "description": "Manual makeup gain in dB.",
+            "format": "double"
+          },
+          "effective": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicCompressorParams"
+              }
+            ],
+            "description": "The parameters in use now (manual values, or the ones derived from amount). Display only."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Compressor stage."
+      },
+      "MicCompressorMode": {
+        "enum": [
+          "simple",
+          "manual"
+        ],
+        "type": "string",
+        "description": "Simple = one \u0022amount\u0022 knob sets every compressor parameter; manual = each parameter by hand."
+      },
+      "MicCompressorParams": {
+        "required": [
+          "attackMs",
+          "kneeDb",
+          "makeupDb",
+          "ratio",
+          "releaseMs",
+          "thresholdDb"
+        ],
+        "type": "object",
+        "properties": {
+          "thresholdDb": {
+            "type": "number",
+            "description": "Threshold in dBFS.",
+            "format": "double"
+          },
+          "ratio": {
+            "type": "number",
+            "description": "Ratio (n:1).",
+            "format": "double"
+          },
+          "attackMs": {
+            "type": "number",
+            "description": "Attack in ms.",
+            "format": "double"
+          },
+          "releaseMs": {
+            "type": "number",
+            "description": "Release in ms.",
+            "format": "double"
+          },
+          "kneeDb": {
+            "type": "number",
+            "description": "Soft-knee width in dB (0 = hard knee).",
+            "format": "double"
+          },
+          "makeupDb": {
+            "type": "number",
+            "description": "Makeup gain in dB.",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Compressor parameters."
+      },
+      "MicCompressorUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "mode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicCompressorMode"
+              }
+            ],
+            "nullable": true
+          },
+          "amount": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "thresholdDb": {
+            "maximum": 0,
+            "minimum": -60,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "ratio": {
+            "maximum": 20,
+            "minimum": 1,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "attackMs": {
+            "maximum": 200,
+            "minimum": 0.1,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "releaseMs": {
+            "maximum": 2000,
+            "minimum": 10,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "kneeDb": {
+            "maximum": 24,
+            "minimum": 0,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "makeupDb": {
+            "maximum": 24,
+            "minimum": 0,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial compressor update. Manual parameters may be sent in simple mode too; they are stored for when you switch to manual."
+      },
+      "MicGate": {
+        "required": [
+          "attackMs",
+          "enabled",
+          "holdMs",
+          "hysteresisDb",
+          "rangeDb",
+          "releaseMs",
+          "thresholdDb"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Stage switch."
+          },
+          "thresholdDb": {
+            "type": "number",
+            "description": "Open threshold in dBFS (peak).",
+            "format": "double"
+          },
+          "hysteresisDb": {
+            "type": "number",
+            "description": "How far below the threshold the level must fall before the gate closes, in dB. Prevents chatter.",
+            "format": "double"
+          },
+          "attackMs": {
+            "type": "number",
+            "description": "Opening time in ms.",
+            "format": "double"
+          },
+          "holdMs": {
+            "type": "number",
+            "description": "Time the gate stays open after the level falls below the close threshold, in ms.",
+            "format": "double"
+          },
+          "releaseMs": {
+            "type": "number",
+            "description": "Closing (fade-down) time in ms.",
+            "format": "double"
+          },
+          "rangeDb": {
+            "type": "number",
+            "description": "Attenuation when closed, in dB (\u2264 0). The minimum (-90) mutes completely.",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Noise gate stage. Opens above thresholdDb; closes below thresholdDb - hysteresisDb once holdMs has passed."
+      },
+      "MicGateUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "thresholdDb": {
+            "maximum": 0,
+            "minimum": -90,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "hysteresisDb": {
+            "maximum": 20,
+            "minimum": 0,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "attackMs": {
+            "maximum": 100,
+            "minimum": 0.1,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "holdMs": {
+            "maximum": 2000,
+            "minimum": 0,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "releaseMs": {
+            "maximum": 2000,
+            "minimum": 1,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "rangeDb": {
+            "maximum": 0,
+            "minimum": -90,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial gate update."
+      },
+      "MicHighPass": {
+        "required": [
+          "enabled",
+          "frequencyHz"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Stage switch."
+          },
+          "frequencyHz": {
+            "type": "number",
+            "description": "Cutoff frequency in Hz (limits.micProcessing.highPassHz). About 80 Hz removes rumble and handling noise.",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "High-pass filter stage (12 dB/octave Butterworth)."
+      },
+      "MicHighPassUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "frequencyHz": {
+            "maximum": 300,
+            "minimum": 20,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial high-pass update."
+      },
+      "MicInputGain": {
+        "required": [
+          "enabled",
+          "gainDb"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Stage switch."
+          },
+          "gainDb": {
+            "type": "number",
+            "description": "Gain in dB (limits.micProcessing.inputGainDb).",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Input gain stage."
+      },
+      "MicInputGainUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "gainDb": {
+            "maximum": 20,
+            "minimum": -20,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial input gain update."
+      },
+      "MicLimiter": {
+        "required": [
+          "ceilingDb",
+          "enabled",
+          "releaseMs"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Stage switch."
+          },
+          "ceilingDb": {
+            "type": "number",
+            "description": "Maximum output peak in dBFS.",
+            "format": "double"
+          },
+          "releaseMs": {
+            "type": "number",
+            "description": "Release in ms.",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Output limiter stage (no look-ahead, so no latency). The output never exceeds the ceiling."
+      },
+      "MicLimiterUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "ceilingDb": {
+            "maximum": 0,
+            "minimum": -20,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "releaseMs": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial limiter update."
+      },
+      "MicMeters": {
+        "required": [
+          "active",
+          "compressorReductionDb",
+          "gateOpen",
+          "gateReductionDb",
+          "input",
+          "limiterReductionDb",
+          "output",
+          "voiceProbability"
+        ],
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "True if the chain processed audio in this period (processing on and the mic running)."
+          },
+          "input": {
+            "type": "number",
+            "description": "Level after the input gain, 0..1 (meter scale).",
+            "format": "double"
+          },
+          "output": {
+            "type": "number",
+            "description": "Level at the end of the chain, before the mic main fader, 0..1 (meter scale).",
+            "format": "double"
+          },
+          "gateOpen": {
+            "type": "boolean",
+            "description": "True if the gate is open (also true when the gate or the chain is off)."
+          },
+          "gateReductionDb": {
+            "type": "number",
+            "description": "Largest gate attenuation in the period, in dB (0 = none).",
+            "format": "double"
+          },
+          "compressorReductionDb": {
+            "type": "number",
+            "description": "Largest compressor gain reduction in the period, in dB (0 = none).",
+            "format": "double"
+          },
+          "limiterReductionDb": {
+            "type": "number",
+            "description": "Largest limiter gain reduction in the period, in dB (0 = none).",
+            "format": "double"
+          },
+          "voiceProbability": {
+            "type": "number",
+            "description": "Denoiser voice-activity probability 0..1, or null when the denoiser did not run.",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Live mic processing meters (part of the meters event)."
+      },
+      "MicNoiseSuppression": {
+        "required": [
+          "active",
+          "available",
+          "enabled",
+          "engine",
+          "latencyMs",
+          "status",
+          "strength"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Stage switch."
+          },
+          "strength": {
+            "type": "number",
+            "description": "0..100 %: blend of denoised (100) and original (0) audio.",
+            "format": "double"
+          },
+          "engine": {
+            "type": "string",
+            "description": "Denoiser engine id. Always \u0022rnnoise\u0022 in this version."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "True if the denoiser library loaded."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "True if it is denoising now (chain and stage on, library available, mic running at 48 kHz)."
+          },
+          "status": {
+            "type": "string",
+            "description": "Why it is not active, for display; null when active.",
+            "nullable": true
+          },
+          "latencyMs": {
+            "type": "number",
+            "description": "Delay the stage adds while active, in ms (20 ms: 10 ms framing \u002B 10 ms model delay).",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "AI noise suppression stage."
+      },
+      "MicNoiseSuppressionUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "strength": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial noise suppression update."
+      },
+      "MicParamRange": {
+        "required": [
+          "max",
+          "min"
+        ],
+        "type": "object",
+        "properties": {
+          "min": {
+            "type": "number",
+            "description": "Lowest allowed value.",
+            "format": "double"
+          },
+          "max": {
+            "type": "number",
+            "description": "Highest allowed value.",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "An inclusive numeric range."
+      },
+      "MicProcessing": {
+        "required": [
+          "compressor",
+          "enabled",
+          "gate",
+          "highPass",
+          "inputGain",
+          "latencyMs",
+          "limiter",
+          "noiseSuppression",
+          "order"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Global switch. False = the whole chain is bypassed (the mic is untouched); stage settings are kept."
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MicStageId"
+            },
+            "description": "Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, compressor, limiter."
+          },
+          "latencyMs": {
+            "type": "number",
+            "description": "Total delay the chain adds right now, in ms (only noise suppression adds any).",
+            "format": "double"
+          },
+          "inputGain": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicInputGain"
+              }
+            ],
+            "description": "Input gain (trim)."
+          },
+          "highPass": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicHighPass"
+              }
+            ],
+            "description": "High-pass (rumble) filter."
+          },
+          "noiseSuppression": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicNoiseSuppression"
+              }
+            ],
+            "description": "AI noise suppression (RNNoise)."
+          },
+          "gate": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicGate"
+              }
+            ],
+            "description": "Noise gate."
+          },
+          "compressor": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicCompressor"
+              }
+            ],
+            "description": "Compressor."
+          },
+          "limiter": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicLimiter"
+              }
+            ],
+            "description": "Output limiter."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The mic processing chain. It runs on the captured mic, in the fixed order given by \u0060order\u0060, before the mic feeds the\r\nMic cable (main fader) and the monitoring (sidetone) and streaming mixes."
+      },
+      "MicProcessingLimits": {
+        "required": [
+          "compressorAmount",
+          "compressorAttackMs",
+          "compressorKneeDb",
+          "compressorMakeupDb",
+          "compressorRatio",
+          "compressorReleaseMs",
+          "compressorThresholdDb",
+          "gateAttackMs",
+          "gateHoldMs",
+          "gateHysteresisDb",
+          "gateRangeDb",
+          "gateReleaseMs",
+          "gateThresholdDb",
+          "highPassHz",
+          "inputGainDb",
+          "limiterCeilingDb",
+          "limiterReleaseMs",
+          "noiseSuppressionStrength"
+        ],
+        "type": "object",
+        "properties": {
+          "inputGainDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "highPassHz": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "noiseSuppressionStrength": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "gateThresholdDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "gateHysteresisDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "gateAttackMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "gateHoldMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "gateReleaseMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "gateRangeDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorAmount": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorThresholdDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorRatio": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorAttackMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorReleaseMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorKneeDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "compressorMakeupDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "limiterCeilingDb": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          },
+          "limiterReleaseMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicParamRange"
+              }
+            ],
+            "description": "An inclusive numeric range."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Ranges of the mic processing parameters (requests outside them get 400 validation_failed)."
+      },
+      "MicProcessingUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Global processing switch (false = bypass the whole chain).",
+            "nullable": true
+          },
+          "inputGain": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicInputGainUpdate"
+              }
+            ],
+            "description": "Input gain changes.",
+            "nullable": true
+          },
+          "highPass": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicHighPassUpdate"
+              }
+            ],
+            "description": "High-pass changes.",
+            "nullable": true
+          },
+          "noiseSuppression": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicNoiseSuppressionUpdate"
+              }
+            ],
+            "description": "Noise suppression changes.",
+            "nullable": true
+          },
+          "gate": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicGateUpdate"
+              }
+            ],
+            "description": "Gate changes.",
+            "nullable": true
+          },
+          "compressor": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicCompressorUpdate"
+              }
+            ],
+            "description": "Compressor changes.",
+            "nullable": true
+          },
+          "limiter": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicLimiterUpdate"
+              }
+            ],
+            "description": "Limiter changes.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial mic processing update (PATCH). Omitted or null properties are unchanged; all changes apply atomically and without clicks."
+      },
+      "MicProcessingUpdatedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "mic.processing.updated"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MicProcessing"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Mic processing settings or status changed. Replace micProcessing."
+      },
+      "MicStageId": {
+        "enum": [
+          "inputGain",
+          "highPass",
+          "noiseSuppression",
+          "gate",
+          "compressor",
+          "limiter"
+        ],
+        "type": "string",
+        "description": "Mic processing stages, in processing order."
       },
       "MixId": {
         "enum": [
@@ -3778,6 +4859,9 @@
             "$ref": "#/components/schemas/EngineStatusEvent"
           },
           {
+            "$ref": "#/components/schemas/MicProcessingUpdatedEvent"
+          },
+          {
             "$ref": "#/components/schemas/MetersEvent"
           },
           {
@@ -3798,6 +4882,7 @@
             "devices.changed": "#/components/schemas/DevicesChangedEvent",
             "sessions.changed": "#/components/schemas/SessionsChangedEvent",
             "engine.status": "#/components/schemas/EngineStatusEvent",
+            "mic.processing.updated": "#/components/schemas/MicProcessingUpdatedEvent",
             "meters": "#/components/schemas/MetersEvent",
             "eq.updated": "#/components/schemas/EqUpdatedEvent",
             "presets.changed": "#/components/schemas/PresetsChangedEvent"
@@ -4021,6 +5106,7 @@
           "engine",
           "eq",
           "master",
+          "micProcessing",
           "presets",
           "sessions",
           "version"
@@ -4091,6 +5177,14 @@
               "$ref": "#/components/schemas/Preset"
             },
             "description": "All EQ presets: built-in first, then user and imported ones."
+          },
+          "micProcessing": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MicProcessing"
+              }
+            ],
+            "description": "Mic processing chain (noise suppression, gate, compressor, ...)."
           }
         },
         "additionalProperties": false,

@@ -144,6 +144,7 @@ function render() {
   if (document.activeElement !== cm) cm.value = s.chatMix.balance;
 
   renderSessions();
+  renderMic();
   if (typeof renderEq === 'function') renderEq(); // eq.js
 
   // Engine status
@@ -172,6 +173,64 @@ function renderSessions() {
     </tr>`).join('');
 }
 
+// ---------- mic processing (GET/PATCH /api/v1/channels/mic/processing; ranges from limits.micProcessing) ----------
+
+// [stage, title, [[param, label, unit, limitsKey, step], ...]]
+const MIC_STAGES = [
+  ['inputGain', 'Input gain', [['gainDb', 'Gain', 'dB', 'inputGainDb', 0.5]]],
+  ['highPass', 'High-pass', [['frequencyHz', 'Cutoff', 'Hz', 'highPassHz', 1]]],
+  ['noiseSuppression', 'Noise suppression (AI)', [['strength', 'Strength', '%', 'noiseSuppressionStrength', 1]]],
+  ['gate', 'Noise gate', [['thresholdDb', 'Threshold', 'dB', 'gateThresholdDb', 1], ['hysteresisDb', 'Hysteresis', 'dB', 'gateHysteresisDb', 0.5],
+    ['attackMs', 'Attack', 'ms', 'gateAttackMs', 0.1], ['holdMs', 'Hold', 'ms', 'gateHoldMs', 10], ['releaseMs', 'Release', 'ms', 'gateReleaseMs', 5],
+    ['rangeDb', 'Range', 'dB', 'gateRangeDb', 1]]],
+  ['compressor', 'Compressor', [['amount', 'Amount', '%', 'compressorAmount', 1], ['thresholdDb', 'Threshold', 'dB', 'compressorThresholdDb', 0.5],
+    ['ratio', 'Ratio', ':1', 'compressorRatio', 0.1], ['attackMs', 'Attack', 'ms', 'compressorAttackMs', 0.5],
+    ['releaseMs', 'Release', 'ms', 'compressorReleaseMs', 5], ['kneeDb', 'Knee', 'dB', 'compressorKneeDb', 0.5], ['makeupDb', 'Makeup', 'dB', 'compressorMakeupDb', 0.5]]],
+  ['limiter', 'Limiter', [['ceilingDb', 'Ceiling', 'dB', 'limiterCeilingDb', 0.1], ['releaseMs', 'Release', 'ms', 'limiterReleaseMs', 1]]],
+];
+
+function renderMic() {
+  if (!info.capabilities.micProcessing || !state.micProcessing) return;
+  $('#mic-panel').classList.remove('hidden');
+  const mp = state.micProcessing;
+  const lim = info.limits.micProcessing;
+  $('#mic-enabled').checked = mp.enabled;
+  const ns = mp.noiseSuppression;
+  $('#mic-status').textContent = `Chain: ${mp.order.join(' > ')}. Added latency now: ${mp.latencyMs} ms. ` +
+    `Denoiser (${ns.engine}): ${ns.active ? 'active.' : (ns.status || 'inactive.')}`;
+  $('#mic-stages').innerHTML = MIC_STAGES.map(([stage, title, params]) => {
+    const st = mp[stage];
+    const manual = stage !== 'compressor' || st.mode === 'manual';
+    const rows = params.map(([p, label, unit, key, step]) => {
+      if (stage === 'compressor' && (p === 'amount') === manual) return ''; // simple mode: amount only; manual: the rest
+      const r = lim[key];
+      return `<div class="mic-param"><span>${label}</span>
+        <input type="range" min="${r.min}" max="${r.max}" step="${step}" value="${st[p]}" data-mic-stage="${stage}" data-mic-param="${p}">
+        <span class="v" id="mpv-${stage}-${p}">${st[p]} ${unit}</span></div>`;
+    }).join('');
+    const extra = stage === 'compressor'
+      ? `<select id="mic-comp-mode"><option value="simple"${manual ? '' : ' selected'}>simple</option><option value="manual"${manual ? ' selected' : ''}>manual</option></select>
+         <div class="muted small">in effect: ${st.effective.thresholdDb} dB, ${st.effective.ratio}:1, makeup ${st.effective.makeupDb} dB</div>`
+      : '';
+    return `<div class="mic-stage ${st.enabled ? '' : 'off'}">
+      <h3><input type="checkbox" data-mic-stage="${stage}" ${st.enabled ? 'checked' : ''}> ${title}</h3>${extra}${rows}</div>`;
+  }).join('');
+}
+
+function renderMicMeters(m) {
+  setMeter('mp-input', m.input);
+  setMeter('mp-output', m.output);
+  const g = $('#mp-gate');
+  g.textContent = m.gateOpen ? 'gate open' : 'gate closed';
+  g.className = 'pill ' + (m.gateOpen ? 'open' : 'closed');
+  $('#mp-gate-gr').textContent = m.gateReductionDb;
+  $('#mp-comp-gr').textContent = m.compressorReductionDb;
+  $('#mp-lim-gr').textContent = m.limiterReductionDb;
+  $('#mp-vad').textContent = m.voiceProbability === null ? '-' : m.voiceProbability.toFixed(2);
+}
+
+const patchMic = (body) => api('PATCH', '/channels/mic/processing', body);
+
 function setMeter(id, level) {
   const el = document.getElementById('meter-' + id);
   if (el) el.style.width = (level * 100).toFixed(1) + '%';
@@ -193,6 +252,11 @@ document.addEventListener('input', (e) => {
     const label = document.getElementById(`val-${t.dataset.target}-${t.dataset.mix}`);
     if (label) label.textContent = v;
     sendLatest(`${t.dataset.target}/${t.dataset.mix}`, (vol) => patchFader(t.dataset.target, t.dataset.mix, { volume: vol }), v);
+  } else if (t.dataset.micParam) {
+    const { micStage: stage, micParam: param } = t.dataset;
+    const label = document.getElementById(`mpv-${stage}-${param}`);
+    if (label) label.textContent = t.value;
+    sendLatest(`mic/${stage}/${param}`, (v) => patchMic({ [stage]: { [param]: v } }), Number(t.value));
   } else if (t.id === 'chatmix') {
     sendLatest('chatmix', (b) => api('PUT', '/chatmix', { balance: b }), Number(t.value));
   }
@@ -204,6 +268,9 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'cm-right') api('PUT', '/chatmix', { right: t.value }).then(() => t.blur());
   else if (t.id === 'output-select') api('PUT', '/devices/output', { id: t.value });
   else if (t.id === 'mic-select') api('PUT', '/devices/input', { id: t.value });
+  else if (t.id === 'mic-enabled') patchMic({ enabled: t.checked });
+  else if (t.id === 'mic-comp-mode') patchMic({ compressor: { mode: t.value } });
+  else if (t.matches('input[type=checkbox][data-mic-stage]')) patchMic({ [t.dataset.micStage]: { enabled: t.checked } });
   else if (t.matches('select.app-channel')) {
     const pid = t.dataset.pid;
     if (t.value) api('PUT', `/sessions/${pid}/route`, { channel: t.value });
@@ -242,6 +309,7 @@ document.addEventListener('dblclick', (e) => {
   input.addEventListener('blur', () => finish(true), { once: true });
 });
 
+$('#mic-reset').addEventListener('click', () => api('POST', '/channels/mic/processing/reset'));
 $('#refresh-devices').addEventListener('click', () => api('POST', '/devices/refresh'));
 $('#reset-all').addEventListener('click', () => {
   if (!confirm('Reset ALL apps to the Windows default output? This also clears per-app devices you set in Windows settings.')) return;
@@ -261,6 +329,7 @@ function apply(e) {
     case 'engine.status': state.engine = e.data; break;
     case 'eq.updated': state.eq = state.eq.map((q) => (q.channel === e.data.channel ? e.data : q)); break;
     case 'presets.changed': state.presets = e.data; break;
+    case 'mic.processing.updated': state.micProcessing = e.data; break;
     default: return false; // unknown event types are ignored (forward compatible)
   }
   state.version = e.version;
@@ -280,7 +349,8 @@ function connect() {
   ws.onmessage = (ev) => {
     const e = JSON.parse(ev.data);
     if (e.type === 'meters') {
-      for (const [k, v] of Object.entries(e.data)) setMeter(k, v);
+      for (const [k, v] of Object.entries(e.data)) if (typeof v === 'number') setMeter(k, v);
+      if (e.data.micProcessing) renderMicMeters(e.data.micProcessing);
       return;
     }
     if (e.type !== 'snapshot' && (!state || e.version !== state.version + 1)) {

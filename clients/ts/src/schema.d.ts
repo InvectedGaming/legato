@@ -263,6 +263,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/mic/processing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mic processing chain (all stages) */
+        get: operations["getMicProcessing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Partially update the mic processing chain (global switch and/or any stage) */
+        patch: operations["updateMicProcessing"];
+        trace?: never;
+    };
+    "/api/v1/channels/mic/processing/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset every stage to its defaults (the global on/off switch is kept) */
+        post: operations["resetMicProcessing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/presets": {
         parameters: {
             query?: never;
@@ -467,7 +502,7 @@ export interface components {
             eq: boolean;
             /** @description EQ presets: built-in, user CRUD, apply to a channel, Sonar import. */
             presets: boolean;
-            /** @description Noise suppression, gate, compressor (not implemented yet). */
+            /** @description Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing). */
             micProcessing: boolean;
             /** @description Renaming Windows devices (not implemented; the mixer never renames Windows devices). */
             deviceRename: boolean;
@@ -1053,6 +1088,8 @@ export interface components {
             mixIds: components["schemas"]["MixId"][];
             /** @description EQ ranges, fixed frequencies and the channels that have an EQ. */
             eq: components["schemas"]["EqRanges"];
+            /** @description Ranges of every mic-processing parameter. */
+            micProcessing: components["schemas"]["MicProcessingLimits"];
         };
         /** @description Both master sections. */
         Master: {
@@ -1113,22 +1150,48 @@ export interface components {
         };
         /** @description Level meters, 0..1 on a dB scale (see limits.meterFloorDb). Channel values are pre-fader input levels; mix values are post-fader output levels. */
         Meters: {
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Game input level.
+             */
             game: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Chat input level.
+             */
             chat: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Media input level.
+             */
             media: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Aux input level.
+             */
             aux: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Raw mic input level, before processing.
+             */
             mic: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Level sent to the Mic cable, after processing and the mic main fader.
+             */
             micOut: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Monitoring output level.
+             */
             monitoring: number;
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Streaming output level.
+             */
             streaming: number;
+            /** @description Mic processing chain meters (levels, gate state, gain reduction). */
+            micProcessing: components["schemas"]["MicMeters"];
         };
         /** @description Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0. */
         MetersEvent: {
@@ -1144,6 +1207,394 @@ export interface components {
             version: number;
             data: components["schemas"]["Meters"];
         };
+        /** @description Compressor stage. */
+        MicCompressor: {
+            /** @description Stage switch. */
+            enabled: boolean;
+            /** @description simple: amount sets everything; manual: the parameters below are used. */
+            mode: components["schemas"]["MicCompressorMode"];
+            /**
+             * Format: double
+             * @description Simple mode, 0..100 (light to heavy).
+             */
+            amount: number;
+            /**
+             * Format: double
+             * @description Manual threshold in dBFS.
+             */
+            thresholdDb: number;
+            /**
+             * Format: double
+             * @description Manual ratio (n:1).
+             */
+            ratio: number;
+            /**
+             * Format: double
+             * @description Manual attack in ms.
+             */
+            attackMs: number;
+            /**
+             * Format: double
+             * @description Manual release in ms.
+             */
+            releaseMs: number;
+            /**
+             * Format: double
+             * @description Manual soft-knee width in dB.
+             */
+            kneeDb: number;
+            /**
+             * Format: double
+             * @description Manual makeup gain in dB.
+             */
+            makeupDb: number;
+            /** @description The parameters in use now (manual values, or the ones derived from amount). Display only. */
+            effective: components["schemas"]["MicCompressorParams"];
+        };
+        /**
+         * @description Simple = one "amount" knob sets every compressor parameter; manual = each parameter by hand.
+         * @enum {string}
+         */
+        MicCompressorMode: "simple" | "manual";
+        /** @description Compressor parameters. */
+        MicCompressorParams: {
+            /**
+             * Format: double
+             * @description Threshold in dBFS.
+             */
+            thresholdDb: number;
+            /**
+             * Format: double
+             * @description Ratio (n:1).
+             */
+            ratio: number;
+            /**
+             * Format: double
+             * @description Attack in ms.
+             */
+            attackMs: number;
+            /**
+             * Format: double
+             * @description Release in ms.
+             */
+            releaseMs: number;
+            /**
+             * Format: double
+             * @description Soft-knee width in dB (0 = hard knee).
+             */
+            kneeDb: number;
+            /**
+             * Format: double
+             * @description Makeup gain in dB.
+             */
+            makeupDb: number;
+        };
+        /** @description Partial compressor update. Manual parameters may be sent in simple mode too; they are stored for when you switch to manual. */
+        MicCompressorUpdate: {
+            enabled?: boolean | null;
+            mode?: components["schemas"]["MicCompressorMode"] | null;
+            /** Format: double */
+            amount?: number | null;
+            /** Format: double */
+            thresholdDb?: number | null;
+            /** Format: double */
+            ratio?: number | null;
+            /** Format: double */
+            attackMs?: number | null;
+            /** Format: double */
+            releaseMs?: number | null;
+            /** Format: double */
+            kneeDb?: number | null;
+            /** Format: double */
+            makeupDb?: number | null;
+        };
+        /** @description Noise gate stage. Opens above thresholdDb; closes below thresholdDb - hysteresisDb once holdMs has passed. */
+        MicGate: {
+            /** @description Stage switch. */
+            enabled: boolean;
+            /**
+             * Format: double
+             * @description Open threshold in dBFS (peak).
+             */
+            thresholdDb: number;
+            /**
+             * Format: double
+             * @description How far below the threshold the level must fall before the gate closes, in dB. Prevents chatter.
+             */
+            hysteresisDb: number;
+            /**
+             * Format: double
+             * @description Opening time in ms.
+             */
+            attackMs: number;
+            /**
+             * Format: double
+             * @description Time the gate stays open after the level falls below the close threshold, in ms.
+             */
+            holdMs: number;
+            /**
+             * Format: double
+             * @description Closing (fade-down) time in ms.
+             */
+            releaseMs: number;
+            /**
+             * Format: double
+             * @description Attenuation when closed, in dB (≤ 0). The minimum (-90) mutes completely.
+             */
+            rangeDb: number;
+        };
+        /** @description Partial gate update. */
+        MicGateUpdate: {
+            enabled?: boolean | null;
+            /** Format: double */
+            thresholdDb?: number | null;
+            /** Format: double */
+            hysteresisDb?: number | null;
+            /** Format: double */
+            attackMs?: number | null;
+            /** Format: double */
+            holdMs?: number | null;
+            /** Format: double */
+            releaseMs?: number | null;
+            /** Format: double */
+            rangeDb?: number | null;
+        };
+        /** @description High-pass filter stage (12 dB/octave Butterworth). */
+        MicHighPass: {
+            /** @description Stage switch. */
+            enabled: boolean;
+            /**
+             * Format: double
+             * @description Cutoff frequency in Hz (limits.micProcessing.highPassHz). About 80 Hz removes rumble and handling noise.
+             */
+            frequencyHz: number;
+        };
+        /** @description Partial high-pass update. */
+        MicHighPassUpdate: {
+            enabled?: boolean | null;
+            /** Format: double */
+            frequencyHz?: number | null;
+        };
+        /** @description Input gain stage. */
+        MicInputGain: {
+            /** @description Stage switch. */
+            enabled: boolean;
+            /**
+             * Format: double
+             * @description Gain in dB (limits.micProcessing.inputGainDb).
+             */
+            gainDb: number;
+        };
+        /** @description Partial input gain update. */
+        MicInputGainUpdate: {
+            enabled?: boolean | null;
+            /** Format: double */
+            gainDb?: number | null;
+        };
+        /** @description Output limiter stage (no look-ahead, so no latency). The output never exceeds the ceiling. */
+        MicLimiter: {
+            /** @description Stage switch. */
+            enabled: boolean;
+            /**
+             * Format: double
+             * @description Maximum output peak in dBFS.
+             */
+            ceilingDb: number;
+            /**
+             * Format: double
+             * @description Release in ms.
+             */
+            releaseMs: number;
+        };
+        /** @description Partial limiter update. */
+        MicLimiterUpdate: {
+            enabled?: boolean | null;
+            /** Format: double */
+            ceilingDb?: number | null;
+            /** Format: double */
+            releaseMs?: number | null;
+        };
+        /** @description Live mic processing meters (part of the meters event). */
+        MicMeters: {
+            /** @description True if the chain processed audio in this period (processing on and the mic running). */
+            active: boolean;
+            /**
+             * Format: double
+             * @description Level after the input gain, 0..1 (meter scale).
+             */
+            input: number;
+            /**
+             * Format: double
+             * @description Level at the end of the chain, before the mic main fader, 0..1 (meter scale).
+             */
+            output: number;
+            /** @description True if the gate is open (also true when the gate or the chain is off). */
+            gateOpen: boolean;
+            /**
+             * Format: double
+             * @description Largest gate attenuation in the period, in dB (0 = none).
+             */
+            gateReductionDb: number;
+            /**
+             * Format: double
+             * @description Largest compressor gain reduction in the period, in dB (0 = none).
+             */
+            compressorReductionDb: number;
+            /**
+             * Format: double
+             * @description Largest limiter gain reduction in the period, in dB (0 = none).
+             */
+            limiterReductionDb: number;
+            /**
+             * Format: double
+             * @description Denoiser voice-activity probability 0..1, or null when the denoiser did not run.
+             */
+            voiceProbability: number | null;
+        };
+        /** @description AI noise suppression stage. */
+        MicNoiseSuppression: {
+            /** @description Stage switch. */
+            enabled: boolean;
+            /**
+             * Format: double
+             * @description 0..100 %: blend of denoised (100) and original (0) audio.
+             */
+            strength: number;
+            /** @description Denoiser engine id. Always "rnnoise" in this version. */
+            engine: string;
+            /** @description True if the denoiser library loaded. */
+            available: boolean;
+            /** @description True if it is denoising now (chain and stage on, library available, mic running at 48 kHz). */
+            active: boolean;
+            /** @description Why it is not active, for display; null when active. */
+            status: string | null;
+            /**
+             * Format: double
+             * @description Delay the stage adds while active, in ms (20 ms: 10 ms framing + 10 ms model delay).
+             */
+            latencyMs: number;
+        };
+        /** @description Partial noise suppression update. */
+        MicNoiseSuppressionUpdate: {
+            enabled?: boolean | null;
+            /** Format: double */
+            strength?: number | null;
+        };
+        /** @description An inclusive numeric range. */
+        MicParamRange: {
+            /**
+             * Format: double
+             * @description Lowest allowed value.
+             */
+            min: number;
+            /**
+             * Format: double
+             * @description Highest allowed value.
+             */
+            max: number;
+        };
+        /**
+         * @description The mic processing chain. It runs on the captured mic, in the fixed order given by `order`, before the mic feeds the
+         *     Mic cable (main fader) and the monitoring (sidetone) and streaming mixes.
+         */
+        MicProcessing: {
+            /** @description Global switch. False = the whole chain is bypassed (the mic is untouched); stage settings are kept. */
+            enabled: boolean;
+            /** @description Stage ids in processing order (fixed): inputGain, highPass, noiseSuppression, gate, compressor, limiter. */
+            order: components["schemas"]["MicStageId"][];
+            /**
+             * Format: double
+             * @description Total delay the chain adds right now, in ms (only noise suppression adds any).
+             */
+            latencyMs: number;
+            /** @description Input gain (trim). */
+            inputGain: components["schemas"]["MicInputGain"];
+            /** @description High-pass (rumble) filter. */
+            highPass: components["schemas"]["MicHighPass"];
+            /** @description AI noise suppression (RNNoise). */
+            noiseSuppression: components["schemas"]["MicNoiseSuppression"];
+            /** @description Noise gate. */
+            gate: components["schemas"]["MicGate"];
+            /** @description Compressor. */
+            compressor: components["schemas"]["MicCompressor"];
+            /** @description Output limiter. */
+            limiter: components["schemas"]["MicLimiter"];
+        };
+        /** @description Ranges of the mic processing parameters (requests outside them get 400 validation_failed). */
+        MicProcessingLimits: {
+            /** @description An inclusive numeric range. */
+            inputGainDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            highPassHz: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            noiseSuppressionStrength: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            gateThresholdDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            gateHysteresisDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            gateAttackMs: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            gateHoldMs: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            gateReleaseMs: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            gateRangeDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorAmount: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorThresholdDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorRatio: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorAttackMs: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorReleaseMs: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorKneeDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            compressorMakeupDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            limiterCeilingDb: components["schemas"]["MicParamRange"];
+            /** @description An inclusive numeric range. */
+            limiterReleaseMs: components["schemas"]["MicParamRange"];
+        };
+        /** @description Partial mic processing update (PATCH). Omitted or null properties are unchanged; all changes apply atomically and without clicks. */
+        MicProcessingUpdate: {
+            /** @description Global processing switch (false = bypass the whole chain). */
+            enabled?: boolean | null;
+            /** @description Input gain changes. */
+            inputGain?: components["schemas"]["MicInputGainUpdate"] | null;
+            /** @description High-pass changes. */
+            highPass?: components["schemas"]["MicHighPassUpdate"] | null;
+            /** @description Noise suppression changes. */
+            noiseSuppression?: components["schemas"]["MicNoiseSuppressionUpdate"] | null;
+            /** @description Gate changes. */
+            gate?: components["schemas"]["MicGateUpdate"] | null;
+            /** @description Compressor changes. */
+            compressor?: components["schemas"]["MicCompressorUpdate"] | null;
+            /** @description Limiter changes. */
+            limiter?: components["schemas"]["MicLimiterUpdate"] | null;
+        };
+        /** @description Mic processing settings or status changed. Replace micProcessing. */
+        MicProcessingUpdatedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "mic.processing.updated";
+            /**
+             * Format: int64
+             * @description State version after this event (previous + 1).
+             */
+            version: number;
+            data: components["schemas"]["MicProcessing"];
+        };
+        /**
+         * @description Mic processing stages, in processing order.
+         * @enum {string}
+         */
+        MicStageId: "inputGain" | "highPass" | "noiseSuppression" | "gate" | "compressor" | "limiter";
         /**
          * @description The two output mixes. Monitoring goes to your headphones; Streaming goes to the stream cable (OBS).
          * @enum {string}
@@ -1248,7 +1699,7 @@ export interface components {
             channel: components["schemas"]["ChannelId"];
         };
         /** @description Any message sent on the /api/v1/events WebSocket. */
-        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"];
+        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MicProcessingUpdatedEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"];
         /**
          * @description How an app's output is routed. Default = follows the Windows default; Channel = pinned to a mixer channel;
          *                 OtherDevice = pinned (in Windows) to a device that is not a mixer channel.
@@ -1360,6 +1811,8 @@ export interface components {
             eq: components["schemas"]["ChannelEq"][];
             /** @description All EQ presets: built-in first, then user and imported ones. */
             presets: components["schemas"]["Preset"][];
+            /** @description Mic processing chain (noise suppression, gate, compressor, ...). */
+            micProcessing: components["schemas"]["MicProcessing"];
         };
         /** @enum {string} */
         StreamDirection: "capture" | "render";
@@ -2122,6 +2575,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    getMicProcessing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MicProcessing"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateMicProcessing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MicProcessingUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MicProcessing"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    resetMicProcessing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MicProcessing"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };

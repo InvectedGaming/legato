@@ -1,6 +1,7 @@
 using AudioMixer.Engine.Backends;
 using AudioMixer.Engine.Devices;
 using AudioMixer.Engine.Dsp;
+using AudioMixer.Engine.Dsp.Mic;
 using AudioMixer.Engine.Model;
 using AudioMixer.Engine.Routing;
 using AudioMixer.Engine.Settings;
@@ -13,13 +14,16 @@ public sealed record DeviceDto(string Id, string Name, bool IsDefault);
 /// <summary>The virtual-driver line behind a channel. Render = the cable's playback side, Capture = its recording side.</summary>
 public sealed record VirtualLineDto(int? Line, string? RenderEndpoint, string? CaptureEndpoint, bool Mapped);
 public sealed record ChannelDto(ChannelId Id, string Name, VirtualLineDto Virtual, FaderDto Monitor, FaderDto Stream);
-public sealed record MicDto(string Name, VirtualLineDto Virtual, DeviceDto? InputDevice, FaderDto Main, FaderDto Monitor, FaderDto Stream);
+/// <param name="Processing">Copy of the mic processing settings.</param>
+/// <param name="NoiseSuppressorError">Why the noise suppressor cannot run at all (native library missing), else null.</param>
+public sealed record MicDto(string Name, VirtualLineDto Virtual, DeviceDto? InputDevice, FaderDto Main, FaderDto Monitor, FaderDto Stream,
+    MicProcessingSettings Processing, string? NoiseSuppressorError);
 public sealed record MasterDto(FaderDto Monitor, FaderDto Stream, DeviceDto? OutputDevice, string StreamName, VirtualLineDto StreamVirtual);
 public sealed record MixerStateDto(
     long Version, string Backend, IReadOnlyList<string> Problems, IReadOnlyList<ChannelDto> Channels, MicDto Mic, MasterDto Master,
     double ChatMix, ChannelId ChatMixLeft, ChannelId ChatMixRight, IReadOnlyList<DeviceDto> Outputs, IReadOnlyList<DeviceDto> Inputs, IReadOnlyList<SlotStatus> Engine,
     string SettingsPath, GainTable Gains);
-public sealed record MetersDto(IReadOnlyDictionary<ChannelId, float> Sources, float Monitor, float Stream, float MicOut);
+public sealed record MetersDto(IReadOnlyDictionary<ChannelId, float> Sources, float Monitor, float Stream, float MicOut, MicProcessingMeters MicProcessing);
 public sealed record PlayingOnDto(string Name, ChannelId? Channel);
 public sealed record AppDto(uint Pid, string ProcessName, string DisplayName, bool Active, ChannelId? Channel,
     string? PinnedEndpointId, string? PinnedEndpointName, IReadOnlyList<PlayingOnDto> PlayingOn);
@@ -69,6 +73,13 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         _engine = engineFactory is null ? new AudioEngine(this, logger) : engineFactory(this, logger);
         _engine.Gains = MixMath.Compute(_settings);
         PushEq();
+        PushMicProcessing();
+    }
+
+    /// <summary>Hands the current mic processing settings to the engine (if it can process the mic). Call under _lock or before sharing.</summary>
+    private void PushMicProcessing()
+    {
+        if (_engine is IMicProcessingEngine mic) mic.SetMicProcessing(MicChainConfig.From(_settings.Mic.Processing));
     }
 
     /// <summary>Raised (on any thread) after settings or devices change.</summary>
@@ -161,7 +172,9 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
             var micMap = _map.Get(ChannelId.Mic);
             var mic = new MicDto(s.DisplayName(ChannelId.Mic),
                 new VirtualLineDto(micMap?.Line, micMap?.Render?.FriendlyName, micMap?.Capture?.FriendlyName, micMap?.Render is { IsActive: true }),
-                Dev(_micDevice, _defaultInputId), F(s.Mic.Main), F(s.Mic.Monitor), F(s.Mic.Stream));
+                Dev(_micDevice, _defaultInputId), F(s.Mic.Main), F(s.Mic.Monitor), F(s.Mic.Stream),
+                SettingsStore.DeepClone(s.Mic.Processing),
+                _engine is IMicProcessingEngine mp ? mp.NoiseSuppressorError : RnNoiseNative.Error);
             var strMap = _map.Get(ChannelId.Stream);
             var master = new MasterDto(F(s.Master.Monitor), F(s.Master.Stream), Dev(_monitorDevice, _defaultOutputId), s.DisplayName(ChannelId.Stream),
                 new VirtualLineDto(strMap?.Line, strMap?.Render?.FriendlyName, strMap?.Capture?.FriendlyName, strMap?.Render is { IsActive: true }));
@@ -179,7 +192,8 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         var (src, mon, str, mic) = _engine.TakeMeters();
         var dict = new Dictionary<ChannelId, float>();
         for (var i = 0; i < src.Length; i++) dict[(ChannelId)i] = src[i];
-        return new MetersDto(dict, mon, str, mic);
+        var micProcessing = _engine is IMicProcessingEngine mp ? mp.TakeMicProcessingMeters() : MicProcessingMeters.Idle;
+        return new MetersDto(dict, mon, str, mic, micProcessing);
     }
 
     public MixerSettings GetSettingsCopy()
@@ -215,6 +229,16 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
             }
         });
     }
+
+    /// <summary>
+    /// Atomically edits the mic processing settings (global switch and/or any stage). The result is normalized (clamped to
+    /// <see cref="MicProcessingRanges"/>) and applied to the audio thread without glitches.
+    /// </summary>
+    public void UpdateMicProcessing(Action<MicProcessingSettings> edit) => Mutate(s =>
+    {
+        edit(s.Mic.Processing);
+        s.Mic.Processing.Normalize();
+    });
 
     /// <summary>Atomically updates the master faders and/or the streaming mix's display name. Null arguments are left unchanged.</summary>
     public void UpdateMaster(FaderChange? monitor, FaderChange? stream, string? streamName)
@@ -296,6 +320,7 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         {
             _settings = copy;
             _engine.Gains = MixMath.Compute(_settings);
+            PushMicProcessing();
             ResolveDevicesLocked();
         }
         PushEq();
@@ -311,6 +336,7 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         {
             change(_settings);
             _engine.Gains = MixMath.Compute(_settings);
+            PushMicProcessing();
         }
         AfterChange();
     }

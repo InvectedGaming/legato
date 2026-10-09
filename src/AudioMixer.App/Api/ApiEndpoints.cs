@@ -55,6 +55,9 @@ public static class ApiEndpoints
             .WithName("updateChannel").WithTags("Channels").WithSummary("Partially update a channel (name, faders)")
             .ProducesProblem(400).ProducesProblem(404);
 
+        // ---------- mic processing ----------
+        api.MapMicProcessing();
+
         // ---------- master ----------
         api.MapGet("/master", (StateTracker t) => TypedResults.Ok(t.Current.Master))
             .WithName("getMaster").WithTags("Master").WithSummary("Master sections of both mixes");

@@ -7,7 +7,7 @@ A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) line
 - **Contract** (`api/`): `openapi.json` (OpenAPI 3) and `events.schema.json` (WebSocket messages). Both are generated from the code. Tests fail if the committed copies differ from the generated ones.
 - **TypeScript client** (`clients/ts`): types generated from the spec, plus a typed WebSocket wrapper.
 - **Tests** (`tests/AudioMixer.Tests`): xUnit tests:
-  - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip, DSP, and routing against a fake policy store;
+  - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip, DSP, mic processing (gate, compressor, limiter, RNNoise framing, bypass, no allocations), and routing against a fake policy store;
   - API contract: every endpoint, the validation errors, the WebSocket events checked against the schema, and spec drift. These tests use a fake engine, fake devices and a fake routing store.
 
 ## Run
@@ -62,7 +62,7 @@ The full guide is [docs/API.md](docs/API.md). It covers the concepts, every endp
 | Chat | Line 2 | Same as Game |
 | Media | Line 3 | Same as Game |
 | Aux | Line 4 | Same as Game |
-| Mic | Line 5 | The mixer captures your real mic, applies level and mute, and plays the result to Line 5. Apps record from **Line 5**. |
+| Mic | Line 5 | The mixer captures your real mic, runs the mic processing chain, applies level and mute, and plays the result to Line 5. Apps record from **Line 5**. |
 | Stream | Line 6 | The mixer plays the streaming mix to Line 6. OBS records from **Line 6**. |
 
 The mixer finds VAC endpoints by their properties, not by fixed GUIDs:
@@ -87,6 +87,21 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 - Changes crossfade over one buffer, so moving a band or switching a preset does not click. A flat EQ leaves the audio bit-for-bit unchanged.
 - Presets: built-in ones (Flat, Bass Boost, Bright, Loudness, Footsteps, Voice Clarity, Movie Dialog) plus your own. Your presets are saved in `presets.json` next to `settings.json`. A channel shows "modified" when you change it after applying a preset.
 - **Import from Sonar**: the "Import Sonar presets" button (or `POST /api/v1/presets/import/sonar`) reads a temporary read-only copy of SteelSeries Sonar's database. It never writes to Sonar's files. Features we lack (surround, reverb, smart volume, chat noise reduction) are skipped and listed.
+
+## Mic processing
+
+The mic goes through a processing chain before it reaches Line 5, the sidetone and the streaming mix. The order is fixed:
+
+1. **Input gain** (-20..+20 dB).
+2. **High-pass** at about 80 Hz (adjustable 20..300 Hz). Removes rumble and handling noise.
+3. **Noise suppression** with RNNoise, an AI denoiser (BSD licence, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). The strength blends denoised and original audio. It adds **20 ms** of latency, and it needs the mic at 48 kHz (otherwise it passes audio through and the UI says why).
+4. **Noise gate** with threshold, hysteresis, attack, hold, release and range.
+5. **Compressor**: one "amount" knob, or manual threshold, ratio, attack, release, knee and makeup.
+6. **Limiter**: a ceiling (default -1 dBFS), so the mic never clips into Line 5.
+
+Processing is off by default (also for existing settings files). Turn it on in the Mic processing panel or with `PATCH /api/v1/channels/mic/processing` (see [docs/API.md](docs/API.md#mic-processing)). Each stage has its own switch. Changes are smooth: no clicks. The meters show the input and output level, whether the gate is open, and how much the gate, compressor and limiter reduce the level.
+
+If you use the mixer's noise suppression, turn off Discord's own noise suppression (Krisp) and its automatic gain control.
 
 ## Set up Discord, OBS and games
 
@@ -121,4 +136,4 @@ Notes:
 - Virtual surround, reverb and smart volume (Sonar has them; the EQ import skips them).
 - App icons
 - Latency: all streams are shared mode, about 40-60 ms end to end. Exclusive mode and `IAudioClient3` are not used.
-- No microphone processing, such as noise suppression, a gate, or a compressor.
+- Noise suppression runs only when the mic is at 48 kHz. There is no resampler around it yet.
