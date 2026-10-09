@@ -13,7 +13,6 @@ public class MicProcessingSettingsTests
             """;
         var s = SettingsStore.Deserialize(v1);
         Assert.Equal(MixerSettings.CurrentVersion, s.Version);
-        Assert.Equal(2, s.Version);
         Assert.Equal(80, s.Mic.Main.Volume);
         var p = s.Mic.Processing;
         Assert.False(p.Enabled); // the mic sounds exactly as before until the user turns processing on

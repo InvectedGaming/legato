@@ -54,8 +54,9 @@ public sealed class MixerSettings
     /// <summary>1 = original (eq was a reserved, unused field); 2 = adds mic.processing and per-channel eq.
     /// <see cref="Normalize"/> migrates every older shape additively: a v1 file, a v1 file that already carries eq (written by the
     /// pre-merge EQ build) and a v2 file without eq (written by the pre-merge mic build). Missing mic processing gets the defaults
-    /// with processing off; missing eq channels get the flat EQ.</summary>
-    public const int CurrentVersion = 2;
+    /// with processing off; missing eq channels get the flat EQ. 3 = adds windowsDeviceNames and reapplyDeviceNames (rename helper);
+    /// missing ones mean no names applied and re-apply on.</summary>
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -81,6 +82,15 @@ public sealed class MixerSettings
 
     /// <summary>Process name (lower-case, no .exe) to the channel the user assigned it to. Informational; Windows stores the real routing.</summary>
     public Dictionary<string, ChannelId> AppAssignments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Windows names the app gave the virtual cables through the rename helper: line number to device description
+    /// (written to both the playback and the recording endpoint). Empty = Windows keeps the driver's "Line N".
+    /// </summary>
+    public Dictionary<int, string> WindowsDeviceNames { get; set; } = new();
+
+    /// <summary>At start, rename the cables again when Windows shows a different name (a driver update resets them). Needs the helper.</summary>
+    public bool ReapplyDeviceNames { get; set; } = true;
 
     /// <summary>Per-channel EQ (Game, Chat, Media, Aux). Presets themselves live in presets.json.</summary>
     public Dictionary<ChannelId, ChannelEqSettings>? Eq { get; set; }
@@ -133,6 +143,9 @@ public sealed class MixerSettings
         Eq ??= new();
         foreach (var k in Eq.Keys.Where(k => !EqLimits.HasEq(k)).ToList()) Eq.Remove(k);
         foreach (var c in Model.Channels.AppChannels) ChannelEq(c).Normalize();
+        WindowsDeviceNames = (WindowsDeviceNames ?? new())
+            .Where(kv => kv.Key is >= 1 and <= 64 && Helper.Protocol.NameRules.TryNormalize(kv.Value, out _, out _) && !Helper.Protocol.NameRules.IsDriverLabel(kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value.Trim());
         Version = CurrentVersion;
     }
 

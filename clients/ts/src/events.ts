@@ -43,6 +43,8 @@ export function applyEvent(state: State, e: ServerEvent): State {
       return { ...state, version: e.version, engine: e.data };
     case "mic.processing.updated":
       return { ...state, version: e.version, micProcessing: e.data };
+    case "devices.renamed":
+      return { ...state, version: e.version, deviceNames: e.data };
     default:
       return state;
   }

@@ -4,6 +4,7 @@ using AudioMixer.App;
 using AudioMixer.App.Api;
 using AudioMixer.Engine;
 using AudioMixer.Engine.Backends;
+using AudioMixer.Engine.DeviceNames;
 using AudioMixer.Engine.Devices;
 using AudioMixer.Engine.Routing;
 using AudioMixer.Engine.Settings;
@@ -48,8 +49,13 @@ builder.Services.AddSingleton(sp =>
         o.Audio ? null : (_, _) => new NullAudioEngine());
 });
 builder.Services.AddSingleton<ApiToken>();
+// Optional device-rename helper (Windows service, scripts\install-helper.ps1). Without it, deviceRename is false and rename calls answer 503.
+builder.Services.AddSingleton<IRenameHelperClient>(_ => new PipeRenameHelperClient());
+builder.Services.AddSingleton(sp => new DeviceRenameService(sp.GetRequiredService<MixerService>(), sp.GetRequiredService<IRenameHelperClient>(),
+    sp.GetRequiredService<ILoggerFactory>().CreateLogger("audiomixer.rename")));
 builder.Services.AddSingleton<StateTracker>();
 builder.Services.AddHostedService<MixerHost>();
+builder.Services.AddHostedService<DeviceRenameHost>(); // after MixerHost, so devices are mapped before names are re-applied
 
 var app = builder.Build();
 

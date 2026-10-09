@@ -18,6 +18,7 @@ public static class ApiEvents
     public const string SessionsChanged = "sessions.changed";
     public const string EngineStatus = "engine.status";
     public const string MicProcessingUpdated = "mic.processing.updated";
+    public const string DevicesRenamed = "devices.renamed";
     public const string Meters = "meters";
     public const string EqUpdated = "eq.updated";
     public const string PresetsChanged = "presets.changed";
@@ -43,6 +44,8 @@ public static class ApiEvents
         new(EngineStatus, "EngineStatusEvent", typeof(Api.EngineStatus), false, true, "Engine/stream status changed. Replace engine."),
         new(MicProcessingUpdated, "MicProcessingUpdatedEvent", typeof(MicProcessing), false, true,
             "Mic processing settings or status changed. Replace micProcessing."),
+        new(DevicesRenamed, "DevicesRenamedEvent", typeof(DeviceNames), false, true,
+            "Windows names of the virtual cables or the rename helper status changed. Replace deviceNames. (Renamed endpoints also update channel.virtualDevice via channel.updated / master.updated.)"),
         new(Meters, "MetersEvent", typeof(Api.Meters), false, false,
             "Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0."),
         new(EqUpdated, "EqUpdatedEvent", typeof(ChannelEq), false, true,

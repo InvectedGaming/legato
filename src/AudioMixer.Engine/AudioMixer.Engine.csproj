@@ -20,4 +20,8 @@
     <InternalsVisibleTo Include="AudioMixer.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\AudioMixer.Helper.Protocol\AudioMixer.Helper.Protocol.csproj" />
+  </ItemGroup>
+
 </Project>

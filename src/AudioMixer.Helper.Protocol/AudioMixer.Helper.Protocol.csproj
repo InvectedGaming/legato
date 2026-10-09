@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Wire protocol, name rules and endpoint-id rules shared by the helper service and the app's client. No dependencies. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AudioMixer.Helper.Protocol</RootNamespace>
+  </PropertyGroup>
+
+</Project>

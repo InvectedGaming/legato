@@ -125,6 +125,10 @@ Authorization: Bearer <token>
 | POST | `/presets/import/sonar` | `{ "includeBuiltIn"?: bool }` (body optional) | `SonarImportReport` | 400, 404, 409 |
 | GET | `/settings` | | `SettingsInfo` | |
 | PUT | `/settings` | `{ "document": { ... } }` | `SettingsInfo` | 400 |
+| GET | `/device-names` | | `DeviceNames` (pings the helper first) | |
+| PATCH | `/device-names` | `{ "reapplyOnStart"?: bool }` | `DeviceNames` | 400 |
+| POST | `/channels/{channelId}/rename-device` | `{ "name"?: string, "restore"?: bool }` | `DeviceRenameResult` | 400, 404, 409, 429, 502, 503 |
+| POST | `/master/streaming/rename-device` | `{ "name"?: string, "restore"?: bool }` | `DeviceRenameResult` | 400, 409, 429, 502, 503 |
 | GET | `/openapi.json` | | OpenAPI document | |
 | GET | `/events.schema.json` | | JSON Schema of the events | |
 | WS | `/events` | | event stream | 400 if not a WebSocket upgrade, 401, 403 |
@@ -312,6 +316,42 @@ A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel
 
 `GET /settings` returns `{ path, document }`. Treat `document` as an opaque backup. Its shape is **not** part of the contract. To restore it, `PUT` it back unchanged as `{ "document": ... }`. The server fills in missing values and clamps values that are out of range. A document it cannot parse returns 400.
 
+### Windows device names
+
+A channel's display name lives in the mixer only. To show it in Windows Sound settings, Discord and OBS too, the mixer can rename the cable's two Windows endpoints (playback and recording). The privileged write is done by the optional **helper service** (`scripts/install-helper.ps1`, runs as SYSTEM, see the README). Check `capabilities.deviceRename` (or `deviceNames.helperAvailable`): it is `true` only while the helper answers.
+
+```http
+POST /api/v1/channels/chat/rename-device
+{ "name": "Discord" }
+```
+
+```json
+{
+  "line": 2, "target": "chat", "name": "Discord",
+  "endpoints": [
+    { "id": "{0.0.0.00000000}.{245f...}", "direction": "render", "previousName": "Line 2", "name": "Discord" },
+    { "id": "{0.0.1.00000000}.{c521...}", "direction": "capture", "previousName": "Line 2", "name": "Discord" }
+  ],
+  "deviceNames": { "helperAvailable": true, "helperVersion": "0.1.0", "method": "propertyStore", "helperError": null,
+                   "reapplyOnStart": true, "nameMaxLength": 32, "lines": [ ... ] }
+}
+```
+
+- Windows then shows the cable as `Discord (Virtual Audio Cable)`: the device description plus the driver's interface name.
+- Omit `name` to use the channel's display name. `{ "restore": true }` puts back the driver's name (`Line 2`). Restoring a line that was never renamed changes nothing.
+- Names: 1 to `deviceNames.nameMaxLength` (32) characters after trimming; letters, digits, single spaces and `-_.,'&+!()[]#@~`. Control, format (bidi, zero-width) and path characters are rejected (400 `validation_failed`). Driver labels such as `Line 3` are reserved.
+- The streaming mix's cable (line 6) is renamed with `POST /master/streaming/rename-device`.
+- The mixer stores the names (`windowsDeviceNames` in the settings). At start, when `reapplyOnStart` is true and the helper is available, it renames lines again whose Windows name differs, for example after a VAC update reset them.
+- The mixer keeps mapping a renamed cable: it reads the line number from the endpoint's wave-filter device path when the description no longer says `Line N`.
+
+`DeviceNames.lines[]`: `{ line, target, playbackName, recordingName, appliedName, upToDate }`. `target` is a channel id or `streaming`. `upToDate` is false when Windows shows something other than `appliedName`.
+
+Errors:
+- 503 `helper_unavailable`: the helper is not installed or not running. `detail` says how to install it.
+- 429 `rate_limited`: the helper allows 24 endpoint changes per minute (a full rename of all six lines is 12).
+- 409 `conflict`: the helper refused the target (not a VAC line endpoint, or gone), or the channel has no cable.
+- 502 `helper_failed`: Windows refused the write.
+
 ### Health and engine
 
 `Health.status` and `EngineStatus.status` have these values:
@@ -343,6 +383,7 @@ Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authen
 | `eq.updated` | `ChannelEq` | +1. Replace the `eq` entry with the same `channel`. |
 | `presets.changed` | `Preset[]` | +1. Replace `presets`. |
 | `mic.processing.updated` | `MicProcessing` | +1. Replace `micProcessing`. Also sent when the denoiser's `active`/`status` changes (for example, the mic stopped). |
+| `devices.renamed` | `DeviceNames` | +1. Windows cable names or the rename helper status changed. A rename also sends `channel.updated` / `master.updated` with the new `virtualDevice` names. |
 | `meters` | `Meters` | the current version, unchanged. Not part of the state. |
 
 Rules:
@@ -372,12 +413,13 @@ Example meter frame:
 
 The OpenAPI document is the source of truth for each property. In short:
 
-- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[4], presets: Preset[], micProcessing: MicProcessing }`
+- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[4], presets: Preset[], micProcessing: MicProcessing, deviceNames: DeviceNames }`
 - `ChannelEq`: `{ channel, presetId, presetName, modified, eq: EqParameters }`
 - `EqParameters`: `{ enabled, preamp, bassBoost, trebleBoost, voiceClarity, limiter, bands: EqBand[10] }`
 - `EqBand`: `{ enabled, type, frequency, gain, q }`
 - `Preset`: `{ id, name, builtIn, origin: builtIn|user|sonar, channel, eq: EqParameters }`
 - `MicProcessing`: `{ enabled, order, latencyMs, inputGain, highPass, noiseSuppression, gate, compressor, limiter }` (see [Mic processing](#mic-processing))
+- `DeviceNames`: `{ helperAvailable, helperVersion, method, helperError, reapplyOnStart, nameMaxLength, lines: DeviceNameLine[] }`
 - `Channel`: `{ id, name, defaultName, kind: playback|microphone, routable, main: Fader|null, monitoring: Fader, streaming: Fader, effective: { monitoringDb, streamingDb }, virtualDevice }`
 - `Fader`: `{ volume, muted, gainDb }`
 - `Master`: `{ monitoring: MasterMix, streaming: MasterMix }`
@@ -414,7 +456,10 @@ Use `code` in your code. It is stable. Do not depend on `title` or `detail`, whi
 | `method_not_allowed` | 405 | The HTTP method is not supported on that path. |
 | `conflict` | 409 | The request is valid, but the current state does not allow it (for example, the cable is not mapped). |
 | `unsupported_media_type` | 415 | The body is not JSON. |
+| `rate_limited` | 429 | Too many device renames; wait a minute. |
+| `helper_failed` | 502 | The rename helper could not apply the change. |
 | `unavailable` | 503 | A Windows API failed (routing). |
+| `helper_unavailable` | 503 | The device-rename helper service is not installed or not running. |
 | `internal_error` | 500 | A bug. |
 
 ## Building a frontend
@@ -452,12 +497,13 @@ For UI development next to a running mixer, start a second instance with `--no-a
 
 ## Extension points
 
-These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets` and `micProcessing` were added this way, see [EQ](#eq), [Presets](#presets) and [Mic processing](#mic-processing)):
+These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets`, `micProcessing` and `deviceRename` were added this way, see [EQ](#eq), [Presets](#presets), [Mic processing](#mic-processing) and [Windows device names](#windows-device-names)):
 
 | capability | planned shape |
 |---|---|
-| `deviceRename` | A separate, explicit service. The mixer itself never renames Windows devices. |
 | `appIcons` | `AppSession.iconUrl`. |
+
+`deviceRename` exists (see [Windows device names](#windows-device-names)) but is `true` only while the optional helper service answers.
 
 ## Changing the contract
 

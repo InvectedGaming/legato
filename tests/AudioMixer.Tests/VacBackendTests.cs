@@ -132,4 +132,36 @@ public class VacBackendTests
         Assert.Equal("Line 4", map.Get(ChannelId.Game)!.Render!.DeviceDescription);
         Assert.Equal(ChannelId.Aux, map.ChannelForRenderId(map.Get(ChannelId.Aux)!.Render!.Id));
     }
+
+    [Fact]
+    public void Renamed_line_endpoints_map_by_their_wave_filter_path()
+    {
+        // As on a real VAC 4.71 install after the rename helper wrote "Game"/"Chat": the description no longer says
+        // "Line N", but the device path ends in \wave<N>_r_rt or \wave<N>_c_rt. Mic N / S/PDIF N share the capture filter.
+        var eps = new List<EndpointInfo>();
+        string P(int n, char side) => $"{{2}}.{VacPath[..^4]}wave{n}_{side}_rt";
+        for (var i = 1; i <= 6; i++)
+        {
+            var name = i switch { 1 => "Game", 2 => "Chat", _ => $"Line {i}" };
+            eps.Add(new($"{{0.0.0.00000000}}.{{{Guid.NewGuid()}}}", $"{name} (Virtual Audio Cable)", name, "Virtual Audio Cable", P(i, 'r'), EndpointFlow.Render, true));
+            eps.Add(new($"{{0.0.1.00000000}}.{{{Guid.NewGuid()}}}", $"{name} (Virtual Audio Cable)", name, "Virtual Audio Cable", P(i, 'c'), EndpointFlow.Capture, true));
+            eps.Add(new($"{{0.0.1.00000000}}.{{{Guid.NewGuid()}}}", $"Mic {i} (Virtual Audio Cable)", $"Mic {i}", "Virtual Audio Cable", P(i, 'c'), EndpointFlow.Capture, false));
+            eps.Add(new($"{{0.0.1.00000000}}.{{{Guid.NewGuid()}}}", $"S/PDIF {i} (Virtual Audio Cable)", $"S/PDIF {i}", "Virtual Audio Cable", P(i, 'c'), EndpointFlow.Capture, false));
+        }
+        var map = new VacBackend().Map(eps);
+        Assert.Empty(map.Problems);
+        Assert.Equal("Game", map.Get(ChannelId.Game)!.Render!.DeviceDescription);
+        Assert.Equal("Game", map.Get(ChannelId.Game)!.Capture!.DeviceDescription);
+        Assert.Equal("Chat", map.Get(ChannelId.Chat)!.Capture!.DeviceDescription);
+        Assert.True(map.Get(ChannelId.Chat)!.IsComplete);
+    }
+
+    [Fact]
+    public void Wave_path_fallback_needs_the_vac_driver_and_the_matching_side()
+    {
+        var notVac = new EndpointInfo("{0.0.0.00000000}.{x}", "Game (Other)", "Game", "Other", @"{2}.\?\root#media#0000#{x}\wave1_r_rt", EndpointFlow.Render, true);
+        Assert.Null(VacBackend.LineNumber(notVac));
+        var wrongSide = new EndpointInfo("{0.0.0.00000000}.{x}", "Game (Virtual Audio Cable)", "Game", "Virtual Audio Cable", $"{{2}}.{VacPath[..^4]}wave1_c_rt", EndpointFlow.Render, true);
+        Assert.Null(VacBackend.LineNumber(wrongSide));
+    }
 }

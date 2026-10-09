@@ -65,7 +65,8 @@ public static class OpenApiSetup
                 Type = "string",
                 Description = "Stable machine-readable error code.",
                 Enum = new[] { ProblemCodes.BadRequest, ProblemCodes.ValidationFailed, ProblemCodes.NotFound, ProblemCodes.MethodNotAllowed,
-                    ProblemCodes.Conflict, ProblemCodes.UnsupportedMediaType, ProblemCodes.Unauthorized, ProblemCodes.Forbidden, ProblemCodes.Unavailable, ProblemCodes.Internal }
+                    ProblemCodes.Conflict, ProblemCodes.UnsupportedMediaType, ProblemCodes.Unauthorized, ProblemCodes.Forbidden, ProblemCodes.Unavailable, ProblemCodes.Internal,
+                    ProblemCodes.HelperUnavailable, ProblemCodes.HelperFailed, ProblemCodes.RateLimited }
                     .Select(c => (IOpenApiAny)new OpenApiString(c)).ToList(),
             },
             ["errors"] = new()

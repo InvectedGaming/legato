@@ -57,6 +57,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/device-names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Windows names of the virtual cables and the rename helper status (pings the helper) */
+        get: operations["getDeviceNames"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change device-name settings (re-apply at start) */
+        patch: operations["updateDeviceNames"];
+        trace?: never;
+    };
+    "/api/v1/channels/{channelId}/rename-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rename the channel's cable in Windows (playback and recording endpoint), or restore the driver name. Needs the helper. */
+        post: operations["renameChannelDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/master/streaming/rename-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rename the streaming mix's cable in Windows, or restore the driver name. Needs the helper. */
+        post: operations["renameStreamingDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices": {
         parameters: {
             query?: never;
@@ -504,7 +556,7 @@ export interface components {
             presets: boolean;
             /** @description Mic processing chain: input gain, high-pass, AI noise suppression, gate, compressor, limiter (GET/PATCH /api/v1/channels/mic/processing). */
             micProcessing: boolean;
-            /** @description Renaming Windows devices (not implemented; the mixer never renames Windows devices). */
+            /** @description The virtual cables can be renamed in Windows: the optional helper service is installed and answering. See GET /api/v1/device-names. */
             deviceRename: boolean;
             /** @description App icons for sessions (not implemented yet). */
             appIcons: boolean;
@@ -513,7 +565,7 @@ export interface components {
         Channel: {
             /** @description Stable id. */
             id: components["schemas"]["ChannelId"];
-            /** @description User display name (never written to Windows). */
+            /** @description User display name. Written to Windows only by POST /channels/{channelId}/rename-device. */
             name: string;
             /** @description Name used when the display name is reset. */
             defaultName: string;
@@ -649,6 +701,72 @@ export interface components {
             /** @description True if the mixer uses this device. */
             selected: boolean;
         };
+        /** @description Windows names of one virtual cable line. */
+        DeviceNameLine: {
+            /**
+             * Format: int32
+             * @description Driver line number.
+             */
+            line: number;
+            /** @description What the line carries: a channel id (game, chat, media, aux, mic) or streaming. */
+            target: string;
+            /** @description Windows device description of the playback endpoint (shown as "name (Virtual Audio Cable)"), null if the endpoint is missing. */
+            playbackName: string | null;
+            /** @description Windows device description of the recording endpoint, null if missing. */
+            recordingName: string | null;
+            /** @description Name the mixer gave this line in Windows, null if it never renamed it. */
+            appliedName: string | null;
+            /** @description False when Windows shows something other than appliedName (for example after a driver update reset it). */
+            upToDate: boolean;
+        };
+        /** @description Renaming the virtual cables in Windows. Needs the optional helper service (scripts/install-helper.ps1). */
+        DeviceNames: {
+            /** @description True when the helper service answers. Same as capabilities.deviceRename. */
+            helperAvailable: boolean;
+            /** @description Helper version, null when unavailable. */
+            helperVersion: string | null;
+            /** @description How the helper renames ("propertyStore"), null when unavailable. */
+            method: string | null;
+            /** @description Why the helper is unavailable, null when available. */
+            helperError: string | null;
+            /** @description Re-apply the names at start when Windows shows something else. */
+            reapplyOnStart: boolean;
+            /**
+             * Format: int32
+             * @description Maximum Windows name length.
+             */
+            nameMaxLength: number;
+            /** @description Every mapped cable line. */
+            lines: components["schemas"]["DeviceNameLine"][];
+        };
+        /** @description Device-name settings (PATCH). */
+        DeviceNamesUpdate: {
+            /** @description Re-apply the names at start. */
+            reapplyOnStart?: boolean | null;
+        };
+        /** @description Rename (POST) the Windows endpoints of a line: playback and recording. */
+        DeviceRenameRequest: {
+            /** @description New Windows name, 1..32 characters after trimming (letters, digits, spaces, -_.,'&+!()[]#@~). Omit to use the channel's display name. */
+            name?: string | null;
+            /** @description True: put back the driver's original name ("Line N"); name must be omitted. */
+            restore?: boolean | null;
+        };
+        /** @description Result of a rename or restore. */
+        DeviceRenameResult: {
+            /**
+             * Format: int32
+             * @description Line number.
+             */
+            line: number;
+            /** @description Channel id or streaming. */
+            target: string;
+            /** @description Windows name of the line now. */
+            name: string;
+            /** @description Endpoints that changed (empty when they already had the name). */
+            endpoints: components["schemas"]["RenamedEndpoint"][];
+            /** @description Updated device-name state. */
+            deviceNames: components["schemas"]["DeviceNames"];
+        };
         /** @description Device selection (PUT). */
         DeviceSelection: {
             /** @description Device id from GET /api/v1/devices. */
@@ -678,6 +796,20 @@ export interface components {
              */
             version: number;
             data: components["schemas"]["Devices"];
+        };
+        /** @description Windows names of the virtual cables or the rename helper status changed. Replace deviceNames. (Renamed endpoints also update channel.virtualDevice via channel.updated / master.updated.) */
+        DevicesRenamedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "devices.renamed";
+            /**
+             * Format: int64
+             * @description State version after this event (previous + 1).
+             */
+            version: number;
+            data: components["schemas"]["DeviceNames"];
         };
         /** @description Total gain from a channel to each mix output, including mute, ChatMix, the mic main fader and the master fader. */
         EffectiveGain: {
@@ -1687,11 +1819,22 @@ export interface components {
              * @description Stable machine-readable error code.
              * @enum {string}
              */
-            code: "bad_request" | "validation_failed" | "not_found" | "method_not_allowed" | "conflict" | "unsupported_media_type" | "unauthorized" | "forbidden" | "unavailable" | "internal_error";
+            code: "bad_request" | "validation_failed" | "not_found" | "method_not_allowed" | "conflict" | "unsupported_media_type" | "unauthorized" | "forbidden" | "unavailable" | "internal_error" | "helper_unavailable" | "helper_failed" | "rate_limited";
             /** @description Only for code = validation_failed: field path (e.g. monitoring.volume) to messages. */
             errors?: {
                 [key: string]: string[];
             };
+        };
+        /** @description One Windows endpoint changed by a rename. */
+        RenamedEndpoint: {
+            /** @description Windows endpoint id. */
+            id: string;
+            /** @description Render = the cable's playback side, capture = its recording side. */
+            direction: components["schemas"]["StreamDirection"];
+            /** @description Device description before. */
+            previousName: string;
+            /** @description Device description after. */
+            name: string;
         };
         /** @description Route an app to a channel (PUT). */
         RouteUpdate: {
@@ -1699,7 +1842,7 @@ export interface components {
             channel: components["schemas"]["ChannelId"];
         };
         /** @description Any message sent on the /api/v1/events WebSocket. */
-        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MicProcessingUpdatedEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"];
+        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MicProcessingUpdatedEvent"] | components["schemas"]["DevicesRenamedEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"];
         /**
          * @description How an app's output is routed. Default = follows the Windows default; Channel = pinned to a mixer channel;
          *                 OtherDevice = pinned (in Windows) to a device that is not a mixer channel.
@@ -1813,6 +1956,8 @@ export interface components {
             presets: components["schemas"]["Preset"][];
             /** @description Mic processing chain (noise suppression, gate, compressor, ...). */
             micProcessing: components["schemas"]["MicProcessing"];
+            /** @description Windows names of the virtual cables and the rename helper status. */
+            deviceNames: components["schemas"]["DeviceNames"];
         };
         /** @enum {string} */
         StreamDirection: "capture" | "render";
@@ -2040,6 +2185,245 @@ export interface operations {
             };
             /** @description The API token is missing or wrong (code unauthorized). */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getDeviceNames: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceNames"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateDeviceNames: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceNamesUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceNames"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    renameChannelDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRenameResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    renameStreamingDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceRenameResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -34,6 +34,12 @@ public static class ProblemCodes
     public const string Forbidden = "forbidden";
     public const string Unavailable = "unavailable";
     public const string Internal = "internal_error";
+    /// <summary>The device-rename helper service is not installed or not running (503).</summary>
+    public const string HelperUnavailable = "helper_unavailable";
+    /// <summary>The device-rename helper failed to apply a change (502).</summary>
+    public const string HelperFailed = "helper_failed";
+    /// <summary>Too many requests (429).</summary>
+    public const string RateLimited = "rate_limited";
 }
 
 /// <summary>Collects field errors and throws one 400 validation problem.</summary>
@@ -81,6 +87,8 @@ public static class ProblemWriter
         [409] = "Conflict",
         [415] = "Unsupported Media Type",
         [500] = "Internal Server Error",
+        [429] = "Too Many Requests",
+        [502] = "Bad Gateway",
         [503] = "Service Unavailable",
     };
 
@@ -93,6 +101,7 @@ public static class ProblemWriter
         405 => ProblemCodes.MethodNotAllowed,
         409 => ProblemCodes.Conflict,
         415 => ProblemCodes.UnsupportedMediaType,
+        429 => ProblemCodes.RateLimited,
         503 => ProblemCodes.Unavailable,
         _ => status >= 500 ? ProblemCodes.Internal : ProblemCodes.BadRequest,
     };
@@ -148,6 +157,10 @@ public sealed class ProblemMiddleware
             // Body binding: malformed JSON, wrong types, unknown properties, wrong content type.
             var detail = ex.InnerException is JsonException je ? je.Message : ex.Message;
             await ProblemWriter.WriteAsync(ctx, ex.StatusCode, ProblemWriter.DefaultCode(ex.StatusCode), detail);
+        }
+        catch (Exception ex) when (DeviceRenameApi.TryMapProblem(ex, out var status, out var code))
+        {
+            await ProblemWriter.WriteAsync(ctx, status, code, ex.Message);
         }
         catch (KeyNotFoundException ex)
         {

@@ -29,6 +29,9 @@
       "$ref": "#/$defs/MicProcessingUpdatedEvent"
     },
     {
+      "$ref": "#/$defs/DevicesRenamedEvent"
+    },
+    {
       "$ref": "#/$defs/MetersEvent"
     },
     {
@@ -171,7 +174,7 @@
         },
         "deviceRename": {
           "type": "boolean",
-          "description": "Renaming Windows devices (not implemented; the mixer never renames Windows devices)."
+          "description": "The virtual cables can be renamed in Windows: the optional helper service is installed and answering. See GET /api/v1/device-names."
         },
         "appIcons": {
           "type": "boolean",
@@ -206,7 +209,7 @@
         },
         "name": {
           "type": "string",
-          "description": "User display name (never written to Windows)."
+          "description": "User display name. Written to Windows only by POST /channels/{channelId}/rename-device."
         },
         "defaultName": {
           "type": "string",
@@ -587,6 +590,190 @@
       "additionalProperties": false,
       "description": "A Windows audio device that the mixer can use (virtual-driver devices are never listed)."
     },
+    "DeviceNameLine": {
+      "required": [
+        "appliedName",
+        "line",
+        "playbackName",
+        "recordingName",
+        "target",
+        "upToDate"
+      ],
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "description": "Driver line number.",
+          "format": "int32"
+        },
+        "target": {
+          "type": "string",
+          "description": "What the line carries: a channel id (game, chat, media, aux, mic) or streaming."
+        },
+        "playbackName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Windows device description of the playback endpoint (shown as \u0022name (Virtual Audio Cable)\u0022), null if the endpoint is missing."
+        },
+        "recordingName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Windows device description of the recording endpoint, null if missing."
+        },
+        "appliedName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name the mixer gave this line in Windows, null if it never renamed it."
+        },
+        "upToDate": {
+          "type": "boolean",
+          "description": "False when Windows shows something other than appliedName (for example after a driver update reset it)."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Windows names of one virtual cable line."
+    },
+    "DeviceNames": {
+      "required": [
+        "helperAvailable",
+        "helperError",
+        "helperVersion",
+        "lines",
+        "method",
+        "nameMaxLength",
+        "reapplyOnStart"
+      ],
+      "type": "object",
+      "properties": {
+        "helperAvailable": {
+          "type": "boolean",
+          "description": "True when the helper service answers. Same as capabilities.deviceRename."
+        },
+        "helperVersion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Helper version, null when unavailable."
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How the helper renames (\u0022propertyStore\u0022), null when unavailable."
+        },
+        "helperError": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the helper is unavailable, null when available."
+        },
+        "reapplyOnStart": {
+          "type": "boolean",
+          "description": "Re-apply the names at start when Windows shows something else."
+        },
+        "nameMaxLength": {
+          "type": "integer",
+          "description": "Maximum Windows name length.",
+          "format": "int32"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeviceNameLine"
+          },
+          "description": "Every mapped cable line."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Renaming the virtual cables in Windows. Needs the optional helper service (scripts/install-helper.ps1)."
+    },
+    "DeviceNamesUpdate": {
+      "type": "object",
+      "properties": {
+        "reapplyOnStart": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Re-apply the names at start."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Device-name settings (PATCH)."
+    },
+    "DeviceRenameRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "maxLength": 32,
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New Windows name, 1..32 characters after trimming (letters, digits, spaces, -_.,\u0027\u0026\u002B!()[]#@~). Omit to use the channel\u0027s display name."
+        },
+        "restore": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True: put back the driver\u0027s original name (\u0022Line N\u0022); name must be omitted."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Rename (POST) the Windows endpoints of a line: playback and recording."
+    },
+    "DeviceRenameResult": {
+      "required": [
+        "deviceNames",
+        "endpoints",
+        "line",
+        "name",
+        "target"
+      ],
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": "integer",
+          "description": "Line number.",
+          "format": "int32"
+        },
+        "target": {
+          "type": "string",
+          "description": "Channel id or streaming."
+        },
+        "name": {
+          "type": "string",
+          "description": "Windows name of the line now."
+        },
+        "endpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RenamedEndpoint"
+          },
+          "description": "Endpoints that changed (empty when they already had the name)."
+        },
+        "deviceNames": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeviceNames"
+            }
+          ],
+          "description": "Updated device-name state."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Result of a rename or restore."
+    },
     "DeviceSelection": {
       "required": [
         "id"
@@ -668,6 +855,32 @@
       },
       "additionalProperties": false,
       "description": "Device list or selection changed. Replace devices."
+    },
+    "DevicesRenamedEvent": {
+      "required": [
+        "data",
+        "type",
+        "version"
+      ],
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "devices.renamed"
+          ],
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "description": "State version after this event (previous \u002B 1).",
+          "format": "int64"
+        },
+        "data": {
+          "$ref": "#/$defs/DeviceNames"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Windows names of the virtual cables or the rename helper status changed. Replace deviceNames. (Renamed endpoints also update channel.virtualDevice via channel.updated / master.updated.)"
     },
     "EffectiveGain": {
       "required": [
@@ -3113,7 +3326,10 @@
             "unauthorized",
             "forbidden",
             "unavailable",
-            "internal_error"
+            "internal_error",
+            "helper_unavailable",
+            "helper_failed",
+            "rate_limited"
           ],
           "type": "string",
           "description": "Stable machine-readable error code."
@@ -3130,6 +3346,39 @@
         }
       },
       "description": "RFC 7807 problem details (application/problem\u002Bjson)."
+    },
+    "RenamedEndpoint": {
+      "required": [
+        "direction",
+        "id",
+        "name",
+        "previousName"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Windows endpoint id."
+        },
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/StreamDirection"
+            }
+          ],
+          "description": "Render = the cable\u0027s playback side, capture = its recording side."
+        },
+        "previousName": {
+          "type": "string",
+          "description": "Device description before."
+        },
+        "name": {
+          "type": "string",
+          "description": "Device description after."
+        }
+      },
+      "additionalProperties": false,
+      "description": "One Windows endpoint changed by a rename."
     },
     "RouteUpdate": {
       "required": [
@@ -3174,6 +3423,9 @@
         },
         {
           "$ref": "#/$defs/MicProcessingUpdatedEvent"
+        },
+        {
+          "$ref": "#/$defs/DevicesRenamedEvent"
         },
         {
           "$ref": "#/$defs/MetersEvent"
@@ -3402,6 +3654,7 @@
       "required": [
         "channels",
         "chatMix",
+        "deviceNames",
         "devices",
         "engine",
         "eq",
@@ -3485,6 +3738,14 @@
             }
           ],
           "description": "Mic processing chain (noise suppression, gate, compressor, ...)."
+        },
+        "deviceNames": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeviceNames"
+            }
+          ],
+          "description": "Windows names of the virtual cables and the rename helper status."
         }
       },
       "additionalProperties": false,

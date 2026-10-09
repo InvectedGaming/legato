@@ -63,6 +63,20 @@
     </section>
 
     <section class="panel">
+      <div class="panel-head">
+        <h2>Windows device names</h2>
+        <span id="helper-status" class="pill bad">helper: checking</span>
+        <button id="helper-check">Check helper</button>
+        <label class="small"><input type="checkbox" id="reapply"> Re-apply at start</label>
+      </div>
+      <p class="muted small">Renames the cables in Windows (Sound settings, Discord, OBS) to the channel names. Needs the helper service: scripts\install-helper.ps1 (runs as SYSTEM).</p>
+      <table id="device-names">
+        <thead><tr><th>Line</th><th>Channel</th><th>Windows playback / recording</th><th>Applied</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
       <h2>EQ / presets</h2>
       <p class="muted small">Per channel, applied before the monitoring/streaming split (both mixes hear it).</p>
       <div id="eq"></div>
