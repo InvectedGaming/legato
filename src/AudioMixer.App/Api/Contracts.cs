@@ -1,0 +1,282 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+
+namespace AudioMixer.App.Api;
+
+// The v1 wire contract. These types are the only shapes that cross the HTTP/WebSocket boundary; engine types never do.
+// Response types: every property is always present (null where documented). Request types implement IApiRequest:
+// omitted or null properties mean "leave unchanged" unless marked [Required].
+// Compatibility: new optional request properties and new response properties/enum values/event types may be added within v1.
+// Clients must ignore unknown response properties and unknown event types.
+
+/// <summary>Marker for request bodies (the OpenAPI filter does not force their properties to be required).</summary>
+public interface IApiRequest;
+
+/// <summary>Stable channel id. Game, Chat, Media and Aux carry app audio; Mic is the processed microphone.</summary>
+public enum ApiChannelId
+{
+    Game,
+    Chat,
+    Media,
+    Aux,
+    Mic,
+}
+
+/// <summary>The two output mixes. Monitoring goes to your headphones; Streaming goes to the stream cable (OBS).</summary>
+public enum MixId
+{
+    Monitoring,
+    Streaming,
+}
+
+/// <summary>Playback = apps play into the channel. Microphone = a real mic captured by the mixer.</summary>
+public enum ChannelKind
+{
+    Playback,
+    Microphone,
+}
+
+/// <summary>How an app's output is routed. Default = follows the Windows default; Channel = pinned to a mixer channel;
+/// OtherDevice = pinned (in Windows) to a device that is not a mixer channel.</summary>
+public enum SessionRoute
+{
+    Default,
+    Channel,
+    OtherDevice,
+}
+
+public enum HealthStatus
+{
+    /// <summary>Everything wanted is running and mapped.</summary>
+    Ok,
+    /// <summary>Audio flows but something is missing or failing (see problems).</summary>
+    Degraded,
+    /// <summary>No output stream is running.</summary>
+    Down,
+}
+
+public enum StreamDirection
+{
+    Capture,
+    Render,
+}
+
+public enum StreamState
+{
+    Stopped,
+    Starting,
+    Running,
+    Failed,
+}
+
+/// <summary>One fader.</summary>
+/// <param name="Volume">Fader position, 0..100 (percent of travel). Square-law taper: 100 = 0 dB, 50 = -12 dB, 0 = silence.</param>
+/// <param name="Muted">Mute state. Independent of the volume.</param>
+/// <param name="GainDb">The fader's gain in dB at this position, ignoring mute; null = silence (-infinity). Display only.</param>
+public sealed record Fader(double Volume, bool Muted, double? GainDb);
+
+/// <summary>Total gain from a channel to each mix output, including mute, ChatMix, the mic main fader and the master fader.</summary>
+/// <param name="MonitoringDb">dB into the monitoring output; null = silent.</param>
+/// <param name="StreamingDb">dB into the streaming output; null = silent.</param>
+public sealed record EffectiveGain(double? MonitoringDb, double? StreamingDb);
+
+/// <summary>The virtual cable (driver line) behind a channel or mix.</summary>
+/// <param name="Line">Driver line number (VAC "Line N"), or null if the backend has no line for it.</param>
+/// <param name="PlaybackEndpoint">Windows name of the cable's playback side, or null if not found.</param>
+/// <param name="RecordingEndpoint">Windows name of the cable's recording side, or null if not found.</param>
+/// <param name="AppEndpoint">The Windows device other apps should select for this channel (playback side for app channels, recording side for Mic and Streaming).</param>
+/// <param name="Mapped">True if the endpoints the mixer needs are present and active.</param>
+public sealed record VirtualDevice(int? Line, string? PlaybackEndpoint, string? RecordingEndpoint, string? AppEndpoint, bool Mapped);
+
+/// <summary>An input channel strip.</summary>
+/// <param name="Id">Stable id.</param>
+/// <param name="Name">User display name (never written to Windows).</param>
+/// <param name="DefaultName">Name used when the display name is reset.</param>
+/// <param name="Kind">Playback (apps play into it) or Microphone.</param>
+/// <param name="Routable">True if apps can be routed to this channel.</param>
+/// <param name="Main">Channel level before the mixes. Only the mic has one: it sets what the virtual mic sends, and muting it mutes the mic everywhere. Null for other channels.</param>
+/// <param name="Monitoring">Fader into the monitoring mix (for the mic: sidetone).</param>
+/// <param name="Streaming">Fader into the streaming mix.</param>
+/// <param name="Effective">Resulting total gain into each mix.</param>
+/// <param name="VirtualDevice">The cable behind the channel.</param>
+public sealed record Channel(
+    ApiChannelId Id, string Name, string DefaultName, ChannelKind Kind, bool Routable,
+    Fader? Main, Fader Monitoring, Fader Streaming, EffectiveGain Effective, VirtualDevice VirtualDevice);
+
+/// <summary>A Windows audio device that the mixer can use (virtual-driver devices are never listed).</summary>
+/// <param name="Id">Windows endpoint id. Stable while the device exists.</param>
+/// <param name="Name">Windows friendly name.</param>
+/// <param name="IsWindowsDefault">True if this is the Windows default device for its direction.</param>
+/// <param name="Selected">True if the mixer uses this device.</param>
+public sealed record Device(string Id, string Name, bool IsWindowsDefault, bool Selected);
+
+/// <summary>Master section of one mix.</summary>
+/// <param name="Id">Mix id.</param>
+/// <param name="Name">Display name.</param>
+/// <param name="DefaultName">Name used when the display name is reset.</param>
+/// <param name="Renameable">True if the name can be changed (Streaming only).</param>
+/// <param name="Fader">Master fader of the mix.</param>
+/// <param name="OutputDevice">Monitoring: the selected headphones/speakers. Null for Streaming, or when no device exists.</param>
+/// <param name="VirtualDevice">Streaming: the cable the mix is played to. Null for Monitoring.</param>
+public sealed record MasterMix(MixId Id, string Name, string DefaultName, bool Renameable, Fader Fader, Device? OutputDevice, VirtualDevice? VirtualDevice);
+
+/// <summary>Both master sections.</summary>
+public sealed record Master(MasterMix Monitoring, MasterMix Streaming);
+
+/// <summary>ChatMix: Game/Chat balance of the monitoring mix (streaming is not affected).</summary>
+/// <param name="Balance">-1 = full Game, 0 = both at 100%, +1 = full Chat.</param>
+/// <param name="GameLevel">Resulting Game level in the monitoring mix, 0..100 %.</param>
+/// <param name="ChatLevel">Resulting Chat level in the monitoring mix, 0..100 %.</param>
+public sealed record ChatMix(double Balance, double GameLevel, double ChatLevel);
+
+/// <summary>Real devices available to the mixer.</summary>
+/// <param name="Outputs">Monitoring output candidates (render), sorted by name.</param>
+/// <param name="Inputs">Microphone candidates (capture), sorted by name.</param>
+/// <param name="SelectedOutputId">Device the monitoring mix plays to, or null.</param>
+/// <param name="SelectedInputId">Device the Mic channel captures, or null.</param>
+public sealed record Devices(IReadOnlyList<Device> Outputs, IReadOnlyList<Device> Inputs, string? SelectedOutputId, string? SelectedInputId);
+
+/// <summary>A device an app currently has an audio session on.</summary>
+/// <param name="Name">Channel display name if the device is a mixer channel, else the Windows device name.</param>
+/// <param name="Channel">The channel, if the device is a mixer channel.</param>
+public sealed record PlayingOn(string Name, ApiChannelId? Channel);
+
+/// <summary>An app with audio sessions.</summary>
+/// <param name="Pid">Process id. Use it to address the session.</param>
+/// <param name="ProcessName">Executable name without .exe.</param>
+/// <param name="DisplayName">Session display name (falls back to the process name).</param>
+/// <param name="Active">True while the app is playing.</param>
+/// <param name="Route">How the app is routed.</param>
+/// <param name="Channel">The channel the app is routed to, when Route = channel.</param>
+/// <param name="PinnedDevice">Device name the app is pinned to, when Route = otherDevice.</param>
+/// <param name="PlayingOn">Where the app's sessions currently are (may lag behind the route until the app restarts playback).</param>
+public sealed record AppSession(uint Pid, string ProcessName, string DisplayName, bool Active, SessionRoute Route,
+    ApiChannelId? Channel, string? PinnedDevice, IReadOnlyList<PlayingOn> PlayingOn);
+
+/// <summary>One engine audio stream.</summary>
+/// <param name="Id">Stable stream id, e.g. captureGame, outputMonitor.</param>
+/// <param name="Direction">Capture (into the mixer) or render (out of it).</param>
+/// <param name="Target">What the stream carries: a channel id (game..mic), monitoring, streaming or micOut.</param>
+/// <param name="State">Stream state.</param>
+/// <param name="DeviceId">Windows endpoint id, if any.</param>
+/// <param name="DeviceName">Windows device name, if open.</param>
+/// <param name="Error">Last error, if any.</param>
+/// <param name="SampleRate">Device sample rate in Hz, or null when not open.</param>
+/// <param name="Underruns">Resampler underrun events (render streams).</param>
+/// <param name="DroppedFrames">Frames dropped to keep latency bounded (render streams).</param>
+/// <param name="DriftPpm">Largest clock-drift correction in parts per million (render streams), else null.</param>
+public sealed record EngineStream(string Id, StreamDirection Direction, string Target, StreamState State, string? DeviceId,
+    string? DeviceName, string? Error, int? SampleRate, long Underruns, long DroppedFrames, int? DriftPpm);
+
+/// <summary>Engine status.</summary>
+/// <param name="Backend">Virtual driver backend name.</param>
+/// <param name="Status">Overall health.</param>
+/// <param name="Problems">Human-readable problems (mapping and stream errors).</param>
+/// <param name="Streams">All engine streams.</param>
+public sealed record EngineStatus(string Backend, HealthStatus Status, IReadOnlyList<string> Problems, IReadOnlyList<EngineStream> Streams);
+
+/// <summary>Liveness/health summary.</summary>
+/// <param name="Status">Overall health.</param>
+/// <param name="Version">Current state version.</param>
+/// <param name="Backend">Virtual driver backend name.</param>
+/// <param name="Problems">Human-readable problems.</param>
+/// <param name="StreamsRunning">Number of running engine streams.</param>
+/// <param name="StreamsFailed">Number of failed engine streams.</param>
+/// <param name="UptimeSeconds">Seconds since the API started.</param>
+public sealed record Health(HealthStatus Status, long Version, string Backend, IReadOnlyList<string> Problems, int StreamsRunning,
+    int StreamsFailed, long UptimeSeconds);
+
+/// <summary>Full mixer state. Same data the WebSocket "snapshot" event carries.</summary>
+/// <param name="Version">Monotonic state version. Each delta event increments it by exactly 1.</param>
+/// <param name="Channels">Input channels in display order: game, chat, media, aux, mic.</param>
+/// <param name="Master">Master sections.</param>
+/// <param name="ChatMix">ChatMix.</param>
+/// <param name="Devices">Real devices.</param>
+/// <param name="Sessions">Apps with audio sessions.</param>
+/// <param name="Engine">Engine status.</param>
+public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master Master, ChatMix ChatMix, Devices Devices,
+    IReadOnlyList<AppSession> Sessions, EngineStatus Engine);
+
+/// <summary>Feature flags. A UI should hide features whose flag is false. Flags only ever turn on within v1.</summary>
+/// <param name="Channels">Channel faders and mutes.</param>
+/// <param name="ChannelRename">Channel and streaming-mix display names can be changed.</param>
+/// <param name="ChatMix">ChatMix balance.</param>
+/// <param name="DeviceSelection">Monitoring output and mic input can be chosen.</param>
+/// <param name="AppRouting">Apps can be routed to channels.</param>
+/// <param name="Meters">Level meters on the event stream.</param>
+/// <param name="SettingsBackup">Settings document can be exported and restored.</param>
+/// <param name="Eq">Per-channel EQ (not implemented yet).</param>
+/// <param name="Presets">Saved presets (not implemented yet).</param>
+/// <param name="MicProcessing">Noise suppression, gate, compressor (not implemented yet).</param>
+/// <param name="DeviceRename">Renaming Windows devices (not implemented; the mixer never renames Windows devices).</param>
+/// <param name="AppIcons">App icons for sessions (not implemented yet).</param>
+public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMix, bool DeviceSelection, bool AppRouting, bool Meters,
+    bool SettingsBackup, bool Eq, bool Presets, bool MicProcessing, bool DeviceRename, bool AppIcons);
+
+/// <summary>Value ranges and id sets, so a UI never hardcodes them.</summary>
+/// <param name="VolumeMin">Lowest fader volume.</param>
+/// <param name="VolumeMax">Highest fader volume.</param>
+/// <param name="NameMaxLength">Maximum display name length (after trimming).</param>
+/// <param name="ChatMixMin">Lowest ChatMix balance.</param>
+/// <param name="ChatMixMax">Highest ChatMix balance.</param>
+/// <param name="MeterRateHz">Maximum meter event rate.</param>
+/// <param name="MeterFloorDb">dBFS at meter level 0 (level 1 = 0 dBFS, linear in dB between).</param>
+/// <param name="ChannelIds">All channel ids, in display order.</param>
+/// <param name="RoutableChannelIds">Channel ids apps can be routed to.</param>
+/// <param name="MixIds">Mix ids.</param>
+public sealed record Limits(double VolumeMin, double VolumeMax, int NameMaxLength, double ChatMixMin, double ChatMixMax, int MeterRateHz,
+    double MeterFloorDb, IReadOnlyList<ApiChannelId> ChannelIds, IReadOnlyList<ApiChannelId> RoutableChannelIds, IReadOnlyList<MixId> MixIds);
+
+/// <summary>API and app version plus capabilities.</summary>
+/// <param name="Api">Contract version (semver). The major part matches the /api/vN prefix.</param>
+/// <param name="App">Application build version.</param>
+/// <param name="Capabilities">Feature flags.</param>
+/// <param name="Limits">Ranges and ids.</param>
+public sealed record VersionInfo(string Api, string App, Capabilities Capabilities, Limits Limits);
+
+/// <summary>Level meters, 0..1 on a dB scale (see limits.meterFloorDb). Channel values are pre-fader input levels; mix values are post-fader output levels.</summary>
+public sealed record Meters(double Game, double Chat, double Media, double Aux, double Mic, double MicOut, double Monitoring, double Streaming);
+
+/// <summary>The persisted settings document.</summary>
+/// <param name="Path">Settings file path.</param>
+/// <param name="Document">The full settings document. Treat it as opaque: its shape is not part of the v1 contract. PUT it back to restore.</param>
+public sealed record SettingsInfo(string Path, JsonElement Document);
+
+// ---------- requests ----------
+
+/// <summary>Partial fader update.</summary>
+/// <param name="Volume">New volume (limits.volumeMin..volumeMax). Omit to keep.</param>
+/// <param name="Muted">New mute state. Omit to keep.</param>
+public sealed record FaderUpdate([property: Range(0, 100)] double? Volume, bool? Muted) : IApiRequest;
+
+/// <summary>Partial channel update (PATCH). Omitted properties are unchanged; all changes apply atomically.</summary>
+/// <param name="Name">New display name; "" resets it to the default name. Max limits.nameMaxLength characters after trimming.</param>
+/// <param name="Main">Main fader (mic only; 400 for other channels).</param>
+/// <param name="Monitoring">Monitoring-mix fader.</param>
+/// <param name="Streaming">Streaming-mix fader.</param>
+public sealed record ChannelUpdate([property: MaxLength(40)] string? Name, FaderUpdate? Main, FaderUpdate? Monitoring, FaderUpdate? Streaming) : IApiRequest;
+
+/// <summary>Partial update of one master section.</summary>
+/// <param name="Name">New display name (streaming only); "" resets it.</param>
+/// <param name="Volume">Master volume.</param>
+/// <param name="Muted">Master mute.</param>
+public sealed record MasterMixUpdate([property: MaxLength(40)] string? Name, [property: Range(0, 100)] double? Volume, bool? Muted) : IApiRequest;
+
+/// <summary>Partial master update (PATCH).</summary>
+public sealed record MasterUpdate(MasterMixUpdate? Monitoring, MasterMixUpdate? Streaming) : IApiRequest;
+
+/// <summary>New ChatMix balance (PUT).</summary>
+/// <param name="Balance">-1 (full Game) .. +1 (full Chat).</param>
+public sealed record ChatMixUpdate([property: Required, Range(-1, 1)] double? Balance) : IApiRequest;
+
+/// <summary>Device selection (PUT).</summary>
+/// <param name="Id">Device id from GET /api/v1/devices.</param>
+public sealed record DeviceSelection([property: Required] string? Id) : IApiRequest;
+
+/// <summary>Route an app to a channel (PUT).</summary>
+/// <param name="Channel">A routable channel id (limits.routableChannelIds).</param>
+public sealed record RouteUpdate([property: Required] ApiChannelId? Channel) : IApiRequest;
+
+/// <summary>Settings restore (PUT).</summary>
+/// <param name="Document">A document previously returned by GET /api/v1/settings. It is normalized: missing values get defaults, out-of-range values are clamped.</param>
+public sealed record SettingsRestore([property: Required] JsonElement? Document) : IApiRequest;

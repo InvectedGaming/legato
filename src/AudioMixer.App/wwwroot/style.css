@@ -29,7 +29,8 @@ main { padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
 .strip { background: var(--panel); border-radius: 8px; padding: 12px; min-width: 170px; display: flex; flex-direction: column; gap: 8px; }
 .strip.master { min-width: 230px; border: 1px solid #333844; }
 .strip .name { font-weight: 600; font-size: 15px; cursor: text; }
-.strip .name input { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid #444; border-radius: 4px; padding: 2px 4px; font: inherit; }
+.name input { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid #444; border-radius: 4px; padding: 2px 4px; font: inherit; }
+.strip .sub .name { display: inline; font-size: inherit; font-weight: 600; }
 .strip .sub { font-size: 11px; color: var(--muted); min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip .warn { color: var(--bad); font-size: 11px; }
 .faders { display: flex; gap: 14px; justify-content: center; align-items: flex-end; }
@@ -62,5 +63,5 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #2a2e36; }
 th { color: var(--muted); font-weight: 500; }
 td.err { color: var(--bad); }
-.state-Running { color: var(--ok); }
-.state-Failed { color: var(--bad); }
+.state-running { color: var(--ok); }
+.state-failed { color: var(--bad); }

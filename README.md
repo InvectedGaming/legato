@@ -3,8 +3,12 @@
 A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) lines as virtual devices. Working title.
 
 - **Engine** (`src/AudioMixer.Engine`): WASAPI shared-mode, event-driven capture and render, float32 mixing, drift-compensated resampling, device mapping, per-app routing, settings.
-- **App** (`src/AudioMixer.App`): a thin host. It serves a local web UI on `127.0.0.1` only. The UI is throwaway.
-- **Tests** (`tests/AudioMixer.Tests`): xUnit tests for gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip, DSP, and routing against a fake policy store.
+- **App** (`src/AudioMixer.App`): the host. It serves the versioned **v1 API** (REST + WebSocket) and a throwaway test UI, on `127.0.0.1` only. Any frontend can use the API without backend changes. See [docs/API.md](docs/API.md).
+- **Contract** (`api/`): `openapi.json` (OpenAPI 3) and `events.schema.json` (WebSocket messages). Both are generated from the code. Tests fail if the committed copies differ from the generated ones.
+- **TypeScript client** (`clients/ts`): types generated from the spec, plus a typed WebSocket wrapper.
+- **Tests** (`tests/AudioMixer.Tests`): xUnit tests:
+  - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip, DSP, and routing against a fake policy store;
+  - API contract: every endpoint, the validation errors, the WebSocket events checked against the schema, and spec drift. These tests use a fake engine, fake devices and a fake routing store.
 
 ## Run
 
@@ -17,14 +21,34 @@ dotnet run --project src/AudioMixer.App
 
 The app opens http://127.0.0.1:47800/ in your browser. Press Ctrl+C to stop it.
 
-Options:
-- `--port N` sets the port.
-- `--settings path.json` uses another settings file.
-- `--no-browser` does not open the browser.
+Options (command line, environment variable, or the `AudioMixer` section in `appsettings.json`):
+
+| Command line | Environment | Effect |
+|---|---|---|
+| `--port N` | `AUDIOMIXER_PORT` | Port (default 47800). The server always listens on 127.0.0.1 only. |
+| `--settings path.json` | `AUDIOMIXER_SETTINGS` | Use another settings file. |
+| `--no-browser` | `AUDIOMIXER_NO_BROWSER=1` | Do not open the browser. |
+| `--no-audio` | `AUDIOMIXER_NO_AUDIO=1` | Open no audio streams. Devices and sessions are still read. Use this for UI work next to a running mixer. |
 
 Settings are saved in `%APPDATA%\audiomixer\settings.json`.
 
-Run the tests with `dotnet test`.
+To run a second instance next to a running mixer, without touching its audio or settings:
+
+```
+dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser --settings $env:TEMP\audiomixer-dev.json
+```
+
+Run the tests with `dotnet test`. If the app is running, its DLLs in `bin` are locked. Build into another folder with `dotnet test --artifacts-path $env:TEMP\audiomixer-build`.
+
+## API
+
+The full guide is [docs/API.md](docs/API.md). It covers the concepts, every endpoint and event, errors, and how to build a frontend.
+
+- REST under `/api/v1`, for example `GET /api/v1/state` and `PATCH /api/v1/channels/game`. Errors are RFC 7807 `application/problem+json`.
+- WebSocket `/api/v1/events`: one snapshot when you connect, then typed delta events with a version number that only goes up, and level meters at 25 Hz.
+- `GET /api/v1/version` lists capability flags, so a UI can detect features such as EQ when they are added.
+- Spec: `GET /api/v1/openapi.json` (committed copy: `api/openapi.json`). Events: `api/events.schema.json`.
+- After a contract change, run `powershell -ExecutionPolicy Bypass -File scripts\regen-api.ps1`.
 
 ## Channels
 
@@ -41,7 +65,7 @@ The mixer finds VAC endpoints by their properties, not by fixed GUIDs:
 - the device path contains the VAC product GUID, or the interface name is "Virtual Audio Cable";
 - the line number comes from the device description "Line N".
 
-Renaming a device in Windows does not break the mapping. Channel names (Game, Chat, ...) are stored in the app settings; double-click a name in the UI to change it. The app never renames Windows devices.
+Renaming a device in Windows does not break the mapping. Channel names (Game, Chat, ...) are stored in the app settings. To change a name, double-click it in the UI, or use `PATCH /api/v1/channels/{id}` with a `name`. The app never renames Windows devices.
 
 The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can replace it.
 
@@ -82,7 +106,7 @@ Notes:
 
 ## Not done yet
 
-- EQ and presets (placeholder only)
+- EQ and presets. The capability flags are `false`, and docs/API.md describes the planned endpoints.
 - App icons
 - Latency: all streams are shared mode, about 40-60 ms end to end. Exclusive mode and `IAudioClient3` are not used.
 - No microphone processing, such as noise suppression, a gate, or a compressor.

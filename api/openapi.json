@@ -1,0 +1,2311 @@
+{
+  "openapi": "3.0.1",
+  "info": {
+    "title": "audiomixer API",
+    "description": "Local control API for the audiomixer engine. Bound to 127.0.0.1 only. Real-time updates: WebSocket at /api/v1/events (see docs/API.md and api/events.schema.json).",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/channels": {
+      "get": {
+        "tags": [
+          "Channels"
+        ],
+        "summary": "All input channels",
+        "operationId": "listChannels",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Channel"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/{channelId}": {
+      "get": {
+        "tags": [
+          "Channels"
+        ],
+        "summary": "One input channel",
+        "operationId": "getChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "description": "Channel id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Partially update a channel (name, faders)",
+        "operationId": "updateChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "description": "Channel id.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ChannelUpdate"
+                  }
+                ],
+                "description": "Partial channel update (PATCH). Omitted properties are unchanged; all changes apply atomically."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chatmix": {
+      "get": {
+        "tags": [
+          "ChatMix"
+        ],
+        "summary": "ChatMix balance",
+        "operationId": "getChatMix",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMix"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ChatMix"
+        ],
+        "summary": "Set the ChatMix balance",
+        "operationId": "setChatMix",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ChatMixUpdate"
+                  }
+                ],
+                "description": "New ChatMix balance (PUT)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMix"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Real output/input devices and the selection",
+        "operationId": "getDevices",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/output": {
+      "put": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Select the monitoring output device",
+        "operationId": "selectOutputDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DeviceSelection"
+                  }
+                ],
+                "description": "Device selection (PUT)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/input": {
+      "put": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Select the microphone",
+        "operationId": "selectInputDevice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DeviceSelection"
+                  }
+                ],
+                "description": "Device selection (PUT)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/refresh": {
+      "post": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "Re-enumerate Windows devices now",
+        "operationId": "refreshDevices",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/engine": {
+      "get": {
+        "tags": [
+          "Engine"
+        ],
+        "summary": "Engine and stream status",
+        "operationId": "getEngine",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/master": {
+      "get": {
+        "tags": [
+          "Master"
+        ],
+        "summary": "Master sections of both mixes",
+        "operationId": "getMaster",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Master"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Master"
+        ],
+        "summary": "Partially update master faders / streaming mix name",
+        "operationId": "updateMaster",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/MasterUpdate"
+                  }
+                ],
+                "description": "Partial master update (PATCH)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Master"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/version": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "summary": "API version, capabilities and limits",
+        "operationId": "getVersion",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Meta"
+        ],
+        "summary": "Health summary (always 200; check status)",
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Apps with audio sessions (re-enumerated on each call)",
+        "operationId": "listSessions",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppSession"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{pid}": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "One app session",
+        "operationId": "getSession",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "description": "Process id of the app (from GET /api/v1/sessions).",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSession"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/{pid}/route": {
+      "put": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Route an app to a channel (persists in Windows per app)",
+        "operationId": "routeSession",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "description": "Process id of the app (from GET /api/v1/sessions).",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/RouteUpdate"
+                  }
+                ],
+                "description": "Route an app to a channel (PUT)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Put an app back on the Windows default output",
+        "operationId": "resetSessionRoute",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "description": "Process id of the app (from GET /api/v1/sessions).",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSession"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/reset-routes": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Clear EVERY per-app output device in Windows (including ones set outside the mixer)",
+        "operationId": "resetAllSessionRoutes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppSession"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Export the settings document",
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsInfo"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Replace all settings with a previously exported document",
+        "operationId": "restoreSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/SettingsRestore"
+                  }
+                ],
+                "description": "Settings restore (PUT)."
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/state": {
+      "get": {
+        "tags": [
+          "State"
+        ],
+        "summary": "Full state snapshot",
+        "operationId": "getState",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AppSession": {
+        "required": [
+          "active",
+          "channel",
+          "displayName",
+          "pid",
+          "pinnedDevice",
+          "playingOn",
+          "processName",
+          "route"
+        ],
+        "type": "object",
+        "properties": {
+          "pid": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer",
+            "description": "Process id. Use it to address the session.",
+            "format": "int64"
+          },
+          "processName": {
+            "type": "string",
+            "description": "Executable name without .exe."
+          },
+          "displayName": {
+            "type": "string",
+            "description": "Session display name (falls back to the process name)."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "True while the app is playing."
+          },
+          "route": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SessionRoute"
+              }
+            ],
+            "description": "How the app is routed."
+          },
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "The channel the app is routed to, when Route = channel.",
+            "nullable": true
+          },
+          "pinnedDevice": {
+            "type": "string",
+            "description": "Device name the app is pinned to, when Route = otherDevice.",
+            "nullable": true
+          },
+          "playingOn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlayingOn"
+            },
+            "description": "Where the app\u0027s sessions currently are (may lag behind the route until the app restarts playback)."
+          }
+        },
+        "additionalProperties": false,
+        "description": "An app with audio sessions."
+      },
+      "Capabilities": {
+        "required": [
+          "appIcons",
+          "appRouting",
+          "channelRename",
+          "channels",
+          "chatMix",
+          "deviceRename",
+          "deviceSelection",
+          "eq",
+          "meters",
+          "micProcessing",
+          "presets",
+          "settingsBackup"
+        ],
+        "type": "object",
+        "properties": {
+          "channels": {
+            "type": "boolean",
+            "description": "Channel faders and mutes."
+          },
+          "channelRename": {
+            "type": "boolean",
+            "description": "Channel and streaming-mix display names can be changed."
+          },
+          "chatMix": {
+            "type": "boolean",
+            "description": "ChatMix balance."
+          },
+          "deviceSelection": {
+            "type": "boolean",
+            "description": "Monitoring output and mic input can be chosen."
+          },
+          "appRouting": {
+            "type": "boolean",
+            "description": "Apps can be routed to channels."
+          },
+          "meters": {
+            "type": "boolean",
+            "description": "Level meters on the event stream."
+          },
+          "settingsBackup": {
+            "type": "boolean",
+            "description": "Settings document can be exported and restored."
+          },
+          "eq": {
+            "type": "boolean",
+            "description": "Per-channel EQ (not implemented yet)."
+          },
+          "presets": {
+            "type": "boolean",
+            "description": "Saved presets (not implemented yet)."
+          },
+          "micProcessing": {
+            "type": "boolean",
+            "description": "Noise suppression, gate, compressor (not implemented yet)."
+          },
+          "deviceRename": {
+            "type": "boolean",
+            "description": "Renaming Windows devices (not implemented; the mixer never renames Windows devices)."
+          },
+          "appIcons": {
+            "type": "boolean",
+            "description": "App icons for sessions (not implemented yet)."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Feature flags. A UI should hide features whose flag is false. Flags only ever turn on within v1."
+      },
+      "Channel": {
+        "required": [
+          "defaultName",
+          "effective",
+          "id",
+          "kind",
+          "main",
+          "monitoring",
+          "name",
+          "routable",
+          "streaming",
+          "virtualDevice"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "Stable id."
+          },
+          "name": {
+            "type": "string",
+            "description": "User display name (never written to Windows)."
+          },
+          "defaultName": {
+            "type": "string",
+            "description": "Name used when the display name is reset."
+          },
+          "kind": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelKind"
+              }
+            ],
+            "description": "Playback (apps play into it) or Microphone."
+          },
+          "routable": {
+            "type": "boolean",
+            "description": "True if apps can be routed to this channel."
+          },
+          "main": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Fader"
+              }
+            ],
+            "description": "Channel level before the mixes. Only the mic has one: it sets what the virtual mic sends, and muting it mutes the mic everywhere. Null for other channels.",
+            "nullable": true
+          },
+          "monitoring": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Fader"
+              }
+            ],
+            "description": "Fader into the monitoring mix (for the mic: sidetone)."
+          },
+          "streaming": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Fader"
+              }
+            ],
+            "description": "Fader into the streaming mix."
+          },
+          "effective": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EffectiveGain"
+              }
+            ],
+            "description": "Resulting total gain into each mix."
+          },
+          "virtualDevice": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VirtualDevice"
+              }
+            ],
+            "description": "The cable behind the channel."
+          }
+        },
+        "additionalProperties": false,
+        "description": "An input channel strip."
+      },
+      "ChannelId": {
+        "enum": [
+          "game",
+          "chat",
+          "media",
+          "aux",
+          "mic"
+        ],
+        "type": "string",
+        "description": "Stable channel id. Game, Chat, Media and Aux carry app audio; Mic is the processed microphone."
+      },
+      "ChannelKind": {
+        "enum": [
+          "playback",
+          "microphone"
+        ],
+        "type": "string",
+        "description": "Playback = apps play into the channel. Microphone = a real mic captured by the mixer."
+      },
+      "ChannelUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 40,
+            "type": "string",
+            "description": "New display name; \u0022\u0022 resets it to the default name. Max limits.nameMaxLength characters after trimming.",
+            "nullable": true
+          },
+          "main": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FaderUpdate"
+              }
+            ],
+            "description": "Main fader (mic only; 400 for other channels).",
+            "nullable": true
+          },
+          "monitoring": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FaderUpdate"
+              }
+            ],
+            "description": "Monitoring-mix fader.",
+            "nullable": true
+          },
+          "streaming": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FaderUpdate"
+              }
+            ],
+            "description": "Streaming-mix fader.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial channel update (PATCH). Omitted properties are unchanged; all changes apply atomically."
+      },
+      "ChannelUpdatedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "channel.updated"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Channel"
+          }
+        },
+        "additionalProperties": false,
+        "description": "One channel changed (faders, name, mapping or effective gain). Replace the channel with this id."
+      },
+      "ChatMix": {
+        "required": [
+          "balance",
+          "chatLevel",
+          "gameLevel"
+        ],
+        "type": "object",
+        "properties": {
+          "balance": {
+            "type": "number",
+            "description": "-1 = full Game, 0 = both at 100%, \u002B1 = full Chat.",
+            "format": "double"
+          },
+          "gameLevel": {
+            "type": "number",
+            "description": "Resulting Game level in the monitoring mix, 0..100 %.",
+            "format": "double"
+          },
+          "chatLevel": {
+            "type": "number",
+            "description": "Resulting Chat level in the monitoring mix, 0..100 %.",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "ChatMix: Game/Chat balance of the monitoring mix (streaming is not affected)."
+      },
+      "ChatMixUpdate": {
+        "required": [
+          "balance"
+        ],
+        "type": "object",
+        "properties": {
+          "balance": {
+            "maximum": 1,
+            "minimum": -1,
+            "type": "number",
+            "description": "-1 (full Game) .. \u002B1 (full Chat).",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "New ChatMix balance (PUT)."
+      },
+      "ChatMixUpdatedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "chatmix.updated"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ChatMix"
+          }
+        },
+        "additionalProperties": false,
+        "description": "ChatMix changed. Replace chatMix."
+      },
+      "Device": {
+        "required": [
+          "id",
+          "isWindowsDefault",
+          "name",
+          "selected"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Windows endpoint id. Stable while the device exists."
+          },
+          "name": {
+            "type": "string",
+            "description": "Windows friendly name."
+          },
+          "isWindowsDefault": {
+            "type": "boolean",
+            "description": "True if this is the Windows default device for its direction."
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "True if the mixer uses this device."
+          }
+        },
+        "additionalProperties": false,
+        "description": "A Windows audio device that the mixer can use (virtual-driver devices are never listed)."
+      },
+      "DeviceSelection": {
+        "required": [
+          "id"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "type": "string",
+            "description": "Device id from GET /api/v1/devices."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Device selection (PUT)."
+      },
+      "Devices": {
+        "required": [
+          "inputs",
+          "outputs",
+          "selectedInputId",
+          "selectedOutputId"
+        ],
+        "type": "object",
+        "properties": {
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "description": "Monitoring output candidates (render), sorted by name."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "description": "Microphone candidates (capture), sorted by name."
+          },
+          "selectedOutputId": {
+            "type": "string",
+            "description": "Device the monitoring mix plays to, or null.",
+            "nullable": true
+          },
+          "selectedInputId": {
+            "type": "string",
+            "description": "Device the Mic channel captures, or null.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Real devices available to the mixer."
+      },
+      "DevicesChangedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "devices.changed"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Devices"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Device list or selection changed. Replace devices."
+      },
+      "EffectiveGain": {
+        "required": [
+          "monitoringDb",
+          "streamingDb"
+        ],
+        "type": "object",
+        "properties": {
+          "monitoringDb": {
+            "type": "number",
+            "description": "dB into the monitoring output; null = silent.",
+            "format": "double",
+            "nullable": true
+          },
+          "streamingDb": {
+            "type": "number",
+            "description": "dB into the streaming output; null = silent.",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Total gain from a channel to each mix output, including mute, ChatMix, the mic main fader and the master fader."
+      },
+      "EngineStatus": {
+        "required": [
+          "backend",
+          "problems",
+          "status",
+          "streams"
+        ],
+        "type": "object",
+        "properties": {
+          "backend": {
+            "type": "string",
+            "description": "Virtual driver backend name."
+          },
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HealthStatus"
+              }
+            ],
+            "description": "Overall health."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Human-readable problems (mapping and stream errors)."
+          },
+          "streams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineStream"
+            },
+            "description": "All engine streams."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Engine status."
+      },
+      "EngineStatusEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "engine.status"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/EngineStatus"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Engine/stream status changed. Replace engine."
+      },
+      "EngineStream": {
+        "required": [
+          "deviceId",
+          "deviceName",
+          "direction",
+          "driftPpm",
+          "droppedFrames",
+          "error",
+          "id",
+          "sampleRate",
+          "state",
+          "target",
+          "underruns"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable stream id, e.g. captureGame, outputMonitor."
+          },
+          "direction": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StreamDirection"
+              }
+            ],
+            "description": "Capture (into the mixer) or render (out of it)."
+          },
+          "target": {
+            "type": "string",
+            "description": "What the stream carries: a channel id (game..mic), monitoring, streaming or micOut."
+          },
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StreamState"
+              }
+            ],
+            "description": "Stream state."
+          },
+          "deviceId": {
+            "type": "string",
+            "description": "Windows endpoint id, if any.",
+            "nullable": true
+          },
+          "deviceName": {
+            "type": "string",
+            "description": "Windows device name, if open.",
+            "nullable": true
+          },
+          "error": {
+            "type": "string",
+            "description": "Last error, if any.",
+            "nullable": true
+          },
+          "sampleRate": {
+            "type": "integer",
+            "description": "Device sample rate in Hz, or null when not open.",
+            "format": "int32",
+            "nullable": true
+          },
+          "underruns": {
+            "type": "integer",
+            "description": "Resampler underrun events (render streams).",
+            "format": "int64"
+          },
+          "droppedFrames": {
+            "type": "integer",
+            "description": "Frames dropped to keep latency bounded (render streams).",
+            "format": "int64"
+          },
+          "driftPpm": {
+            "type": "integer",
+            "description": "Largest clock-drift correction in parts per million (render streams), else null.",
+            "format": "int32",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "One engine audio stream."
+      },
+      "Fader": {
+        "required": [
+          "gainDb",
+          "muted",
+          "volume"
+        ],
+        "type": "object",
+        "properties": {
+          "volume": {
+            "type": "number",
+            "description": "Fader position, 0..100 (percent of travel). Square-law taper: 100 = 0 dB, 50 = -12 dB, 0 = silence.",
+            "format": "double"
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Mute state. Independent of the volume."
+          },
+          "gainDb": {
+            "type": "number",
+            "description": "The fader\u0027s gain in dB at this position, ignoring mute; null = silence (-infinity). Display only.",
+            "format": "double",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "One fader."
+      },
+      "FaderUpdate": {
+        "type": "object",
+        "properties": {
+          "volume": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "description": "New volume (limits.volumeMin..volumeMax). Omit to keep.",
+            "format": "double",
+            "nullable": true
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "New mute state. Omit to keep.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial fader update."
+      },
+      "Health": {
+        "required": [
+          "backend",
+          "problems",
+          "status",
+          "streamsFailed",
+          "streamsRunning",
+          "uptimeSeconds",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "status": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HealthStatus"
+              }
+            ],
+            "description": "Overall health."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Current state version.",
+            "format": "int64"
+          },
+          "backend": {
+            "type": "string",
+            "description": "Virtual driver backend name."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Human-readable problems."
+          },
+          "streamsRunning": {
+            "type": "integer",
+            "description": "Number of running engine streams.",
+            "format": "int32"
+          },
+          "streamsFailed": {
+            "type": "integer",
+            "description": "Number of failed engine streams.",
+            "format": "int32"
+          },
+          "uptimeSeconds": {
+            "type": "integer",
+            "description": "Seconds since the API started.",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Liveness/health summary."
+      },
+      "HealthStatus": {
+        "enum": [
+          "ok",
+          "degraded",
+          "down"
+        ],
+        "type": "string"
+      },
+      "Limits": {
+        "required": [
+          "channelIds",
+          "chatMixMax",
+          "chatMixMin",
+          "meterFloorDb",
+          "meterRateHz",
+          "mixIds",
+          "nameMaxLength",
+          "routableChannelIds",
+          "volumeMax",
+          "volumeMin"
+        ],
+        "type": "object",
+        "properties": {
+          "volumeMin": {
+            "type": "number",
+            "description": "Lowest fader volume.",
+            "format": "double"
+          },
+          "volumeMax": {
+            "type": "number",
+            "description": "Highest fader volume.",
+            "format": "double"
+          },
+          "nameMaxLength": {
+            "type": "integer",
+            "description": "Maximum display name length (after trimming).",
+            "format": "int32"
+          },
+          "chatMixMin": {
+            "type": "number",
+            "description": "Lowest ChatMix balance.",
+            "format": "double"
+          },
+          "chatMixMax": {
+            "type": "number",
+            "description": "Highest ChatMix balance.",
+            "format": "double"
+          },
+          "meterRateHz": {
+            "type": "integer",
+            "description": "Maximum meter event rate.",
+            "format": "int32"
+          },
+          "meterFloorDb": {
+            "type": "number",
+            "description": "dBFS at meter level 0 (level 1 = 0 dBFS, linear in dB between).",
+            "format": "double"
+          },
+          "channelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelId"
+            },
+            "description": "All channel ids, in display order."
+          },
+          "routableChannelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelId"
+            },
+            "description": "Channel ids apps can be routed to."
+          },
+          "mixIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MixId"
+            },
+            "description": "Mix ids."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Value ranges and id sets, so a UI never hardcodes them."
+      },
+      "Master": {
+        "required": [
+          "monitoring",
+          "streaming"
+        ],
+        "type": "object",
+        "properties": {
+          "monitoring": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MasterMix"
+              }
+            ],
+            "description": "Master section of one mix."
+          },
+          "streaming": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MasterMix"
+              }
+            ],
+            "description": "Master section of one mix."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Both master sections."
+      },
+      "MasterMix": {
+        "required": [
+          "defaultName",
+          "fader",
+          "id",
+          "name",
+          "outputDevice",
+          "renameable",
+          "virtualDevice"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MixId"
+              }
+            ],
+            "description": "Mix id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "defaultName": {
+            "type": "string",
+            "description": "Name used when the display name is reset."
+          },
+          "renameable": {
+            "type": "boolean",
+            "description": "True if the name can be changed (Streaming only)."
+          },
+          "fader": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Fader"
+              }
+            ],
+            "description": "Master fader of the mix."
+          },
+          "outputDevice": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Device"
+              }
+            ],
+            "description": "Monitoring: the selected headphones/speakers. Null for Streaming, or when no device exists.",
+            "nullable": true
+          },
+          "virtualDevice": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VirtualDevice"
+              }
+            ],
+            "description": "Streaming: the cable the mix is played to. Null for Monitoring.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Master section of one mix."
+      },
+      "MasterMixUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "maxLength": 40,
+            "type": "string",
+            "description": "New display name (streaming only); \u0022\u0022 resets it.",
+            "nullable": true
+          },
+          "volume": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number",
+            "description": "Master volume.",
+            "format": "double",
+            "nullable": true
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "Master mute.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial update of one master section."
+      },
+      "MasterUpdate": {
+        "type": "object",
+        "properties": {
+          "monitoring": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MasterMixUpdate"
+              }
+            ],
+            "description": "Partial update of one master section.",
+            "nullable": true
+          },
+          "streaming": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MasterMixUpdate"
+              }
+            ],
+            "description": "Partial update of one master section.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "Partial master update (PATCH)."
+      },
+      "MasterUpdatedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "master.updated"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Master"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Master faders, names or output changed. Replace master."
+      },
+      "Meters": {
+        "required": [
+          "aux",
+          "chat",
+          "game",
+          "media",
+          "mic",
+          "micOut",
+          "monitoring",
+          "streaming"
+        ],
+        "type": "object",
+        "properties": {
+          "game": {
+            "type": "number",
+            "format": "double"
+          },
+          "chat": {
+            "type": "number",
+            "format": "double"
+          },
+          "media": {
+            "type": "number",
+            "format": "double"
+          },
+          "aux": {
+            "type": "number",
+            "format": "double"
+          },
+          "mic": {
+            "type": "number",
+            "format": "double"
+          },
+          "micOut": {
+            "type": "number",
+            "format": "double"
+          },
+          "monitoring": {
+            "type": "number",
+            "format": "double"
+          },
+          "streaming": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Level meters, 0..1 on a dB scale (see limits.meterFloorDb). Channel values are pre-fader input levels; mix values are post-fader output levels."
+      },
+      "MetersEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "meters"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Current state version (not incremented by this event).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/Meters"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0."
+      },
+      "MixId": {
+        "enum": [
+          "monitoring",
+          "streaming"
+        ],
+        "type": "string",
+        "description": "The two output mixes. Monitoring goes to your headphones; Streaming goes to the stream cable (OBS)."
+      },
+      "PlayingOn": {
+        "required": [
+          "channel",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Channel display name if the device is a mixer channel, else the Windows device name."
+          },
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "The channel, if the device is a mixer channel.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false,
+        "description": "A device an app currently has an audio session on."
+      },
+      "ProblemDetails": {
+        "required": [
+          "code",
+          "status",
+          "title",
+          "type"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Always \u0022about:blank\u0022; use code instead."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short summary of the status."
+          },
+          "status": {
+            "type": "integer",
+            "description": "HTTP status code.",
+            "format": "int32"
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable explanation.",
+            "nullable": true
+          },
+          "instance": {
+            "type": "string",
+            "description": "Request path.",
+            "nullable": true
+          },
+          "code": {
+            "enum": [
+              "bad_request",
+              "validation_failed",
+              "not_found",
+              "method_not_allowed",
+              "conflict",
+              "unsupported_media_type",
+              "forbidden",
+              "unavailable",
+              "internal_error"
+            ],
+            "type": "string",
+            "description": "Stable machine-readable error code."
+          },
+          "errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Only for code = validation_failed: field path (e.g. monitoring.volume) to messages."
+          }
+        },
+        "description": "RFC 7807 problem details (application/problem\u002Bjson)."
+      },
+      "RouteUpdate": {
+        "required": [
+          "channel"
+        ],
+        "type": "object",
+        "properties": {
+          "channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChannelId"
+              }
+            ],
+            "description": "A routable channel id (limits.routableChannelIds)."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Route an app to a channel (PUT)."
+      },
+      "ServerEvent": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SnapshotEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChannelUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/MasterUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatMixUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DevicesChangedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/SessionsChangedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/EngineStatusEvent"
+          },
+          {
+            "$ref": "#/components/schemas/MetersEvent"
+          }
+        ],
+        "description": "Any message sent on the /api/v1/events WebSocket.",
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "snapshot": "#/components/schemas/SnapshotEvent",
+            "channel.updated": "#/components/schemas/ChannelUpdatedEvent",
+            "master.updated": "#/components/schemas/MasterUpdatedEvent",
+            "chatmix.updated": "#/components/schemas/ChatMixUpdatedEvent",
+            "devices.changed": "#/components/schemas/DevicesChangedEvent",
+            "sessions.changed": "#/components/schemas/SessionsChangedEvent",
+            "engine.status": "#/components/schemas/EngineStatusEvent",
+            "meters": "#/components/schemas/MetersEvent"
+          }
+        }
+      },
+      "SessionRoute": {
+        "enum": [
+          "default",
+          "channel",
+          "otherDevice"
+        ],
+        "type": "string",
+        "description": "How an app\u0027s output is routed. Default = follows the Windows default; Channel = pinned to a mixer channel;\r\n            OtherDevice = pinned (in Windows) to a device that is not a mixer channel."
+      },
+      "SessionsChangedEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "sessions.changed"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "State version after this event (previous \u002B 1).",
+            "format": "int64"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppSession"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "description": "App sessions or their routing changed. Replace sessions."
+      },
+      "SettingsInfo": {
+        "required": [
+          "document",
+          "path"
+        ],
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Settings file path."
+          },
+          "document": {
+            "type": "object",
+            "description": "The full settings document. Treat it as opaque: its shape is not part of the v1 contract. PUT it back to restore."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The persisted settings document."
+      },
+      "SettingsRestore": {
+        "required": [
+          "document"
+        ],
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "object",
+            "description": "A document previously returned by GET /api/v1/settings. It is normalized: missing values get defaults, out-of-range values are clamped."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Settings restore (PUT)."
+      },
+      "SnapshotEvent": {
+        "required": [
+          "data",
+          "type",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "snapshot"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Current state version (not incremented by this event).",
+            "format": "int64"
+          },
+          "data": {
+            "$ref": "#/components/schemas/State"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Full state. Sent first on every connection. version = the state version it reflects."
+      },
+      "State": {
+        "required": [
+          "channels",
+          "chatMix",
+          "devices",
+          "engine",
+          "master",
+          "sessions",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "Monotonic state version. Each delta event increments it by exactly 1.",
+            "format": "int64"
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            },
+            "description": "Input channels in display order: game, chat, media, aux, mic."
+          },
+          "master": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Master"
+              }
+            ],
+            "description": "Master sections."
+          },
+          "chatMix": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ChatMix"
+              }
+            ],
+            "description": "ChatMix."
+          },
+          "devices": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Devices"
+              }
+            ],
+            "description": "Real devices."
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppSession"
+            },
+            "description": "Apps with audio sessions."
+          },
+          "engine": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EngineStatus"
+              }
+            ],
+            "description": "Engine status."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Full mixer state. Same data the WebSocket \u0022snapshot\u0022 event carries."
+      },
+      "StreamDirection": {
+        "enum": [
+          "capture",
+          "render"
+        ],
+        "type": "string"
+      },
+      "StreamState": {
+        "enum": [
+          "stopped",
+          "starting",
+          "running",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "VersionInfo": {
+        "required": [
+          "api",
+          "app",
+          "capabilities",
+          "limits"
+        ],
+        "type": "object",
+        "properties": {
+          "api": {
+            "type": "string",
+            "description": "Contract version (semver). The major part matches the /api/vN prefix."
+          },
+          "app": {
+            "type": "string",
+            "description": "Application build version."
+          },
+          "capabilities": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Capabilities"
+              }
+            ],
+            "description": "Feature flags."
+          },
+          "limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Limits"
+              }
+            ],
+            "description": "Ranges and ids."
+          }
+        },
+        "additionalProperties": false,
+        "description": "API and app version plus capabilities."
+      },
+      "VirtualDevice": {
+        "required": [
+          "appEndpoint",
+          "line",
+          "mapped",
+          "playbackEndpoint",
+          "recordingEndpoint"
+        ],
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "integer",
+            "description": "Driver line number (VAC \u0022Line N\u0022), or null if the backend has no line for it.",
+            "format": "int32",
+            "nullable": true
+          },
+          "playbackEndpoint": {
+            "type": "string",
+            "description": "Windows name of the cable\u0027s playback side, or null if not found.",
+            "nullable": true
+          },
+          "recordingEndpoint": {
+            "type": "string",
+            "description": "Windows name of the cable\u0027s recording side, or null if not found.",
+            "nullable": true
+          },
+          "appEndpoint": {
+            "type": "string",
+            "description": "The Windows device other apps should select for this channel (playback side for app channels, recording side for Mic and Streaming).",
+            "nullable": true
+          },
+          "mapped": {
+            "type": "boolean",
+            "description": "True if the endpoints the mixer needs are present and active."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The virtual cable (driver line) behind a channel or mix."
+      }
+    }
+  }
+}

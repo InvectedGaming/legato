@@ -1,0 +1,166 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AudioMixer.App.Api;
+
+/// <summary>An error with an RFC 7807 problem body. <see cref="Code"/> is a stable machine-readable string.</summary>
+public sealed class ApiException : Exception
+{
+    public ApiException(int status, string code, string detail, IDictionary<string, string[]>? errors = null) : base(detail)
+    {
+        Status = status;
+        Code = code;
+        Errors = errors;
+    }
+
+    public int Status { get; }
+    public string Code { get; }
+    public IDictionary<string, string[]>? Errors { get; }
+
+    public static ApiException NotFound(string detail) => new(StatusCodes.Status404NotFound, ProblemCodes.NotFound, detail);
+    public static ApiException BadRequest(string detail) => new(StatusCodes.Status400BadRequest, ProblemCodes.BadRequest, detail);
+}
+
+public static class ProblemCodes
+{
+    public const string BadRequest = "bad_request";
+    public const string ValidationFailed = "validation_failed";
+    public const string NotFound = "not_found";
+    public const string Conflict = "conflict";
+    public const string MethodNotAllowed = "method_not_allowed";
+    public const string UnsupportedMediaType = "unsupported_media_type";
+    public const string Forbidden = "forbidden";
+    public const string Unavailable = "unavailable";
+    public const string Internal = "internal_error";
+}
+
+/// <summary>Collects field errors and throws one 400 validation problem.</summary>
+public sealed class Validator
+{
+    private readonly Dictionary<string, string[]> _errors = new();
+
+    public void Range(string field, double? value, double min, double max)
+    {
+        if (value is { } v && (!double.IsFinite(v) || v < min || v > max))
+            Add(field, $"Must be between {min} and {max}.");
+    }
+
+    public void Required(string field, object? value)
+    {
+        if (value is null) Add(field, "Required.");
+    }
+
+    public void Name(string field, string? value, int max)
+    {
+        if (value is null) return;
+        var t = value.Trim();
+        if (t.Length > max) Add(field, $"Must be at most {max} characters.");
+        if (t.Any(char.IsControl)) Add(field, "Must not contain control characters.");
+    }
+
+    public void Add(string field, string message) => _errors[field] = _errors.TryGetValue(field, out var e) ? [.. e, message] : [message];
+
+    public void ThrowIfAny()
+    {
+        if (_errors.Count > 0)
+            throw new ApiException(StatusCodes.Status400BadRequest, ProblemCodes.ValidationFailed, "One or more fields are invalid.", _errors);
+    }
+}
+
+public static class ProblemWriter
+{
+    private static readonly Dictionary<int, string> Titles = new()
+    {
+        [400] = "Bad Request",
+        [403] = "Forbidden",
+        [404] = "Not Found",
+        [405] = "Method Not Allowed",
+        [409] = "Conflict",
+        [415] = "Unsupported Media Type",
+        [500] = "Internal Server Error",
+        [503] = "Service Unavailable",
+    };
+
+    public static string DefaultCode(int status) => status switch
+    {
+        400 => ProblemCodes.BadRequest,
+        403 => ProblemCodes.Forbidden,
+        404 => ProblemCodes.NotFound,
+        405 => ProblemCodes.MethodNotAllowed,
+        409 => ProblemCodes.Conflict,
+        415 => ProblemCodes.UnsupportedMediaType,
+        503 => ProblemCodes.Unavailable,
+        _ => status >= 500 ? ProblemCodes.Internal : ProblemCodes.BadRequest,
+    };
+
+    public static ProblemDetails Create(HttpContext ctx, int status, string code, string? detail, IDictionary<string, string[]>? errors = null)
+    {
+        ProblemDetails p = errors is null ? new ProblemDetails() : new HttpValidationProblemDetails(errors);
+        p.Type = "about:blank";
+        p.Status = status;
+        p.Title = errors is null ? Titles.GetValueOrDefault(status, "Error") : "Validation failed";
+        p.Detail = detail;
+        p.Instance = ctx.Request.Path;
+        p.Extensions["code"] = code;
+        return p;
+    }
+
+    public static async Task WriteAsync(HttpContext ctx, int status, string code, string? detail, IDictionary<string, string[]>? errors = null)
+    {
+        if (ctx.Response.HasStarted) return;
+        ctx.Response.Clear();
+        ctx.Response.StatusCode = status;
+        ctx.Response.ContentType = "application/problem+json";
+        var p = Create(ctx, status, code, detail, errors);
+        await JsonSerializer.SerializeAsync(ctx.Response.Body, p, p.GetType(), ApiJson.Options);
+    }
+}
+
+/// <summary>Maps exceptions to problem+json. Engine exceptions: KeyNotFound = 404, Argument = 400, InvalidOperation = 409, platform/COM = 503.</summary>
+public sealed class ProblemMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly ILogger<ProblemMiddleware> _logger;
+
+    public ProblemMiddleware(RequestDelegate next, ILogger<ProblemMiddleware> logger)
+    {
+        _next = next;
+        _logger = logger;
+    }
+
+    public async Task InvokeAsync(HttpContext ctx)
+    {
+        try
+        {
+            await _next(ctx);
+        }
+        catch (ApiException ex)
+        {
+            await ProblemWriter.WriteAsync(ctx, ex.Status, ex.Code, ex.Message, ex.Errors);
+        }
+        catch (BadHttpRequestException ex)
+        {
+            // Body binding: malformed JSON, wrong types, unknown properties, wrong content type.
+            var detail = ex.InnerException is JsonException je ? je.Message : ex.Message;
+            await ProblemWriter.WriteAsync(ctx, ex.StatusCode, ProblemWriter.DefaultCode(ex.StatusCode), detail);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            await ProblemWriter.WriteAsync(ctx, 404, ProblemCodes.NotFound, ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            await ProblemWriter.WriteAsync(ctx, 400, ProblemCodes.BadRequest, ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await ProblemWriter.WriteAsync(ctx, 409, ProblemCodes.Conflict, ex.Message);
+        }
+        catch (Exception ex) when (ex is PlatformNotSupportedException or COMException)
+        {
+            _logger.LogWarning(ex, "Windows call failed");
+            await ProblemWriter.WriteAsync(ctx, 503, ProblemCodes.Unavailable, ex.Message);
+        }
+    }
+}

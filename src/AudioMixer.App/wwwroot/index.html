@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Throwaway UI: all logic lives in the engine; this page only renders /api/state and posts /api/command. -->
+  <!-- Throwaway test UI: renders the /api/v1/events state stream and sends /api/v1 REST commands. See docs/API.md. -->
   <header>
     <h1>audiomixer</h1>
     <span id="conn" class="pill bad">connecting</span>
@@ -24,7 +24,7 @@
 
     <section class="chatmix">
       <span class="label" id="cm-game">Game</span>
-      <input type="range" id="chatmix" min="-100" max="100" step="1" value="0">
+      <input type="range" id="chatmix" min="-1" max="1" step="0.01" value="0">
       <span class="label" id="cm-chat">Chat</span>
       <span class="muted">ChatMix (monitoring only)</span>
     </section>
@@ -32,7 +32,7 @@
     <section class="panel">
       <div class="panel-head">
         <h2>Apps</h2>
-        <button id="refresh-apps">Refresh</button>
+        <button id="refresh-devices">Refresh devices</button>
         <button id="reset-all" class="danger">Reset all apps</button>
       </div>
       <p class="muted small">Assigning an app sets its Windows per-app output device (persists in Windows). Some apps must restart playback to switch.</p>
@@ -44,7 +44,7 @@
 
     <section class="panel">
       <h2>EQ / presets</h2>
-      <p class="muted">Not implemented yet.</p>
+      <p class="muted" id="eq-note"></p>
     </section>
 
     <section class="panel">

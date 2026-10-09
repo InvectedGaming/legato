@@ -9,24 +9,26 @@ using Microsoft.Extensions.Logging;
 namespace AudioMixer.Engine;
 
 public sealed record FaderDto(double Volume, bool Muted);
-public sealed record DeviceDto(string Id, string Name);
-public sealed record ChannelDto(
-    ChannelId Id, string Name, int? Line, string? RenderEndpoint, string? CaptureEndpoint, bool Mapped,
-    FaderDto? Monitor, FaderDto? Stream);
-public sealed record MicDto(string Name, int? Line, string? RenderEndpoint, bool Mapped, DeviceDto? InputDevice,
-    FaderDto Main, FaderDto Monitor, FaderDto Stream);
-public sealed record MasterDto(FaderDto Monitor, FaderDto Stream, DeviceDto? OutputDevice, string StreamName, int? StreamLine,
-    string? StreamEndpoint, bool StreamMapped);
+public sealed record DeviceDto(string Id, string Name, bool IsDefault);
+/// <summary>The virtual-driver line behind a channel. Render = the cable's playback side, Capture = its recording side.</summary>
+public sealed record VirtualLineDto(int? Line, string? RenderEndpoint, string? CaptureEndpoint, bool Mapped);
+public sealed record ChannelDto(ChannelId Id, string Name, VirtualLineDto Virtual, FaderDto Monitor, FaderDto Stream);
+public sealed record MicDto(string Name, VirtualLineDto Virtual, DeviceDto? InputDevice, FaderDto Main, FaderDto Monitor, FaderDto Stream);
+public sealed record MasterDto(FaderDto Monitor, FaderDto Stream, DeviceDto? OutputDevice, string StreamName, VirtualLineDto StreamVirtual);
 public sealed record MixerStateDto(
     long Version, string Backend, IReadOnlyList<string> Problems, IReadOnlyList<ChannelDto> Channels, MicDto Mic, MasterDto Master,
     double ChatMix, IReadOnlyList<DeviceDto> Outputs, IReadOnlyList<DeviceDto> Inputs, IReadOnlyList<SlotStatus> Engine,
-    string SettingsPath);
+    string SettingsPath, GainTable Gains);
 public sealed record MetersDto(IReadOnlyDictionary<ChannelId, float> Sources, float Monitor, float Stream, float MicOut);
+public sealed record PlayingOnDto(string Name, ChannelId? Channel);
 public sealed record AppDto(uint Pid, string ProcessName, string DisplayName, bool Active, ChannelId? Channel,
-    string? PinnedEndpoint, IReadOnlyList<string> PlayingOn);
+    string? PinnedEndpointId, string? PinnedEndpointName, IReadOnlyList<PlayingOnDto> PlayingOn);
+
+/// <summary>Partial fader update. Null fields are left unchanged.</summary>
+public sealed record FaderChange(double? Volume, bool? Muted);
 
 /// <summary>
-/// Facade between the engine and any UI. All UI layers (the throwaway web UI today) talk only to this class.
+/// Facade between the engine and any API/UI layer. The HTTP API (AudioMixer.App) talks only to this class.
 /// Thread-safe.
 /// </summary>
 public sealed class MixerService : IEngineTargetProvider, IDisposable
@@ -39,7 +41,7 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
     private readonly ILogger _logger;
     private readonly object _lock = new();
     private readonly Timer _saveTimer;
-    private readonly AudioEngine _engine;
+    private readonly IAudioEngine _engine;
     private MixerSettings _settings;
     private IReadOnlyList<EndpointInfo> _allEndpoints = Array.Empty<EndpointInfo>();
     private ChannelEndpointMap _map;
@@ -47,10 +49,13 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
     private List<EndpointInfo> _inputs = new();
     private EndpointInfo? _monitorDevice;
     private EndpointInfo? _micDevice;
+    private string? _defaultOutputId;
+    private string? _defaultInputId;
     private long _version;
 
     public MixerService(SettingsStore store, IEndpointProvider endpoints, IVirtualDriverBackend backend,
-        ISessionProvider sessions, IAudioPolicyConfig policy, ILogger logger)
+        ISessionProvider sessions, IAudioPolicyConfig policy, ILogger logger,
+        Func<IEngineTargetProvider, ILogger, IAudioEngine>? engineFactory = null)
     {
         _store = store;
         _endpoints = endpoints;
@@ -61,7 +66,7 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
         _settings = store.Load();
         _map = ChannelEndpointMap.Empty(backend.Name, "Not enumerated yet.");
         _saveTimer = new Timer(_ => SaveNow(), null, Timeout.Infinite, Timeout.Infinite);
-        _engine = new AudioEngine(this, logger);
+        _engine = engineFactory is null ? new AudioEngine(this, logger) : engineFactory(this, logger);
         _engine.Gains = MixMath.Compute(_settings);
     }
 
@@ -85,8 +90,12 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
         var virt = map.AllEndpointIds;
         var outputs = DeviceResolver.RealDevices(all, EndpointFlow.Render, virt);
         var inputs = DeviceResolver.RealDevices(all, EndpointFlow.Capture, virt);
+        var defOut = _endpoints.GetDefaultEndpointId(EndpointFlow.Render);
+        var defIn = _endpoints.GetDefaultEndpointId(EndpointFlow.Capture);
         lock (_lock)
         {
+            _defaultOutputId = defOut;
+            _defaultInputId = defIn;
             _allEndpoints = all;
             _map = map;
             _outputs = outputs;
@@ -104,16 +113,12 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
     private void ResolveDevicesLocked()
     {
         _monitorDevice = DeviceResolver.Resolve(_outputs, _settings.Master.OutputDeviceId, _settings.Master.OutputDeviceName,
-            DefaultIfReal(EndpointFlow.Render));
+            RealOrNull(_defaultOutputId));
         _micDevice = DeviceResolver.Resolve(_inputs, _settings.Mic.InputDeviceId, _settings.Mic.InputDeviceName,
-            DefaultIfReal(EndpointFlow.Capture));
+            RealOrNull(_defaultInputId));
     }
 
-    private string? DefaultIfReal(EndpointFlow flow)
-    {
-        var id = _endpoints.GetDefaultEndpointId(flow);
-        return id is not null && !_map.AllEndpointIds.Contains(id) ? id : null;
-    }
+    private string? RealOrNull(string? id) => id is not null && !_map.AllEndpointIds.Contains(id) ? id : null;
 
     public ChannelEndpointMap Map { get { lock (_lock) return _map; } }
 
@@ -148,21 +153,25 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
             {
                 var m = _map.Get(c);
                 var cs = s.Channel(c);
-                return new ChannelDto(c, s.DisplayName(c), m?.Line, m?.Render?.FriendlyName, m?.Capture?.FriendlyName,
-                    m?.IsComplete ?? false, F(cs.Monitor), F(cs.Stream));
+                return new ChannelDto(c, s.DisplayName(c),
+                    new VirtualLineDto(m?.Line, m?.Render?.FriendlyName, m?.Capture?.FriendlyName, m?.IsComplete ?? false),
+                    F(cs.Monitor), F(cs.Stream));
             }).ToList();
             var micMap = _map.Get(ChannelId.Mic);
-            var mic = new MicDto(s.DisplayName(ChannelId.Mic), micMap?.Line, micMap?.Render?.FriendlyName,
-                micMap?.Render is { IsActive: true }, Dev(_micDevice), F(s.Mic.Main), F(s.Mic.Monitor), F(s.Mic.Stream));
+            var mic = new MicDto(s.DisplayName(ChannelId.Mic),
+                new VirtualLineDto(micMap?.Line, micMap?.Render?.FriendlyName, micMap?.Capture?.FriendlyName, micMap?.Render is { IsActive: true }),
+                Dev(_micDevice, _defaultInputId), F(s.Mic.Main), F(s.Mic.Monitor), F(s.Mic.Stream));
             var strMap = _map.Get(ChannelId.Stream);
-            var master = new MasterDto(F(s.Master.Monitor), F(s.Master.Stream), Dev(_monitorDevice), s.DisplayName(ChannelId.Stream),
-                strMap?.Line, strMap?.Render?.FriendlyName, strMap?.Render is { IsActive: true });
+            var master = new MasterDto(F(s.Master.Monitor), F(s.Master.Stream), Dev(_monitorDevice, _defaultOutputId), s.DisplayName(ChannelId.Stream),
+                new VirtualLineDto(strMap?.Line, strMap?.Render?.FriendlyName, strMap?.Capture?.FriendlyName, strMap?.Render is { IsActive: true }));
             return new MixerStateDto(Version, _map.BackendName, _map.Problems, channels, mic, master, s.ChatMix,
-                _outputs.Select(e => Dev(e)!).ToList(), _inputs.Select(e => Dev(e)!).ToList(), _engine.GetStatus(), _store.Path);
+                _outputs.Select(e => Dev(e, _defaultOutputId)!).ToList(), _inputs.Select(e => Dev(e, _defaultInputId)!).ToList(),
+                _engine.GetStatus(), _store.Path, _engine.Gains);
         }
     }
 
-    private static DeviceDto? Dev(EndpointInfo? e) => e is null ? null : new DeviceDto(e.Id, e.FriendlyName);
+    private static DeviceDto? Dev(EndpointInfo? e, string? defaultId) =>
+        e is null ? null : new DeviceDto(e.Id, e.FriendlyName, string.Equals(e.Id, defaultId, StringComparison.OrdinalIgnoreCase));
 
     public MetersDto GetMeters()
     {
@@ -179,62 +188,69 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
 
     // ---------- commands ----------
 
-    /// <summary>Set a fader. channel = Game..Aux (bus Monitor/Stream), Mic (bus Monitor/Stream, or main when bus is null), Stream = master.</summary>
-    public void SetFader(string target, string? bus, double? volume, bool? muted)
+    /// <summary>
+    /// Atomically updates one input channel (Game..Aux or Mic): display name and/or faders. Null arguments are left unchanged.
+    /// An empty name resets the display name. <paramref name="main"/> exists only on Mic.
+    /// </summary>
+    public void UpdateChannel(ChannelId channel, string? name, FaderChange? main, FaderChange? monitor, FaderChange? stream)
     {
+        if (!Channels.IsAppChannel(channel) && channel != ChannelId.Mic)
+            throw new ArgumentException($"'{channel}' is not an input channel.");
+        if (main is not null && channel != ChannelId.Mic)
+            throw new ArgumentException("Only the Mic channel has a main fader.");
         Mutate(s =>
         {
-            var f = ResolveFader(s, target, bus);
-            if (volume is { } v && double.IsFinite(v)) f.Volume = Math.Clamp(v, 0, 100);
-            if (muted is { } m) f.Muted = m;
+            if (name is not null) SetName(s, channel, name);
+            if (channel == ChannelId.Mic)
+            {
+                Apply(s.Mic.Main, main);
+                Apply(s.Mic.Monitor, monitor);
+                Apply(s.Mic.Stream, stream);
+            }
+            else
+            {
+                Apply(s.Channel(channel).Monitor, monitor);
+                Apply(s.Channel(channel).Stream, stream);
+            }
         });
     }
 
-    private static FaderSettings ResolveFader(MixerSettings s, string target, string? bus)
+    /// <summary>Atomically updates the master faders and/or the streaming mix's display name. Null arguments are left unchanged.</summary>
+    public void UpdateMaster(FaderChange? monitor, FaderChange? stream, string? streamName)
     {
-        var b = (bus ?? "main").ToLowerInvariant();
-        switch (target.ToLowerInvariant())
+        Mutate(s =>
         {
-            case "master":
-                return b switch
-                {
-                    "monitor" => s.Master.Monitor,
-                    "stream" => s.Master.Stream,
-                    _ => throw new ArgumentException($"Unknown master bus '{bus}'."),
-                };
-            case "mic":
-                return b switch
-                {
-                    "main" => s.Mic.Main,
-                    "monitor" => s.Mic.Monitor,
-                    "stream" => s.Mic.Stream,
-                    _ => throw new ArgumentException($"Unknown mic bus '{bus}'."),
-                };
-        }
-        if (!Enum.TryParse<ChannelId>(target, true, out var ch) || !Channels.IsAppChannel(ch))
-            throw new ArgumentException($"Unknown fader target '{target}'.");
-        return b switch
-        {
-            "monitor" => s.Channel(ch).Monitor,
-            "stream" => s.Channel(ch).Stream,
-            _ => throw new ArgumentException($"Unknown bus '{bus}'."),
-        };
+            Apply(s.Master.Monitor, monitor);
+            Apply(s.Master.Stream, stream);
+            if (streamName is not null) SetName(s, ChannelId.Stream, streamName);
+        });
+    }
+
+    private static void Apply(FaderSettings f, FaderChange? change)
+    {
+        if (change is null) return;
+        if (change.Volume is { } v && double.IsFinite(v)) f.Volume = Math.Clamp(v, 0, 100);
+        if (change.Muted is { } m) f.Muted = m;
+    }
+
+    public const int MaxNameLength = 40;
+
+    private static void SetName(MixerSettings s, ChannelId channel, string name)
+    {
+        name = name.Trim();
+        if (name.Length > MaxNameLength) name = name[..MaxNameLength];
+        s.DisplayNames[channel] = name.Length == 0 ? channel.ToString() : name;
     }
 
     public void SetChatMix(double balance) => Mutate(s => s.ChatMix = double.IsFinite(balance) ? Math.Clamp(balance, -1, 1) : 0);
 
-    public void Rename(ChannelId channel, string name)
-    {
-        name = (name ?? string.Empty).Trim();
-        if (name.Length > 40) name = name[..40];
-        Mutate(s => s.DisplayNames[channel] = name.Length == 0 ? channel.ToString() : name);
-    }
+    public void Rename(ChannelId channel, string name) => Mutate(s => SetName(s, channel, name ?? string.Empty));
 
     public void SetOutputDevice(string id)
     {
         lock (_lock)
         {
-            var d = _outputs.FirstOrDefault(e => e.Id == id) ?? throw new ArgumentException("Unknown or virtual output device.");
+            var d = _outputs.FirstOrDefault(e => e.Id == id) ?? throw new KeyNotFoundException($"Unknown or virtual output device '{id}'.");
             _settings.Master.OutputDeviceId = d.Id;
             _settings.Master.OutputDeviceName = d.FriendlyName;
             ResolveDevicesLocked();
@@ -247,7 +263,7 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
     {
         lock (_lock)
         {
-            var d = _inputs.FirstOrDefault(e => e.Id == id) ?? throw new ArgumentException("Unknown or virtual input device.");
+            var d = _inputs.FirstOrDefault(e => e.Id == id) ?? throw new KeyNotFoundException($"Unknown or virtual input device '{id}'.");
             _settings.Mic.InputDeviceId = d.Id;
             _settings.Mic.InputDeviceName = d.FriendlyName;
             ResolveDevicesLocked();
@@ -255,6 +271,22 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
         AfterChange();
         _engine.Poke();
     }
+
+    /// <summary>Replaces all settings (e.g. a restored backup). The document is normalized (gaps filled, values clamped).</summary>
+    public void ReplaceSettings(MixerSettings settings)
+    {
+        var copy = SettingsStore.DeepClone(settings);
+        lock (_lock)
+        {
+            _settings = copy;
+            _engine.Gains = MixMath.Compute(_settings);
+            ResolveDevicesLocked();
+        }
+        AfterChange();
+        _engine.Poke();
+    }
+
+    public string SettingsPath => _store.Path;
 
     private void Mutate(Action<MixerSettings> change)
     {
@@ -310,11 +342,11 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
             var pinned = _router.GetAssignedEndpoint(a.ProcessId);
             var channel = map.ChannelForRenderId(pinned);
             var playing = a.DeviceIds.Select(id => map.ChannelForRenderId(id) is { } c
-                    ? DisplayName(c)
-                    : names.GetValueOrDefault(id, id))
+                    ? new PlayingOnDto(DisplayName(c), c)
+                    : new PlayingOnDto(names.GetValueOrDefault(id, id), null))
                 .ToList();
             return new AppDto(a.ProcessId, a.ProcessName, a.DisplayName, a.Active, channel,
-                pinned is null ? null : names.GetValueOrDefault(pinned, pinned), playing);
+                pinned, pinned is null ? null : names.GetValueOrDefault(pinned, pinned), playing);
         }).ToList();
     }
 
@@ -326,8 +358,10 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
     /// <summary>Route an app to a channel (null = back to the Windows default). Persists in Windows for that app.</summary>
     public void AssignApp(uint pid, ChannelId? channel)
     {
+        if (channel is { } requested && !Channels.IsAppChannel(requested))
+            throw new ArgumentException($"Apps can only be routed to Game, Chat, Media or Aux (got {requested}).");
         var app = _sessions.GetSessions().FirstOrDefault(a => a.ProcessId == pid)
-            ?? throw new ArgumentException($"No audio session for process {pid}.");
+            ?? throw new KeyNotFoundException($"No audio session for process {pid}.");
         ChannelEndpointMap map;
         lock (_lock) map = _map;
         if (channel is { } c)

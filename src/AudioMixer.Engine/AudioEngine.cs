@@ -43,7 +43,7 @@ public sealed record SlotStatus(EngineSlot Slot, string? DeviceId, string? Devic
 /// Each source writes into one ring per consumer; each consumer reads through a <see cref="DriftReader"/> (ASRC),
 /// so every device can run on its own clock. A supervisor thread (re)opens streams and survives device loss.
 /// </summary>
-public sealed class AudioEngine : IDisposable
+public sealed class AudioEngine : IAudioEngine
 {
     private const int SourceCount = GainTable.SourceCount;
     private const int RingFrames = 48000; // 1 s headroom; DriftReader keeps actual latency at ~20 ms

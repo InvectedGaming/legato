@@ -1,0 +1,39 @@
+// Typed client for the audiomixer v1 API.
+//   REST:   createMixerApi()  -> openapi-fetch client typed from api/openapi.json (src/schema.d.ts is generated).
+//   Events: MixerEvents       -> WebSocket wrapper with typed events, version-gap detection and reconnect.
+// Regenerate types after a contract change: `npm run generate` (in clients/ts).
+
+import createClient, { type Client } from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+export type { components, paths } from "./schema";
+
+type S = components["schemas"];
+export type State = S["State"];
+export type Channel = S["Channel"];
+export type ChannelId = S["ChannelId"];
+export type Fader = S["Fader"];
+export type Master = S["Master"];
+export type MasterMix = S["MasterMix"];
+export type ChatMix = S["ChatMix"];
+export type Devices = S["Devices"];
+export type Device = S["Device"];
+export type AppSession = S["AppSession"];
+export type EngineStatus = S["EngineStatus"];
+export type Meters = S["Meters"];
+export type VersionInfo = S["VersionInfo"];
+export type Problem = S["ProblemDetails"];
+export type ServerEvent = S["ServerEvent"];
+export type ServerEventType = ServerEvent["type"];
+/** The event object for one event type, e.g. EventOf<"channel.updated">. */
+export type EventOf<T extends ServerEventType> = Extract<ServerEvent, { type: T }>;
+
+export type MixerApi = Client<paths>;
+
+/** REST client. baseUrl defaults to the page origin (same-origin is required by the server when called from a browser). */
+export function createMixerApi(baseUrl: string = globalThis.location?.origin ?? "http://127.0.0.1:47800"): MixerApi {
+  return createClient<paths>({ baseUrl });
+}
+
+export { MixerEvents, applyEvent } from "./events";
+export type { MixerEventsOptions, ConnectionState } from "./events";
