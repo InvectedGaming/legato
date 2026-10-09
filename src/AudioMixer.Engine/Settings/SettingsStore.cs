@@ -1,0 +1,69 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AudioMixer.Engine.Settings;
+
+/// <summary>Loads/saves <see cref="MixerSettings"/> as JSON. Writes atomically (temp file + replace).</summary>
+public sealed class SettingsStore
+{
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public SettingsStore(string path)
+    {
+        Path = path;
+    }
+
+    public string Path { get; }
+
+    public static string DefaultPath =>
+        System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "audiomixer", "settings.json");
+
+    public MixerSettings Load()
+    {
+        try
+        {
+            if (File.Exists(Path))
+            {
+                var s = JsonSerializer.Deserialize<MixerSettings>(File.ReadAllText(Path), JsonOptions);
+                if (s is not null)
+                {
+                    s.Normalize();
+                    return s;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Corrupt file: keep a copy for the user and start fresh.
+            try { File.Copy(Path, Path + ".corrupt", overwrite: true); } catch { }
+        }
+        var fresh = new MixerSettings();
+        fresh.Normalize();
+        return fresh;
+    }
+
+    public void Save(MixerSettings settings)
+    {
+        var dir = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var tmp = Path + ".tmp";
+        File.WriteAllText(tmp, Serialize(settings));
+        File.Move(tmp, Path, overwrite: true);
+    }
+
+    public static string Serialize(MixerSettings s) => JsonSerializer.Serialize(s, JsonOptions);
+
+    public static MixerSettings Deserialize(string json)
+    {
+        var s = JsonSerializer.Deserialize<MixerSettings>(json, JsonOptions) ?? new MixerSettings();
+        s.Normalize();
+        return s;
+    }
+
+    public static MixerSettings DeepClone(MixerSettings s) => Deserialize(Serialize(s));
+}

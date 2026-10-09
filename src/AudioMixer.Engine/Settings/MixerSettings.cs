@@ -1,0 +1,116 @@
+using AudioMixer.Engine.Model;
+
+namespace AudioMixer.Engine.Settings;
+
+public sealed class FaderSettings
+{
+    /// <summary>0..100 (percent of the fader travel).</summary>
+    public double Volume { get; set; } = 100;
+    public bool Muted { get; set; }
+
+    public FaderSettings Clone() => new() { Volume = Volume, Muted = Muted };
+}
+
+public sealed class ChannelSettings
+{
+    public FaderSettings Monitor { get; set; } = new();
+    public FaderSettings Stream { get; set; } = new();
+
+    public FaderSettings Get(Bus bus) => bus == Bus.Monitor ? Monitor : Stream;
+}
+
+public sealed class MasterSettings
+{
+    public FaderSettings Monitor { get; set; } = new();
+    public FaderSettings Stream { get; set; } = new();
+    /// <summary>Monitoring output (headphones). Matched by ID first, then by name.</summary>
+    public string? OutputDeviceId { get; set; }
+    public string? OutputDeviceName { get; set; } = DefaultOutputName;
+
+    public const string DefaultOutputName = "Headphones (2- Arctis Nova 7 Gen 2)";
+
+    public FaderSettings Get(Bus bus) => bus == Bus.Monitor ? Monitor : Stream;
+}
+
+public sealed class MicSettings
+{
+    public string? InputDeviceId { get; set; }
+    public string? InputDeviceName { get; set; } = DefaultInputName;
+
+    public const string DefaultInputName = "Microphone (3- HyperX SoloCast)";
+    /// <summary>Mic level sent to the Mic cable (what Discord etc. hear). Mute here mutes the mic everywhere.</summary>
+    public FaderSettings Main { get; set; } = new();
+    /// <summary>Sidetone into the monitoring mix. Off by default.</summary>
+    public FaderSettings Monitor { get; set; } = new() { Volume = 50, Muted = true };
+    /// <summary>Mic into the streaming mix.</summary>
+    public FaderSettings Stream { get; set; } = new();
+}
+
+public sealed class MixerSettings
+{
+    public const int CurrentVersion = 1;
+
+    public int Version { get; set; } = CurrentVersion;
+
+    /// <summary>User-editable display names. Never written to Windows.</summary>
+    public Dictionary<ChannelId, string> DisplayNames { get; set; } = DefaultNames();
+
+    /// <summary>Game, Chat, Media, Aux.</summary>
+    public Dictionary<ChannelId, ChannelSettings> Channels { get; set; } = DefaultChannels();
+
+    public MasterSettings Master { get; set; } = new();
+    public MicSettings Mic { get; set; } = new();
+
+    /// <summary>-1 = full Game, 0 = balanced (both 100%), +1 = full Chat. Affects monitoring only.</summary>
+    public double ChatMix { get; set; }
+
+    /// <summary>Process name (lower-case, no .exe) to the channel the user assigned it to. Informational; Windows stores the real routing.</summary>
+    public Dictionary<string, ChannelId> AppAssignments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Reserved for EQ / presets (not implemented yet).</summary>
+    public Dictionary<string, object>? Eq { get; set; }
+
+    public static Dictionary<ChannelId, string> DefaultNames() => Model.Channels.All.ToDictionary(c => c, c => c.ToString());
+
+    public static Dictionary<ChannelId, ChannelSettings> DefaultChannels() =>
+        Model.Channels.AppChannels.ToDictionary(c => c, _ => new ChannelSettings());
+
+    public ChannelSettings Channel(ChannelId id)
+    {
+        if (!Channels.TryGetValue(id, out var c))
+            Channels[id] = c = new ChannelSettings();
+        return c;
+    }
+
+    public string DisplayName(ChannelId id) =>
+        DisplayNames.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? n : id.ToString();
+
+    /// <summary>Fill gaps and clamp values after loading an older or hand-edited file.</summary>
+    public void Normalize()
+    {
+        DisplayNames ??= DefaultNames();
+        foreach (var c in Model.Channels.All)
+            if (!DisplayNames.ContainsKey(c)) DisplayNames[c] = c.ToString();
+        Channels ??= DefaultChannels();
+        foreach (var c in Model.Channels.AppChannels) Channel(c);
+        foreach (var k in Channels.Keys.Where(k => !Model.Channels.IsAppChannel(k)).ToList()) Channels.Remove(k);
+        Master ??= new MasterSettings();
+        Master.Monitor ??= new FaderSettings();
+        Master.Stream ??= new FaderSettings();
+        Mic ??= new MicSettings();
+        Mic.Main ??= new FaderSettings();
+        Mic.Monitor ??= new FaderSettings { Volume = 50, Muted = true };
+        Mic.Stream ??= new FaderSettings();
+        AppAssignments = new Dictionary<string, ChannelId>(AppAssignments ?? new(), StringComparer.OrdinalIgnoreCase);
+        ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
+        foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;
+        Version = CurrentVersion;
+    }
+
+    private IEnumerable<FaderSettings> AllFaders()
+    {
+        foreach (var c in Channels.Values) { yield return c.Monitor; yield return c.Stream; }
+        yield return Master.Monitor; yield return Master.Stream;
+        yield return Mic.Main; yield return Mic.Monitor; yield return Mic.Stream;
+    }
+}

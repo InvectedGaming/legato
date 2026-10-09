@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>audiomixer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Throwaway UI: all logic lives in the engine; this page only renders /api/state and posts /api/command. -->
+  <header>
+    <h1>audiomixer</h1>
+    <span id="conn" class="pill bad">connecting</span>
+    <span id="backend" class="muted"></span>
+  </header>
+
+  <div id="problems" class="problems hidden"></div>
+
+  <main>
+    <section class="mixer">
+      <div id="master" class="strip master"></div>
+      <div id="strips" class="strips"></div>
+    </section>
+
+    <section class="chatmix">
+      <span class="label" id="cm-game">Game</span>
+      <input type="range" id="chatmix" min="-100" max="100" step="1" value="0">
+      <span class="label" id="cm-chat">Chat</span>
+      <span class="muted">ChatMix (monitoring only)</span>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Apps</h2>
+        <button id="refresh-apps">Refresh</button>
+        <button id="reset-all" class="danger">Reset all apps</button>
+      </div>
+      <p class="muted small">Assigning an app sets its Windows per-app output device (persists in Windows). Some apps must restart playback to switch.</p>
+      <table id="apps">
+        <thead><tr><th>App</th><th>PID</th><th>Playing on</th><th>Channel</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>EQ / presets</h2>
+      <p class="muted">Not implemented yet.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Engine</h2>
+      <table id="engine"><thead><tr><th>Stream</th><th>Device</th><th>State</th><th>Rate</th><th>Underruns</th><th>Dropped</th><th>Drift corr.</th><th>Error</th></tr></thead><tbody></tbody></table>
+      <p class="muted small" id="settings-path"></p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
