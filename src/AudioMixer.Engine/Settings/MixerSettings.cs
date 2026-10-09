@@ -75,8 +75,16 @@ public sealed class MixerSettings
     /// <summary>Process name (lower-case, no .exe) to the channel the user assigned it to. Informational; Windows stores the real routing.</summary>
     public Dictionary<string, ChannelId> AppAssignments { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Reserved for EQ / presets (not implemented yet).</summary>
-    public Dictionary<string, object>? Eq { get; set; }
+    /// <summary>Per-channel EQ (Game, Chat, Media, Aux). Presets themselves live in presets.json.</summary>
+    public Dictionary<ChannelId, ChannelEqSettings>? Eq { get; set; }
+
+    public ChannelEqSettings ChannelEq(ChannelId id)
+    {
+        Eq ??= new();
+        if (!Eq.TryGetValue(id, out var e) || e is null)
+            Eq[id] = e = new ChannelEqSettings();
+        return e;
+    }
 
     public static Dictionary<ChannelId, string> DefaultNames() => Model.Channels.All.ToDictionary(c => c, c => c.ToString());
 
@@ -113,6 +121,9 @@ public sealed class MixerSettings
         ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
         if (!IsValidChatMixPair(ChatMixLeft, ChatMixRight)) { ChatMixLeft = ChannelId.Game; ChatMixRight = ChannelId.Chat; }
         foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;
+        Eq ??= new();
+        foreach (var k in Eq.Keys.Where(k => !EqLimits.HasEq(k)).ToList()) Eq.Remove(k);
+        foreach (var c in Model.Channels.AppChannels) ChannelEq(c).Normalize();
         Version = CurrentVersion;
     }
 

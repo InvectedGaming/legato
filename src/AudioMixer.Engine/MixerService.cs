@@ -31,7 +31,7 @@ public sealed record FaderChange(double? Volume, bool? Muted);
 /// Facade between the engine and any API/UI layer. The HTTP API (AudioMixer.App) talks only to this class.
 /// Thread-safe.
 /// </summary>
-public sealed class MixerService : IEngineTargetProvider, IDisposable
+public sealed partial class MixerService : IEngineTargetProvider, IDisposable
 {
     private readonly SettingsStore _store;
     private readonly IEndpointProvider _endpoints;
@@ -68,6 +68,7 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
         _saveTimer = new Timer(_ => SaveNow(), null, Timeout.Infinite, Timeout.Infinite);
         _engine = engineFactory is null ? new AudioEngine(this, logger) : engineFactory(this, logger);
         _engine.Gains = MixMath.Compute(_settings);
+        PushEq();
     }
 
     /// <summary>Raised (on any thread) after settings or devices change.</summary>
@@ -297,6 +298,7 @@ public sealed class MixerService : IEngineTargetProvider, IDisposable
             _engine.Gains = MixMath.Compute(_settings);
             ResolveDevicesLocked();
         }
+        PushEq();
         AfterChange();
         _engine.Poke();
     }

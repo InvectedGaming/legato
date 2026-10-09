@@ -173,6 +173,9 @@ public static class ApiEndpoints
             .WithName("restoreSettings").WithTags("Settings").WithSummary("Replace all settings with a previously exported document")
             .ProducesProblem(400);
 
+        // ---------- EQ and presets (EqEndpoints.cs) ----------
+        EqEndpoints.MapEq(api);
+
         // ---------- events ----------
         app.Map(Prefix + "/events", EventsEndpoint).ExcludeFromDescription();
     }

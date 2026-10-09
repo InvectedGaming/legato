@@ -26,7 +26,8 @@ public class RestContractTests
         var v = await Read<VersionInfo>(await host.Client().GetAsync("/api/v1/version"));
         Assert.Equal("1.0.0", v.Api);
         Assert.True(v.Capabilities.Channels && v.Capabilities.ChatMix && v.Capabilities.AppRouting && v.Capabilities.Meters);
-        Assert.False(v.Capabilities.Eq || v.Capabilities.Presets || v.Capabilities.MicProcessing || v.Capabilities.DeviceRename);
+        Assert.True(v.Capabilities.Eq && v.Capabilities.Presets);
+        Assert.False(v.Capabilities.MicProcessing || v.Capabilities.DeviceRename);
         Assert.Equal(new[] { ApiChannelId.Game, ApiChannelId.Chat, ApiChannelId.Media, ApiChannelId.Aux, ApiChannelId.Mic }, v.Limits.ChannelIds);
         Assert.DoesNotContain(ApiChannelId.Mic, v.Limits.RoutableChannelIds);
         Assert.Equal(100, v.Limits.VolumeMax);

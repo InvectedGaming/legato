@@ -20,4 +20,7 @@ public interface IAudioEngine : IDisposable
     (float[] sources, float monitor, float stream, float micOut) TakeMeters();
 
     IReadOnlyList<SlotStatus> GetStatus();
+
+    /// <summary>EQ values for an app channel (Game..Aux), applied before the monitoring/streaming split. The instance is never mutated afterwards.</summary>
+    void SetChannelEq(Model.ChannelId channel, Settings.EqValues values) { }
 }
