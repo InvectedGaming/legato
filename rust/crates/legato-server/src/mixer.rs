@@ -1,0 +1,942 @@
+//! The mixer state (settings, presets, device map, sessions, rename helper status) and the published v1 state with its
+//! version: every change is diffed per section (BEHAVIOUR.md 12) and each changed section becomes one delta event.
+//! One lock guards all of it, so a response's `X-State-Version` always matches its own deltas.
+
+use crate::problem::{ApiError, ApiResult};
+use legato_core::devices::{self, ChannelMap, EndpointInfo, Flow};
+use legato_core::eq::{self, EqValues};
+use legato_core::json::{num, tidy_numbers};
+use legato_core::mic::MicProcessing;
+use legato_core::model::{Category, ChannelId};
+use legato_core::num as n;
+use legato_core::presets::{self, Preset, PresetStore, Source};
+use legato_core::settings::{self, Fader, Settings};
+use legato_platform::{GainTable, HelperError, HelperInfo, Platform, Slot, SlotStatus, StreamState};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+use tokio::sync::mpsc;
+
+/// Event queue length per WebSocket client; a full queue on a state event closes the client (1013).
+pub const QUEUE_CAPACITY: usize = 512;
+/// A client with this many unsent frames gets no meter frames until it catches up.
+pub const METER_BACKLOG_LIMIT: usize = 4;
+pub const METER_RATE_HZ: u32 = 25;
+
+/// Rename helper reachability from the last ping.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HelperStatus {
+    pub available: bool,
+    pub version: Option<String>,
+    pub method: Option<String>,
+    pub error: Option<String>,
+}
+
+/// One app with audio sessions, as listed last.
+#[derive(Clone, Debug)]
+pub struct App {
+    pub pid: u32,
+    pub process_name: String,
+    pub display_name: String,
+    pub active: bool,
+    pub channel: Option<ChannelId>,
+    pub pinned_id: Option<String>,
+    pub pinned_name: Option<String>,
+    pub playing_on: Vec<(String, Option<ChannelId>)>,
+}
+
+pub struct Subscriber {
+    pub id: u64,
+    pub wants_meters: bool,
+    pub tx: mpsc::Sender<String>,
+    pub overflow: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The published state, section by section (API shapes).
+#[derive(Clone, Default)]
+pub struct Published {
+    pub channels: Vec<Value>,
+    pub master: Value,
+    pub chat_mix: Value,
+    pub devices: Value,
+    pub sessions: Value,
+    pub engine: Value,
+    pub eq: Vec<Value>,
+    pub presets: Value,
+    pub mic_processing: Value,
+    pub device_names: Value,
+}
+
+impl Published {
+    pub fn state(&self, version: u64) -> Value {
+        json!({
+            "version": version, "channels": self.channels, "master": self.master, "chatMix": self.chat_mix,
+            "devices": self.devices, "sessions": self.sessions, "engine": self.engine, "eq": self.eq, "presets": self.presets,
+            "micProcessing": self.mic_processing, "deviceNames": self.device_names,
+        })
+    }
+}
+
+/// Changes that follow a request: what the caller must do after releasing nothing (the lock is held throughout).
+pub struct Mixer {
+    pub settings: Settings,
+    pub settings_path: PathBuf,
+    pub presets: PresetStore,
+    pub platform: Platform,
+    pub sonar_db: PathBuf,
+    all_endpoints: Vec<EndpointInfo>,
+    pub map: ChannelMap,
+    outputs: Vec<EndpointInfo>,
+    inputs: Vec<EndpointInfo>,
+    monitor_device: Option<EndpointInfo>,
+    mic_device: Option<EndpointInfo>,
+    default_out: Option<String>,
+    default_in: Option<String>,
+    apps: Vec<App>,
+    pub helper: HelperStatus,
+    // published state
+    version: u64,
+    sections: HashMap<String, String>,
+    published: Option<Published>,
+    pub subscribers: Vec<Subscriber>,
+    next_sub: u64,
+    started: Instant,
+    /// Set after every settings change; the saver writes the file 0.5 s after the last one.
+    pub dirty: bool,
+    pushed_eq: [Option<EqValues>; 5],
+}
+
+fn fader_json(f: &Fader) -> Value {
+    json!({ "volume": num(f.volume), "muted": f.muted, "gainDb": n::gain_to_db(n::fader_gain(f.volume)) })
+}
+
+/// "CaptureGame" to "captureGame".
+fn camel(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+impl Mixer {
+    pub fn new(settings: Settings, settings_path: PathBuf, presets: PresetStore, platform: Platform, sonar_db: PathBuf) -> Mixer {
+        let mut m = Mixer {
+            settings,
+            settings_path,
+            presets,
+            platform,
+            sonar_db,
+            all_endpoints: Vec::new(),
+            map: ChannelMap {
+                backend: devices::VAC_BACKEND_NAME.into(),
+                problems: vec!["Not enumerated yet.".into()],
+                ..Default::default()
+            },
+            outputs: Vec::new(),
+            inputs: Vec::new(),
+            monitor_device: None,
+            mic_device: None,
+            default_out: None,
+            default_in: None,
+            apps: Vec::new(),
+            helper: HelperStatus { available: false, version: None, method: None, error: Some("Not checked yet.".into()) },
+            version: 0,
+            sections: HashMap::new(),
+            published: None,
+            subscribers: Vec::new(),
+            next_sub: 1,
+            started: Instant::now(),
+            dirty: false,
+            pushed_eq: Default::default(),
+        };
+        m.push_engine();
+        m
+    }
+
+    pub fn routing_simulated(&self) -> bool {
+        self.platform.routing.simulated()
+    }
+
+    // ---------- devices ----------
+
+    pub fn refresh_devices(&mut self) {
+        let all = self.platform.endpoints.endpoints();
+        let map = devices::map_vac(&all);
+        self.outputs = devices::real_devices(&all, Flow::Render, &map);
+        self.inputs = devices::real_devices(&all, Flow::Capture, &map);
+        self.default_out = self.platform.endpoints.default_endpoint(Flow::Render);
+        self.default_in = self.platform.endpoints.default_endpoint(Flow::Capture);
+        self.all_endpoints = all;
+        self.map = map;
+        self.resolve_devices();
+        self.platform.engine.poke();
+    }
+
+    fn real_or_none(&self, id: &Option<String>) -> Option<String> {
+        id.clone().filter(|i| !self.map.is_vac(i))
+    }
+
+    fn resolve_devices(&mut self) {
+        let dout = self.real_or_none(&self.default_out);
+        let din = self.real_or_none(&self.default_in);
+        let m = &self.settings.master;
+        self.monitor_device =
+            devices::resolve(&self.outputs, m.output_device_id.as_deref(), m.output_device_name.as_deref(), dout.as_deref()).cloned();
+        let mic = &self.settings.mic;
+        self.mic_device =
+            devices::resolve(&self.inputs, mic.input_device_id.as_deref(), mic.input_device_name.as_deref(), din.as_deref()).cloned();
+    }
+
+    pub fn set_output_device(&mut self, id: &str) -> ApiResult<()> {
+        let d = self
+            .outputs
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found(format!("Unknown or virtual output device '{id}'.")))?;
+        self.settings.master.output_device_id = Some(d.id);
+        self.settings.master.output_device_name = Some(d.friendly_name);
+        self.resolve_devices();
+        self.after_change();
+        Ok(())
+    }
+
+    pub fn set_input_device(&mut self, id: &str) -> ApiResult<()> {
+        let d = self
+            .inputs
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found(format!("Unknown or virtual input device '{id}'.")))?;
+        self.settings.mic.input_device_id = Some(d.id);
+        self.settings.mic.input_device_name = Some(d.friendly_name);
+        self.resolve_devices();
+        self.after_change();
+        Ok(())
+    }
+
+    // ---------- settings changes ----------
+
+    /// After a settings change: hand the new values to the engine and schedule the save.
+    pub fn after_change(&mut self) {
+        self.push_engine();
+        self.dirty = true;
+    }
+
+    fn push_engine(&mut self) {
+        let s = &self.settings;
+        let (l, r) = n::chatmix(s.chat_mix);
+        let mut g = GainTable::default();
+        for c in ChannelId::APP {
+            let f = s.channel(c);
+            let cm = if c == s.chat_mix_left {
+                l
+            } else if c == s.chat_mix_right {
+                r
+            } else {
+                1.0
+            };
+            g.monitor[c.index()] = (f.monitor.gain() * cm) as f32;
+            g.stream[c.index()] = f.stream.gain() as f32;
+        }
+        let main = s.mic.main.gain();
+        g.monitor[4] = (main * s.mic.monitor.gain()) as f32;
+        g.stream[4] = (main * s.mic.stream.gain()) as f32;
+        g.master_monitor = s.master.monitor.gain() as f32;
+        g.master_stream = s.master.stream.gain() as f32;
+        g.mic_out = main as f32;
+        self.platform.engine.set_gains(&g);
+        for (i, c) in ChannelId::EQ.into_iter().enumerate() {
+            let v = &self.settings.eq[i].values;
+            if self.pushed_eq[i].as_ref().is_some_and(|p| p.value_equals(v)) {
+                continue;
+            }
+            let mut snap = v.clone();
+            if c == ChannelId::Mic {
+                snap.limiter = false;
+            } else {
+                self.platform.engine.set_channel_eq(c, &snap);
+            }
+            self.pushed_eq[i] = Some(snap);
+        }
+        let mic_eq = self.pushed_eq[4].clone().unwrap_or_else(|| EqValues::flat(Category::Mic));
+        self.platform.engine.set_mic_processing(&self.settings.mic.processing, &mic_eq);
+    }
+
+    pub fn replace_settings(&mut self, s: Settings) {
+        self.settings = s;
+        self.resolve_devices();
+        self.after_change();
+        self.platform.engine.poke();
+    }
+
+    pub fn update_mic_processing(&mut self, edit: impl FnOnce(&mut MicProcessing)) {
+        edit(&mut self.settings.mic.processing);
+        self.settings.mic.processing.normalize();
+        self.after_change();
+    }
+
+    // ---------- sessions and routing ----------
+
+    /// Re-reads the app sessions (slow on Windows).
+    pub fn refresh_sessions(&mut self) {
+        let sessions = self.platform.sessions.sessions();
+        let names = |id: &str| -> String {
+            self.all_endpoints
+                .iter()
+                .find(|e| e.id.eq_ignore_ascii_case(id))
+                .map(|e| e.friendly_name.clone())
+                .unwrap_or_else(|| id.to_string())
+        };
+        let apps = sessions
+            .into_iter()
+            .map(|a| {
+                let pinned = self.platform.routing.get(a.pid);
+                let channel = self.map.channel_for_render_id(pinned.as_deref());
+                let playing_on = a
+                    .device_ids
+                    .iter()
+                    .map(|id| match self.map.channel_for_render_id(Some(id)) {
+                        Some(c) => (self.settings.display_name(c).to_string(), Some(c)),
+                        None => (names(id), None),
+                    })
+                    .collect();
+                App {
+                    pid: a.pid,
+                    process_name: a.process_name,
+                    display_name: a.display_name,
+                    active: a.active,
+                    channel,
+                    pinned_name: pinned.as_deref().map(names),
+                    pinned_id: pinned,
+                    playing_on,
+                }
+            })
+            .collect();
+        self.apps = apps;
+    }
+
+    /// Routes an app to a channel (None = the Windows default).
+    pub fn assign_app(&mut self, pid: u32, channel: Option<ChannelId>) -> ApiResult<()> {
+        let app = self
+            .platform
+            .sessions
+            .sessions()
+            .into_iter()
+            .find(|a| a.pid == pid)
+            .ok_or_else(|| ApiError::not_found(format!("No audio session for process {pid}.")))?;
+        match channel {
+            Some(c) => {
+                let render = self
+                    .map
+                    .render_id(c)
+                    .ok_or_else(|| ApiError::conflict(format!("No render endpoint mapped for {}.", c.name())))?
+                    .to_string();
+                self.platform.routing.set(pid, Some(&render)).map_err(|e| ApiError::new(503, "unavailable", e))?;
+                if !self.routing_simulated() {
+                    self.settings.set_assignment(&app.process_name, c);
+                }
+            }
+            None => {
+                self.platform.routing.set(pid, None).map_err(|e| ApiError::new(503, "unavailable", e))?;
+                if !self.routing_simulated() {
+                    self.settings.remove_assignment(&app.process_name);
+                }
+            }
+        }
+        self.after_change();
+        Ok(())
+    }
+
+    pub fn reset_all_apps(&mut self) -> ApiResult<()> {
+        self.platform.routing.clear_all().map_err(|e| ApiError::new(503, "unavailable", e))?;
+        if !self.routing_simulated() {
+            self.settings.app_assignments.clear();
+        }
+        self.after_change();
+        Ok(())
+    }
+
+    // ---------- EQ and presets ----------
+
+    pub fn update_eq(&mut self, c: ChannelId, edit: impl FnOnce(&mut EqValues)) {
+        let e = self.settings.eq_mut(c);
+        let mut v = e.values.clone();
+        edit(&mut v);
+        v.normalize(c.category());
+        e.values = v;
+        self.after_change();
+    }
+
+    pub fn apply_preset(&mut self, c: ChannelId, preset_id: &str) -> ApiResult<()> {
+        let p = self.presets.find(preset_id).cloned().ok_or_else(|| ApiError::not_found(format!("Unknown preset '{preset_id}'.")))?;
+        check_category(&p, c)?;
+        let e = self.settings.eq_mut(c);
+        e.values = p.values.clone();
+        e.preset_id = Some(p.id);
+        self.after_change();
+        Ok(())
+    }
+
+    pub fn create_preset(
+        &mut self,
+        name: &str,
+        channel: Option<ChannelId>,
+        values: Option<EqValues>,
+        from: Option<ChannelId>,
+    ) -> ApiResult<Preset> {
+        let name = legato_core::names::check_preset_name(name).map_err(ApiError::bad_request)?;
+        let mut channel = channel;
+        if let Some(fc) = from {
+            if let Some(h) = channel {
+                if h.category() != fc.category() {
+                    return Err(ApiError::bad_request("channel and fromChannel must both be the mic, or both app channels."));
+                }
+            }
+            if channel.is_none() && fc == ChannelId::Mic {
+                channel = Some(ChannelId::Mic);
+            }
+        }
+        let category = channel.map(|c| c.category()).unwrap_or(Category::Channel);
+        if self.presets.stored.len() >= eq::MAX_USER_PRESETS {
+            return Err(ApiError::conflict(format!("At most {} presets can be stored.", eq::MAX_USER_PRESETS)));
+        }
+        let mut v = match (values, from) {
+            (Some(v), _) => v,
+            (None, Some(fc)) => self.settings.eq(fc).values.clone(),
+            (None, None) => EqValues::flat(category),
+        };
+        v.normalize(category);
+        let preset = Preset { id: presets::new_id(), name, channel, source: Source::User, source_id: None, values: v };
+        self.presets.upsert(preset.clone());
+        if let Some(src) = from {
+            self.settings.eq_mut(src).preset_id = Some(preset.id.clone());
+        }
+        self.save_presets()?;
+        self.after_change();
+        Ok(preset)
+    }
+
+    pub fn update_preset(
+        &mut self,
+        id: &str,
+        name: Option<&str>,
+        set_channel: bool,
+        channel: Option<ChannelId>,
+        values: Option<EqValues>,
+    ) -> ApiResult<()> {
+        let name = name.map(legato_core::names::check_preset_name).transpose().map_err(ApiError::bad_request)?;
+        let p = self.presets.find(id).ok_or_else(|| ApiError::not_found(format!("Unknown preset '{id}'.")))?;
+        if p.built_in() {
+            return Err(ApiError::conflict("Built-in presets cannot be changed. Save a copy instead."));
+        }
+        let category = p.category();
+        if set_channel && channel.map(|c| c.category()).unwrap_or(Category::Channel) != category {
+            return Err(ApiError::bad_request("A preset's category cannot change."));
+        }
+        let p = self.presets.find_stored_mut(id).expect("stored preset");
+        if let Some(n) = name {
+            p.name = n;
+        }
+        if set_channel {
+            p.channel = channel;
+        }
+        if let Some(mut v) = values {
+            v.normalize(category);
+            p.values = v;
+        }
+        self.save_presets()?;
+        self.after_change();
+        Ok(())
+    }
+
+    pub fn delete_preset(&mut self, id: &str) -> ApiResult<()> {
+        let p = self.presets.find(id).ok_or_else(|| ApiError::not_found(format!("Unknown preset '{id}'.")))?;
+        if p.built_in() {
+            return Err(ApiError::conflict("Built-in presets cannot be deleted."));
+        }
+        self.presets.remove(id);
+        for e in self.settings.eq.iter_mut() {
+            if e.preset_id.as_deref() == Some(id) {
+                e.preset_id = None;
+            }
+        }
+        self.save_presets()?;
+        self.after_change();
+        Ok(())
+    }
+
+    pub fn save_presets(&self) -> ApiResult<()> {
+        self.presets.save().map_err(|e| ApiError::conflict(format!("Saving presets failed: {e}")))
+    }
+
+    pub fn eq_json(&self, c: ChannelId) -> Value {
+        let e = self.settings.eq(c);
+        let preset = e.preset_id.as_deref().and_then(|id| self.presets.find(id));
+        json!({
+            "channel": c.wire(),
+            "presetId": preset.map(|p| p.id.clone()),
+            "presetName": preset.map(|p| p.name.clone()),
+            "modified": preset.is_some_and(|p| !p.values.value_equals(&e.values)),
+            "eq": e.values.to_api(),
+        })
+    }
+
+    // ---------- rename helper ----------
+
+    /// Pings the helper; true when the status changed.
+    pub fn check_helper(&mut self) -> bool {
+        let next = match self.platform.helper.ping() {
+            Ok(HelperInfo { version, method }) => HelperStatus { available: true, version, method, error: None },
+            Err(HelperError::Unavailable(m)) => HelperStatus { available: false, version: None, method: None, error: Some(m) },
+            Err(HelperError::Rejected { code, message }) => HelperStatus {
+                available: false,
+                version: None,
+                method: None,
+                error: Some(format!("The helper answered with an error ({code}): {message}")),
+            },
+        };
+        let changed = next != self.helper;
+        self.helper = next;
+        changed
+    }
+
+    pub fn set_reapply(&mut self, on: bool) {
+        self.settings.reapply_device_names = on;
+        self.after_change();
+    }
+
+    // ---------- published state ----------
+
+    fn virtual_device(&self, c: ChannelId, apps_record: bool) -> Value {
+        let m = self.map.get(c);
+        let render = m.and_then(|m| m.render.as_ref()).map(|e| e.friendly_name.clone());
+        let capture = m.and_then(|m| m.capture.as_ref()).map(|e| e.friendly_name.clone());
+        let mapped = match m {
+            None => false,
+            Some(m) if c.is_app() => m.is_complete(),
+            Some(m) => m.render.as_ref().is_some_and(|e| e.active),
+        };
+        json!({
+            "line": m.map(|m| m.line), "playbackEndpoint": render, "recordingEndpoint": capture,
+            "appEndpoint": if apps_record { capture } else { render }, "mapped": mapped,
+        })
+    }
+
+    fn device_json(e: &EndpointInfo, selected: Option<&str>, default: Option<&str>) -> Value {
+        json!({
+            "id": e.id, "name": e.friendly_name,
+            "isWindowsDefault": default.is_some_and(|d| d.eq_ignore_ascii_case(&e.id)),
+            "selected": selected.is_some_and(|s| s.eq_ignore_ascii_case(&e.id)),
+        })
+    }
+
+    fn channels_json(&self) -> Vec<Value> {
+        let s = &self.settings;
+        let (cl, cr) = n::chatmix(s.chat_mix);
+        let cm = |c: ChannelId| {
+            if c == s.chat_mix_left {
+                cl
+            } else if c == s.chat_mix_right {
+                cr
+            } else {
+                1.0
+            }
+        };
+        let mm = s.master.monitor.gain();
+        let ms = s.master.stream.gain();
+        let eff = |mon: f64, st: f64| json!({ "monitoringDb": n::gain_to_db(mon * mm), "streamingDb": n::gain_to_db(st * ms) });
+        let mut list: Vec<Value> = ChannelId::APP
+            .into_iter()
+            .map(|c| {
+                let f = s.channel(c);
+                json!({
+                    "id": c.wire(), "name": s.display_name(c), "defaultName": c.name(), "kind": "playback", "routable": true,
+                    "main": null, "monitoring": fader_json(&f.monitor), "streaming": fader_json(&f.stream),
+                    "effective": eff(f.monitor.gain() * cm(c), f.stream.gain()), "virtualDevice": self.virtual_device(c, false),
+                })
+            })
+            .collect();
+        let m = &s.mic;
+        let main = m.main.gain();
+        list.push(json!({
+            "id": "mic", "name": s.display_name(ChannelId::Mic), "defaultName": "Mic", "kind": "microphone", "routable": false,
+            "main": fader_json(&m.main), "monitoring": fader_json(&m.monitor), "streaming": fader_json(&m.stream),
+            "effective": eff(main * m.monitor.gain(), main * m.stream.gain()), "virtualDevice": self.virtual_device(ChannelId::Mic, true),
+        }));
+        list
+    }
+
+    fn master_json(&self) -> Value {
+        let s = &self.settings;
+        let out = self.monitor_device.as_ref().map(|d| Self::device_json(d, Some(&d.id), self.default_out.as_deref()));
+        json!({
+            "monitoring": { "id": "monitoring", "name": "Monitoring", "defaultName": "Monitoring", "renameable": false,
+                            "fader": fader_json(&s.master.monitor), "outputDevice": out, "virtualDevice": null },
+            "streaming": { "id": "streaming", "name": s.display_name(ChannelId::Stream), "defaultName": "Stream", "renameable": true,
+                           "fader": fader_json(&s.master.stream), "outputDevice": null, "virtualDevice": self.virtual_device(ChannelId::Stream, true) },
+        })
+    }
+
+    pub fn chatmix_json(&self) -> Value {
+        let s = &self.settings;
+        let (l, r) = n::chatmix(s.chat_mix);
+        let level = |c: ChannelId| {
+            n::round(
+                (if c == s.chat_mix_left {
+                    l
+                } else if c == s.chat_mix_right {
+                    r
+                } else {
+                    1.0
+                }) * 100.0,
+                1,
+            )
+        };
+        json!({
+            "balance": num(s.chat_mix), "left": s.chat_mix_left.wire(), "right": s.chat_mix_right.wire(),
+            "leftLevel": level(s.chat_mix_left), "rightLevel": level(s.chat_mix_right),
+            "gameLevel": level(ChannelId::Game), "chatLevel": level(ChannelId::Chat),
+        })
+    }
+
+    fn devices_json(&self) -> Value {
+        let out_id = self.monitor_device.as_ref().map(|d| d.id.clone());
+        let in_id = self.mic_device.as_ref().map(|d| d.id.clone());
+        json!({
+            "outputs": self.outputs.iter().map(|d| Self::device_json(d, out_id.as_deref(), self.default_out.as_deref())).collect::<Vec<_>>(),
+            "inputs": self.inputs.iter().map(|d| Self::device_json(d, in_id.as_deref(), self.default_in.as_deref())).collect::<Vec<_>>(),
+            "selectedOutputId": out_id, "selectedInputId": in_id,
+        })
+    }
+
+    pub fn app_json(a: &App) -> Value {
+        let route = if a.channel.is_some() {
+            "channel"
+        } else if a.pinned_id.is_some() {
+            "otherDevice"
+        } else {
+            "default"
+        };
+        json!({
+            "pid": a.pid, "processName": a.process_name, "displayName": a.display_name, "active": a.active, "route": route,
+            "channel": a.channel.filter(|c| c.is_app()).map(|c| c.wire()),
+            "pinnedDevice": if route == "otherDevice" { a.pinned_name.clone() } else { None },
+            "playingOn": a.playing_on.iter().map(|(name, c)| json!({
+                "name": name, "channel": c.filter(|c| *c != ChannelId::Stream).map(|c| c.wire()),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn stream_json(st: &SlotStatus) -> Value {
+        let render = st.slot.is_render();
+        json!({
+            "id": camel(st.slot.name()), "direction": if render { "render" } else { "capture" }, "target": st.slot.target(),
+            "state": st.state.wire(), "deviceId": st.device_id, "deviceName": st.device_name, "error": st.error,
+            "sampleRate": if st.sample_rate > 0 { Some(st.sample_rate) } else { None },
+            "underruns": st.underruns, "droppedFrames": st.dropped_frames,
+            "driftPpm": if render && st.sample_rate > 0 { Some(n::correction_to_ppm(st.correction)) } else { None },
+        })
+    }
+
+    fn engine_json(&self, status: &[SlotStatus]) -> Value {
+        let mut problems = self.map.problems.clone();
+        for st in status {
+            if let Some(e) = &st.error {
+                problems.push(format!("{}: {e}", camel(st.slot.name())));
+            }
+        }
+        let outputs_running = status.iter().filter(|s| s.slot.is_render() && s.state == StreamState::Running).count();
+        let health = if outputs_running == 0 {
+            "down"
+        } else if !problems.is_empty() || status.iter().any(|s| s.device_id.is_some() && s.state != StreamState::Running) {
+            "degraded"
+        } else {
+            "ok"
+        };
+        json!({
+            "backend": self.map.backend, "status": health, "problems": problems,
+            "streams": status.iter().map(Self::stream_json).collect::<Vec<_>>(),
+        })
+    }
+
+    fn mic_processing_json(&self, status: &[SlotStatus]) -> Value {
+        let p = &self.settings.mic.processing;
+        let mic = status.iter().find(|s| s.slot == Slot::CaptureMic);
+        let running = mic.is_some_and(|m| m.state == StreamState::Running);
+        let rate = mic.map(|m| m.sample_rate).unwrap_or(0);
+        let ns_error = self.platform.engine.noise_suppressor_error();
+        let available = ns_error.is_none();
+        let status_text: Option<String> = if let Some(e) = ns_error {
+            Some(e)
+        } else if !p.enabled {
+            Some("Mic processing is off.".into())
+        } else if !p.noise_suppression.enabled {
+            Some("Noise suppression is off.".into())
+        } else if !running {
+            Some("The mic is not running.".into())
+        } else if !n::denoiser_supports_rate(rate) {
+            Some(format!("The mic runs at {rate} Hz; noise suppression supports {}..{} Hz.", n::RESAMPLER_MIN_RATE, n::RESAMPLER_MAX_RATE))
+        } else {
+            None
+        };
+        let active = status_text.is_none();
+        let resampled = running && rate != n::DENOISER_RATE && n::denoiser_supports_rate(rate);
+        let ns_latency = n::round(n::denoiser_latency_ms(if running { rate } else { n::DENOISER_RATE }), 2);
+        let c = &p.compressor;
+        let e = p.compressor_effective();
+        let (g, l) = (&p.gate, &p.limiter);
+        json!({
+            "enabled": p.enabled,
+            "order": ["inputGain", "highPass", "noiseSuppression", "gate", "eq", "compressor", "limiter"],
+            "latencyMs": if active { ns_latency } else { 0.0 },
+            "inputGain": { "enabled": p.input_gain.enabled, "gainDb": num(p.input_gain.gain_db) },
+            "highPass": { "enabled": p.high_pass.enabled, "frequencyHz": num(p.high_pass.frequency_hz) },
+            "noiseSuppression": { "enabled": p.noise_suppression.enabled, "strength": num(p.noise_suppression.strength), "engine": "rnnoise",
+                                  "available": available, "active": active, "status": status_text, "latencyMs": ns_latency, "resampled": resampled },
+            "gate": { "enabled": g.enabled, "thresholdDb": num(g.threshold_db), "hysteresisDb": num(g.hysteresis_db), "attackMs": num(g.attack_ms),
+                      "holdMs": num(g.hold_ms), "releaseMs": num(g.release_ms), "rangeDb": num(g.range_db) },
+            "compressor": { "enabled": c.enabled, "mode": c.mode.wire(), "amount": num(c.amount), "thresholdDb": num(c.threshold_db),
+                            "ratio": num(c.ratio), "attackMs": num(c.attack_ms), "releaseMs": num(c.release_ms), "kneeDb": num(c.knee_db),
+                            "makeupDb": num(c.makeup_db),
+                            "effective": { "thresholdDb": e.threshold_db, "ratio": e.ratio, "attackMs": e.attack_ms, "releaseMs": e.release_ms,
+                                           "kneeDb": e.knee_db, "makeupDb": e.makeup_db } },
+            "limiter": { "enabled": l.enabled, "ceilingDb": num(l.ceiling_db), "releaseMs": num(l.release_ms) },
+        })
+    }
+
+    fn target(c: ChannelId) -> &'static str {
+        if c == ChannelId::Stream {
+            "streaming"
+        } else {
+            c.wire()
+        }
+    }
+
+    fn device_names_json(&self) -> Value {
+        let h = &self.helper;
+        let lines: Vec<Value> = self
+            .map
+            .channels
+            .iter()
+            .map(|c| {
+                let playback = c.render.as_ref().and_then(|e| e.description.clone());
+                let recording = c.capture.as_ref().and_then(|e| e.description.clone());
+                let applied = self.settings.windows_device_name(c.line).map(str::to_string);
+                let up_to_date = match &applied {
+                    None => true,
+                    Some(a) => [&playback, &recording].iter().all(|n| n.as_ref().is_none_or(|n| n == a)),
+                };
+                json!({ "line": c.line, "target": Self::target(c.channel), "playbackName": playback, "recordingName": recording,
+                        "appliedName": applied, "upToDate": up_to_date })
+            })
+            .collect();
+        json!({
+            "helperAvailable": h.available, "helperVersion": h.version, "method": h.method,
+            "helperError": if h.available { None } else { h.error.clone() },
+            "reapplyOnStart": self.settings.reapply_device_names, "nameMaxLength": legato_core::names::DEVICE_NAME_MAX, "lines": lines,
+        })
+    }
+
+    fn build(&self) -> Published {
+        let status = self.platform.engine.status();
+        let mut p = Published {
+            channels: self.channels_json(),
+            master: self.master_json(),
+            chat_mix: self.chatmix_json(),
+            devices: self.devices_json(),
+            sessions: Value::Array(self.apps.iter().map(Self::app_json).collect()),
+            engine: self.engine_json(&status),
+            eq: ChannelId::EQ.into_iter().map(|c| self.eq_json(c)).collect(),
+            presets: Value::Array(self.presets.all().map(Preset::to_api).collect()),
+            mic_processing: self.mic_processing_json(&status),
+            device_names: self.device_names_json(),
+        };
+        p.channels.iter_mut().for_each(tidy_numbers);
+        p.eq.iter_mut().for_each(tidy_numbers);
+        for v in [
+            &mut p.master,
+            &mut p.chat_mix,
+            &mut p.devices,
+            &mut p.sessions,
+            &mut p.engine,
+            &mut p.presets,
+            &mut p.mic_processing,
+            &mut p.device_names,
+        ] {
+            tidy_numbers(v);
+        }
+        p
+    }
+
+    /// Re-reads the state, emits one delta per changed section (version + 1 each) and returns the new state.
+    pub fn publish(&mut self) -> &Published {
+        let p = self.build();
+        let mut events: Vec<(&'static str, Value)> = Vec::new();
+        let mut diff = |key: String, ty: &'static str, data: &Value, events: &mut Vec<(&'static str, Value)>| {
+            let text = data.to_string();
+            if self.sections.get(&key) == Some(&text) {
+                return;
+            }
+            self.sections.insert(key, text);
+            events.push((ty, data.clone()));
+        };
+        for (i, c) in p.channels.iter().enumerate() {
+            diff(format!("channel:{i}"), "channel.updated", c, &mut events);
+        }
+        diff("master".into(), "master.updated", &p.master, &mut events);
+        diff("chatmix".into(), "chatmix.updated", &p.chat_mix, &mut events);
+        diff("devices".into(), "devices.changed", &p.devices, &mut events);
+        diff("sessions".into(), "sessions.changed", &p.sessions, &mut events);
+        diff("engine".into(), "engine.status", &p.engine, &mut events);
+        for (i, e) in p.eq.iter().enumerate() {
+            diff(format!("eq:{i}"), "eq.updated", e, &mut events);
+        }
+        diff("presets".into(), "presets.changed", &p.presets, &mut events);
+        diff("micProcessing".into(), "mic.processing.updated", &p.mic_processing, &mut events);
+        diff("deviceNames".into(), "devices.renamed", &p.device_names, &mut events);
+        if self.published.is_some() {
+            for (ty, data) in events {
+                self.version += 1;
+                let frame = json!({ "type": ty, "version": self.version, "data": data }).to_string();
+                self.broadcast(&frame, false);
+            }
+        }
+        self.published = Some(p);
+        self.published.as_ref().expect("published")
+    }
+
+    /// The current published state (publishing once if nothing was published yet).
+    pub fn current(&mut self) -> &Published {
+        if self.published.is_none() {
+            self.publish();
+        }
+        self.published.as_ref().expect("published")
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn state_json(&mut self) -> Value {
+        let v = self.version;
+        self.current().state(v)
+    }
+
+    pub fn health_json(&mut self) -> Value {
+        let v = self.version;
+        let up = self.started.elapsed().as_secs();
+        let e = self.current().engine.clone();
+        let streams = e["streams"].as_array().cloned().unwrap_or_default();
+        json!({
+            "status": e["status"], "version": v, "backend": e["backend"], "problems": e["problems"],
+            "streamsRunning": streams.iter().filter(|s| s["state"] == "running").count(),
+            "streamsFailed": streams.iter().filter(|s| s["state"] == "failed").count(),
+            "uptimeSeconds": up,
+        })
+    }
+
+    // ---------- subscribers ----------
+
+    /// Registers a WebSocket client; its queue starts with the snapshot.
+    pub fn subscribe(&mut self, wants_meters: bool) -> (u64, mpsc::Receiver<String>, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let v = self.version;
+        let snapshot = json!({ "type": "snapshot", "version": v, "data": self.current().state(v) }).to_string();
+        let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+        let _ = tx.try_send(snapshot);
+        let id = self.next_sub;
+        self.next_sub += 1;
+        let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.subscribers.push(Subscriber { id, wants_meters, tx, overflow: overflow.clone() });
+        (id, rx, overflow)
+    }
+
+    pub fn unsubscribe(&mut self, id: u64) {
+        self.subscribers.retain(|s| s.id != id);
+    }
+
+    pub fn has_meter_subscribers(&self) -> bool {
+        self.subscribers.iter().any(|s| s.wants_meters)
+    }
+
+    fn broadcast(&mut self, frame: &str, is_meter: bool) {
+        self.subscribers.retain(|s| {
+            if is_meter {
+                let unsent = s.tx.max_capacity() - s.tx.capacity();
+                if s.wants_meters && unsent < METER_BACKLOG_LIMIT {
+                    let _ = s.tx.try_send(frame.to_string());
+                }
+                return true;
+            }
+            match s.tx.try_send(frame.to_string()) {
+                Ok(()) => true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    // A state event cannot be dropped: close the client so it reconnects and gets a fresh snapshot.
+                    s.overflow.store(true, std::sync::atomic::Ordering::SeqCst);
+                    false
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            }
+        });
+    }
+
+    /// Sends one meter frame (version = the current state version) to clients that want meters and keep up.
+    pub fn broadcast_meters(&mut self, meters: &Value) {
+        if self.subscribers.is_empty() {
+            return;
+        }
+        let frame = json!({ "type": "meters", "version": self.version, "data": meters }).to_string();
+        self.broadcast(&frame, true);
+    }
+
+    /// Meters since the last call, in the API shape.
+    pub fn take_meters(&self) -> Value {
+        let m = self.platform.engine.take_meters();
+        let mp = m.mic;
+        let db = |v: f32| if v.is_finite() { n::round(f64::from(v).max(0.0), 1) } else { 0.0 };
+        let mut v = json!({
+            "game": n::meter_level(m.sources[0]), "chat": n::meter_level(m.sources[1]), "media": n::meter_level(m.sources[2]),
+            "aux": n::meter_level(m.sources[3]), "mic": n::meter_level(m.sources[4]), "micOut": n::meter_level(m.mic_out),
+            "monitoring": n::meter_level(m.monitor), "streaming": n::meter_level(m.stream),
+            "micProcessing": {
+                "active": mp.active, "input": n::meter_level(mp.input), "output": n::meter_level(mp.output), "gateOpen": mp.gate_open,
+                "gateReductionDb": db(mp.gate_reduction_db), "compressorReductionDb": db(mp.compressor_reduction_db),
+                "limiterReductionDb": db(mp.limiter_reduction_db),
+                "voiceProbability": mp.voice_probability.filter(|v| v.is_finite()).map(|v| n::round(f64::from(v).clamp(0.0, 1.0), 3)),
+            },
+        });
+        tidy_numbers(&mut v);
+        v
+    }
+
+    /// Ends every event stream (clients see 1001 and reconnect later).
+    pub fn close_subscribers(&mut self) {
+        self.subscribers.clear();
+    }
+
+    // ---------- settings file ----------
+
+    pub fn save_now(&mut self) {
+        self.dirty = false;
+        if let Err(e) = settings::save(&self.settings_path, &self.settings) {
+            crate::log::warn(&format!("Saving settings failed: {e}"));
+        }
+    }
+
+    pub fn find_app(&self, pid: u32) -> Option<&App> {
+        self.apps.iter().find(|a| a.pid == pid)
+    }
+}
+
+fn check_category(p: &Preset, c: ChannelId) -> ApiResult<()> {
+    if p.category() == c.category() {
+        return Ok(());
+    }
+    Err(ApiError::conflict(if p.category() == Category::Mic {
+        format!("'{}' is a mic preset; it can only be applied to the mic.", p.name)
+    } else {
+        format!("'{}' is a channel preset; the mic takes mic presets only.", p.name)
+    }))
+}

@@ -9,3 +9,6 @@ node_modules/
 # design-review scratch (impeccable)
 .impeccable/review/
 .impeccable/questions/
+
+# Rust build output
+rust/target/

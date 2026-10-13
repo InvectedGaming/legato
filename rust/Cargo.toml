@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/legato-core", "crates/legato-platform", "crates/legato-server"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# Pinned below 1.0.152: later versions pull foldhash (Zlib licence) into preserve_order. See THIRD_PARTY_NOTICES.md.
+serde_json = { version = "=1.0.151", features = ["preserve_order"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
