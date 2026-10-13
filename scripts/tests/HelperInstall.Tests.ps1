@@ -213,6 +213,124 @@ Test 'originals snapshot is read from originals.json' {
     Assert-Equal 0 (Read-OriginalsSnapshot (Join-Path $tempRoot 'missing.json')).Count
 }
 
+Write-Host 'Service registration (sc.exe and New-Service are mocked; nothing is registered)'
+$svcExe = 'C:\Program Files\audiomixer\helper\AudioMixer.Helper.exe'
+$scPath = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
+$script:calls = New-Object Collections.ArrayList
+$script:scExit = 0
+$script:fakeService = $null
+$script:fakeCim = $null
+# Global functions shadow the cmdlets for the module's code too (functions are found before cmdlets).
+function global:Start-Process {
+    [CmdletBinding()] param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, [switch]$NoNewWindow)
+    [void]$script:calls.Add([pscustomobject]@{ Cmd = 'Start-Process'; FilePath = $FilePath; ArgumentList = $ArgumentList; Wait = [bool]$Wait; PassThru = [bool]$PassThru })
+    [pscustomobject]@{ ExitCode = $script:scExit }
+}
+function global:New-Service {
+    [CmdletBinding()] param($Name, $BinaryPathName, $DisplayName, $Description, $StartupType, $Credential)
+    [void]$script:calls.Add([pscustomobject]@{ Cmd = 'New-Service'; Bound = $PSBoundParameters })
+}
+function global:Get-Service { [CmdletBinding()] param($Name) $script:fakeService }
+function global:Get-CimInstance { [CmdletBinding()] param($ClassName, $Filter) $script:fakeCim }
+function Reset-Mocks { $script:calls.Clear(); $script:scExit = 0; $script:fakeService = $null; $script:fakeCim = $null }
+$desc = 'Renames Virtual Audio Cable line endpoints for audiomixer (local named pipe, one user account only).'
+try {
+    Test 'native argument quoting (C runtime rules)' {
+        Assert-Equal 'auto' (ConvertTo-NativeArgument 'auto')
+        Assert-Equal 'binPath=' (ConvertTo-NativeArgument 'binPath=')
+        Assert-Equal '""' (ConvertTo-NativeArgument '')
+        Assert-Equal '"a b"' (ConvertTo-NativeArgument 'a b')
+        Assert-Equal '"\"C:\Program Files\x.exe\""' (ConvertTo-NativeArgument '"C:\Program Files\x.exe"')
+        Assert-Equal '"C:\a b\\"' (ConvertTo-NativeArgument 'C:\a b\')
+        Assert-Equal '"a\\\"b"' (ConvertTo-NativeArgument 'a\"b')
+    }
+    Test 'a new service is created with New-Service: quoted image path, automatic, LocalSystem (no credential)' {
+        Reset-Mocks
+        Register-HelperService -Name 'AudioMixerHelper' -Exe $svcExe -DisplayName 'audiomixer device-rename helper' -Description $desc
+        Assert-Equal 1 $script:calls.Count
+        $b = $script:calls[0].Bound
+        Assert-Equal 'New-Service' $script:calls[0].Cmd
+        Assert-Equal 'AudioMixerHelper' $b['Name']
+        Assert-True ($b['BinaryPathName'] -ceq ('"' + $svcExe + '"')) "BinaryPathName was [$($b['BinaryPathName'])]"
+        Assert-Equal 'Automatic' $b['StartupType']
+        Assert-Equal 'audiomixer device-rename helper' $b['DisplayName']
+        Assert-Equal $desc $b['Description']
+        Assert-True (-not $b.ContainsKey('Credential')) 'a credential was passed (the service must run as LocalSystem)'
+    }
+    Test 'an existing service (update or re-run) is reconfigured with sc.exe config, binPath quoted as one token' {
+        Reset-Mocks
+        $script:fakeService = [pscustomobject]@{ Name = 'AudioMixerHelper'; Status = 'Stopped' }
+        Register-HelperService -Name 'AudioMixerHelper' -Exe $svcExe -DisplayName 'audiomixer device-rename helper' -Description $desc
+        Assert-Equal 2 $script:calls.Count
+        foreach ($c in $script:calls) {
+            Assert-Equal 'Start-Process' $c.Cmd
+            Assert-Equal $scPath $c.FilePath
+            Assert-True ($c.ArgumentList -is [string]) 'ArgumentList must be one pre-quoted string'
+            Assert-True ($c.Wait -and $c.PassThru) 'must wait and read the exit code'
+        }
+        Assert-Equal ('config AudioMixerHelper binPath= "\"' + $svcExe + '\"" start= auto obj= LocalSystem DisplayName= "audiomixer device-rename helper"') $script:calls[0].ArgumentList
+        Assert-Equal ('description AudioMixerHelper "' + $desc + '"') $script:calls[1].ArgumentList
+    }
+    Test 'sc.exe config failure stops the install' {
+        Reset-Mocks
+        $script:fakeService = [pscustomobject]@{ Name = 'AudioMixerHelper' }
+        $script:scExit = 1639
+        Assert-Throws { Register-HelperService -Name 'AudioMixerHelper' -Exe $svcExe -DisplayName 'd' -Description 'd' } '*sc.exe config*1639*'
+    }
+    Test 'recovery: every sc.exe option and value is its own token, none with quotes' {
+        Reset-Mocks
+        Set-HelperServiceRecovery -Name 'AudioMixerHelper'
+        Assert-Equal 'failure AudioMixerHelper reset= 86400 actions= restart/5000/restart/5000/restart/60000' $script:calls[0].ArgumentList
+        $script:scExit = 5
+        Assert-Throws { Set-HelperServiceRecovery -Name 'AudioMixerHelper' } '*sc.exe failure*(5)*'
+    }
+    Test 'registration check fails closed unless the image path is exactly the quoted path, as LocalSystem' {
+        Reset-Mocks
+        $script:fakeCim = [pscustomobject]@{ PathName = '"' + $svcExe + '"'; StartName = 'LocalSystem' }
+        Assert-HelperServiceRegistration -Name 'AudioMixerHelper' -Exe $svcExe
+        $script:fakeCim = [pscustomobject]@{ PathName = $svcExe; StartName = 'LocalSystem' }
+        Assert-Throws { Assert-HelperServiceRegistration -Name 'AudioMixerHelper' -Exe $svcExe } '*image path*Not starting it*'
+        $script:fakeCim = [pscustomobject]@{ PathName = '"C:\Program"'; StartName = 'LocalSystem' }
+        Assert-Throws { Assert-HelperServiceRegistration -Name 'AudioMixerHelper' -Exe $svcExe } '*image path*'
+        $script:fakeCim = [pscustomobject]@{ PathName = '"' + $svcExe + '"'; StartName = '.\someone' }
+        Assert-Throws { Assert-HelperServiceRegistration -Name 'AudioMixerHelper' -Exe $svcExe } '*expected LocalSystem*'
+        $script:fakeCim = $null
+        Assert-Throws { Assert-HelperServiceRegistration -Name 'AudioMixerHelper' -Exe $svcExe } '*not registered*'
+    }
+    Test 'install/uninstall scripts never call sc.exe directly (only through Invoke-Sc)' {
+        foreach ($name in 'install-helper.ps1', 'uninstall-helper.ps1') {
+            $direct = @(Get-Content -LiteralPath (Join-Path $scripts $name) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '(^|[\s;&(|])sc(\.exe)?\s' })
+            Assert-Equal 0 $direct.Count
+        }
+    }
+}
+finally {
+    foreach ($f in 'Start-Process', 'New-Service', 'Get-Service', 'Get-CimInstance') { Remove-Item -LiteralPath "Function:\global:$f" -ErrorAction SilentlyContinue }
+}
+Test 'the sc.exe command line splits into exactly the intended tokens (real argv parser)' {
+    # A tiny console exe that prints each argv element on its own line, parsed by the same C runtime rules sc.exe uses.
+    $echoExe = Join-Path $tempRoot 'argv-echo.exe'
+    try {
+        Add-Type -OutputType ConsoleApplication -OutputAssembly $echoExe -TypeDefinition 'public static class P { public static void Main(string[] a) { foreach (var s in a) System.Console.WriteLine("[" + s + "]"); } }'
+    }
+    catch { Write-Host "        (skipped: cannot compile a console exe here: $($_.Exception.Message))"; return }
+    $tokens = @('config', 'AudioMixerHelper', 'binPath=', ('"' + $svcExe + '"'), 'start=', 'auto', 'obj=', 'LocalSystem', 'DisplayName=', 'audiomixer device-rename helper')
+    $out = Join-Path $tempRoot 'argv-echo.txt'
+    $p = Microsoft.PowerShell.Management\Start-Process -FilePath $echoExe -ArgumentList (Join-NativeArguments $tokens) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out
+    Assert-Equal 0 $p.ExitCode
+    $got = @(Get-Content -LiteralPath $out)
+    Assert-Equal $tokens.Count $got.Count
+    for ($i = 0; $i -lt $tokens.Count; $i++) { Assert-True ($got[$i] -ceq "[$($tokens[$i])]") "token $i is $($got[$i]), expected [$($tokens[$i])]" }
+}
+Test 'leftover staging/old folders that are not trusted are left in place' {
+    $app = New-TempDir 'app-root'
+    $left = New-TempDir 'app-root\helper.staging-0123'
+    $other = New-TempDir 'app-root\unrelated'
+    Remove-StaleInstallFolders $app 3>$null
+    Assert-True ([IO.Directory]::Exists($left)) 'an untrusted leftover was deleted'
+    Assert-True ([IO.Directory]::Exists($other))
+}
+
 Write-Host 'Entry points (unelevated)'
 Test 'install-helper.ps1 refuses to run unelevated, before doing anything' {
     if (Test-IsElevated) { Write-Host '        (skipped: this shell is elevated)'; return }
