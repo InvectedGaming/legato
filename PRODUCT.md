@@ -47,7 +47,11 @@ Sonar's feature set without SteelSeries GG: local only, no account, no telemetry
 
 ## Brand Commitments
 
-- Working title "audiomixer". No logo.
+- The UI is branded **Legato** (Brad's own earlier product name and visual design; only the design carried over, no
+  code). Window title and header say Legato; the wordmark is always lowercase "legato". The repo, binaries, API and
+  settings keep the name audiomixer.
+- Logo: the Legato ribbon (one twisted band, cyan to blue to violet to magenta, on near-black), redrawn as SVG in
+  `ui/src/components/Logo.tsx` and `ui/public/favicon.svg`. The spectrum gradient appears only in the logo.
 - Brad called Sonar's look "dogshit": do not copy it.
 
 ## Evidence on Hand

@@ -1,8 +1,9 @@
 import { useState } from "preact/hooks";
 import type { ChannelId } from "@client";
-import { IconArrowBackUp, IconRefresh, IconSearch } from "@tabler/icons-preact";
+import { IconArrowBackUp, IconRefresh, IconRoute, IconSearch } from "@tabler/icons-preact";
 import * as cmd from "../lib/commands";
 import { caps, channelName, interactive, limits, refreshSessions, routingSimulated, sessions } from "../lib/store";
+import { view } from "../lib/view";
 import { inkOf } from "./Apps";
 import { Dialog } from "./Dialog";
 
@@ -31,6 +32,10 @@ export function AppsPanel() {
           <IconRefresh size={16} stroke={1.75} aria-hidden="true" />
           Refresh
         </button>
+        <button type="button" class="btn btn-quiet" onClick={() => (view.value = "routing")}>
+          <IconRoute size={16} stroke={1.5} aria-hidden="true" />
+          Cables
+        </button>
         <button type="button" class="btn btn-danger-quiet" disabled={!can || all.length === 0} onClick={() => setConfirm(true)}>
           Reset all apps
         </button>
@@ -54,7 +59,7 @@ export function AppsPanel() {
       ) : sorted.length === 0 ? (
         <p class="empty">No app matches "{filter}".</p>
       ) : (
-        <div class="table-wrap">
+        <div class="table-wrap" tabIndex={0}>
           <table class="table">
             <thead>
               <tr>
