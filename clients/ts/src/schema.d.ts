@@ -508,6 +508,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/effects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The effect catalog: every stage type, where it may be used, and its parameters (spec/effects.catalog.json) */
+        get: operations["listEffects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelId}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A channel's effect chain (ordered stages with their parameters and latency) */
+        get: operations["getChannelChain"];
+        /**
+         * Replace a channel's chain: reorder, add, remove and duplicate stages in one atomic change
+         * @description Stages that carry an existing id keep their parameters (params given here are merged onto them); stages without an id are new and get a server id (params merge onto the catalog defaults). Stages left out are removed. 400 validation_failed: unknown type, bad params, an unknown or repeated id, a type change of an existing stage, more than maxStages. 409 stage_not_allowed: a type not allowed on this channel (catalog allowedOn), or a second stage of a singleton type.
+         */
+        put: operations["setChannelChain"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/{channelId}/chain/stages/{stageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change one stage: its switch and/or some of its parameters
+         * @description Partial: parameters you leave out keep their values. Returns the whole chain. 404 for an unknown channel or stage id.
+         */
+        patch: operations["updateChainStage"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -565,6 +623,13 @@ export interface components {
              *                 (/api/v1/channels/mic/eq, .../eq/preset, .../eq/response), mic presets (category mic) and Sonar mic config import.
              */
             micEq: boolean;
+            /**
+             * @description Effect chains: every channel's processing is an ordered, editable list of stages (GET /api/v1/effects,
+             *                 GET/PUT /api/v1/channels/{id}/chain, PATCH .../chain/stages/{stageId}, state.chains, chain.updated, meters.stages). The legacy EQ and
+             *                 mic processing endpoints map onto the first stage of each type. Only the Rust implementation has them; this .NET implementation
+             *                 reports false and keeps the fixed EQ and mic processing endpoints.
+             */
+            effectChains: boolean;
         };
         /** @description An input channel strip. */
         Channel: {
@@ -1342,6 +1407,12 @@ export interface components {
             streaming: number;
             /** @description Mic processing chain meters (levels, gate state, gain reduction). */
             micProcessing: components["schemas"]["MicMeters"];
+            /** @description Effect chains: per channel id (game..mic), per stage id, the stage meters. Every stage of every chain is listed. Only with capabilities.effectChains. */
+            stages?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["StageMeters"];
+                };
+            };
         };
         /** @description Level meters, at most limits.meterRateHz per second. Not part of the state; version = current state version. Not sent while all levels stay at 0. */
         MetersEvent: {
@@ -1863,7 +1934,7 @@ export interface components {
              * @description Stable machine-readable error code.
              * @enum {string}
              */
-            code: "bad_request" | "validation_failed" | "not_found" | "method_not_allowed" | "conflict" | "unsupported_media_type" | "unauthorized" | "forbidden" | "unavailable" | "internal_error" | "helper_unavailable" | "helper_failed" | "rate_limited";
+            code: "bad_request" | "validation_failed" | "not_found" | "method_not_allowed" | "conflict" | "unsupported_media_type" | "unauthorized" | "forbidden" | "unavailable" | "internal_error" | "helper_unavailable" | "helper_failed" | "rate_limited" | "stage_not_allowed" | "stage_missing";
             /** @description Only for code = validation_failed: field path (e.g. monitoring.volume) to messages. */
             errors?: {
                 [key: string]: string[];
@@ -1886,7 +1957,7 @@ export interface components {
             channel: components["schemas"]["ChannelId"];
         };
         /** @description Any message sent on the /api/v1/events WebSocket. */
-        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MicProcessingUpdatedEvent"] | components["schemas"]["DevicesRenamedEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"];
+        ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MicProcessingUpdatedEvent"] | components["schemas"]["DevicesRenamedEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"] | components["schemas"]["ChainUpdatedEvent"];
         /**
          * @description How an app's output is routed. Default = follows the Windows default; Channel = pinned to a mixer channel;
          *                 OtherDevice = pinned (in Windows) to a device that is not a mixer channel.
@@ -2002,6 +2073,8 @@ export interface components {
             micProcessing: components["schemas"]["MicProcessing"];
             /** @description Windows names of the virtual cables and the rename helper status. */
             deviceNames: components["schemas"]["DeviceNames"];
+            /** @description Effect chains of game, chat, media, aux, mic (in that order). Only with capabilities.effectChains. */
+            chains?: components["schemas"]["Chain"][];
         };
         /** @enum {string} */
         StreamDirection: "capture" | "render";
@@ -2044,6 +2117,186 @@ export interface components {
             appEndpoint: string | null;
             /** @description True if the endpoints the mixer needs are present and active. */
             mapped: boolean;
+        };
+        /**
+         * @description Where an effect may be used: mic (the mic chain) or app (game, chat, media, aux).
+         * @enum {string}
+         */
+        ChainChannelKind: "mic" | "app";
+        /**
+         * @description number: a JSON number in min..max. enum: one of options. eqBands: the EQ's 10 bands (EqBand objects; writes may also send { index, ...changes }). preset: an EQ preset id or null.
+         * @enum {string}
+         */
+        EffectParamType: "number" | "enum" | "eqBands" | "preset";
+        /**
+         * @description How a control should map its travel to the value: linear, log (frequencies, times) or db (levels).
+         * @enum {string}
+         */
+        EffectParamScale: "linear" | "log" | "db";
+        /** @description One parameter of an effect. */
+        EffectParam: {
+            /** @description Property name in a stage's params. */
+            key: string;
+            /** @description Display label. */
+            label: string;
+            type: components["schemas"]["EffectParamType"];
+            /** @description Display unit (dB, Hz, ms, %, :1, dB/oct) or empty. */
+            unit: string;
+            /**
+             * Format: double
+             * @description Lowest value (number params; null otherwise).
+             */
+            min: number | null;
+            /**
+             * Format: double
+             * @description Highest value (number params; null otherwise).
+             */
+            max: number | null;
+            /** @description Value of a new stage: a number, an enum string, the default bands, or null. */
+            default: unknown;
+            /**
+             * Format: double
+             * @description Suggested control step (number params; null otherwise). Values between steps are accepted.
+             */
+            step: number | null;
+            scale: components["schemas"]["EffectParamScale"];
+            /** @description The allowed values of an enum param; null otherwise. */
+            options: string[] | null;
+        };
+        /** @description One entry of the effect catalog (spec/effects.catalog.json). */
+        Effect: {
+            /** @description Stage type id (gain, highPass, lowPass, denoiser, gate, expander, eq, compressor, limiter, deEsser, saturation). New types may be added within v1. */
+            type: string;
+            /** @description Display name. */
+            name: string;
+            /** @description Grouping for display: utility, filter, restoration, dynamics or color. */
+            category: string;
+            /** @description One-sentence description for display. */
+            description: string;
+            /** @description Short usage advice for display (for example where the effect works best), or null. */
+            hint: string | null;
+            /** @description Chains that may contain it. */
+            allowedOn: components["schemas"]["ChainChannelKind"][];
+            /** @description At most one stage of this type per chain. */
+            singleton: boolean;
+            /**
+             * Format: double
+             * @description Nominal latency it adds at 48 kHz, in ms.
+             */
+            latencyMs: number;
+            /** @description Parameters, in display order. */
+            params: components["schemas"]["EffectParam"][];
+        };
+        /** @description One stage of a chain. */
+        ChainStage: {
+            /** @description Stable stage id, unique within the chain. Address the stage with it. */
+            id: string;
+            /** @description Effect type (GET /api/v1/effects). */
+            type: string;
+            /** @description Stage switch; switching crossfades over 10 ms. */
+            enabled: boolean;
+            /** @description Every parameter of the type, by key (see the catalog): numbers, enum strings, eq bands, presetId. */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Format: double
+             * @description Delay this stage adds when it runs at the source's current rate, in ms (2 decimals).
+             */
+            latencyMs: number;
+        };
+        /** @description A channel's effect chain. It runs on the channel's input before the monitoring/streaming split. */
+        Chain: {
+            channelId: components["schemas"]["ChannelId"];
+            /** @description Chain switch. False passes the channel through bit-exact; stage settings are kept. For the mic this is the mic processing switch. */
+            enabled: boolean;
+            /** @description Stages in processing order. */
+            stages: components["schemas"]["ChainStage"][];
+            /**
+             * Format: double
+             * @description Total delay the chain adds right now, in ms (2 decimals): the stages that actually run.
+             */
+            latencyMs: number;
+            /**
+             * Format: int32
+             * @description Most stages a chain can hold (16).
+             */
+            maxStages: number;
+        };
+        /** @description One stage in a chain replacement. */
+        ChainStageInput: {
+            /** @description An existing stage's id (keeps its state), or omitted/null for a new stage. */
+            id?: string | null;
+            /** @description Effect type. Must equal the existing stage's type when id is given. */
+            type: string;
+            /** @description Stage switch. */
+            enabled: boolean;
+            /** @description Parameters to set; the rest keep their values (or the catalog defaults for a new stage). */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** @description Full replacement of a chain's stage list (PUT). */
+        ChainUpdate: {
+            /** @description Chain switch; omitted or null = unchanged. */
+            enabled?: boolean | null;
+            /** @description The whole new stage list, in processing order. */
+            stages: components["schemas"]["ChainStageInput"][];
+        };
+        /** @description Partial update of one stage. Send enabled, params or both. */
+        ChainStageUpdate: {
+            /** @description Stage switch; omitted or null = unchanged. */
+            enabled?: boolean | null;
+            /** @description Parameters to change (partial); eq bands by { index, ...changes }. */
+            params?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** @description Payload of chain.updated. */
+        ChainUpdated: {
+            channelId: components["schemas"]["ChannelId"];
+            chain: components["schemas"]["Chain"];
+        };
+        /** @description One channel's effect chain changed (structure, switches or parameters). Replace the chains entry with this channelId. */
+        ChainUpdatedEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "chain.updated";
+            /**
+             * Format: int64
+             * @description State version after this event (previous + 1).
+             */
+            version: number;
+            data: components["schemas"]["ChainUpdated"];
+        };
+        /** @description Live values of one chain stage. */
+        StageMeters: {
+            /**
+             * Format: double
+             * @description Level entering the stage (0..1, meter scale).
+             */
+            in: number;
+            /**
+             * Format: double
+             * @description Level leaving the stage (0..1, meter scale).
+             */
+            out: number;
+            /** @description The stage processed audio in this period. */
+            active: boolean;
+            /**
+             * Format: double
+             * @description Dynamics stages (gate, expander, compressor, limiter, deEsser): the largest gain reduction in the period, dB (0 = none).
+             */
+            gainReductionDb?: number;
+            /** @description Gate and expander: open (true also while the stage is off). */
+            gateOpen?: boolean;
+            /**
+             * Format: double
+             * @description Denoiser: RNNoise's voice-activity estimate 0..1, or null when it did not run.
+             */
+            voiceProbability?: number | null;
         };
     };
     responses: never;
@@ -2799,6 +3052,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
+            /** @description Conflict (effect chains: stage_missing, the channel's chain has no eq stage, or no limiter stage for limiter: true) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     applyChannelPreset: {
@@ -3089,6 +3351,15 @@ export interface operations {
             };
             /** @description The API token is missing or wrong (code unauthorized). */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict (effect chains: stage_missing, the mic chain has no stage of a type the request changes) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3771,6 +4042,204 @@ export interface operations {
             };
             /** @description The API token is missing or wrong (code unauthorized). */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listEffects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Effect"][];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    getChannelChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chain"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    setChannelChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChainUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chain"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict (code stage_not_allowed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    updateChainStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel id. */
+                channelId: components["schemas"]["ChannelId"];
+                /** @description Stage id (from the chain). */
+                stageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChainStageUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chain"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description The API token is missing or wrong (code unauthorized). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict (presetId of the other category) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -49,8 +49,19 @@ export function applyEvent(state: State, e: ServerEvent): State {
       return { ...state, version: e.version, presets: e.data };
     case "devices.renamed":
       return { ...state, version: e.version, deviceNames: e.data };
+    case "chain.updated": // effect chains (capabilities.effectChains)
+      return {
+        ...state,
+        version: e.version,
+        chains: (state.chains ?? []).some((c) => c.channelId === e.data.channelId)
+          ? (state.chains ?? []).map((c) => (c.channelId === e.data.channelId ? e.data.chain : c))
+          : [...(state.chains ?? []), e.data.chain],
+      };
     default:
-      return state;
+      // A delta type this client does not know still counts towards the version, or the next delta looks like a gap.
+      return typeof (e as { version?: unknown }).version === "number" && (e as { type: string }).type !== "meters"
+        ? { ...state, version: (e as { version: number }).version }
+        : state;
   }
 }
 

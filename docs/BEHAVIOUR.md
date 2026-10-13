@@ -16,8 +16,10 @@ them or is tested against them, so there is one source of truth:
 |---|---|---|
 | [`spec/presets.builtin.json`](../spec/presets.builtin.json) | The 11 built-in EQ presets, in the API `Preset` shape | Embedded and loaded at start (`BuiltInPresets`) |
 | [`spec/compressor-amount.json`](../spec/compressor-amount.json) | Simple compressor: `amount` to the effective parameters (formula, constants, a table for 0..100) | `SimpleCompressor`, tested against every row |
-| [`spec/settings.v4.schema.json`](../spec/settings.v4.schema.json) | JSON Schema of `settings.json` as written | Every expected fixture validates against it |
-| [`spec/settings/`](../spec/settings) | Migration fixtures: inputs (v1, v1+eq, v1+names, v2-mic, v2, v3a, v3b, v4, repair, corrupt) and the expected v4 output | `SpecFixtureTests` |
+| [`spec/settings.v4.schema.json`](../spec/settings.v4.schema.json) | JSON Schema of `settings.json` as the .NET app writes it (version 4) | Every expected fixture validates against it |
+| [`spec/settings.v5.schema.json`](../spec/settings.v5.schema.json) | JSON Schema of `settings.json` as the Rust app writes it (version 5: version 4 plus `chains`) | Not used (Rust: every `expectedV5` fixture validates against it) |
+| [`spec/effects.catalog.json`](../spec/effects.catalog.json) | The effect catalog (types, params, ranges, defaults) and the default chains | Not used (effect chains are Rust only; embedded in `legato-core`) |
+| [`spec/settings/`](../spec/settings) | Migration fixtures: inputs (v1, v1+eq, v1+names, v2-mic, v2, v3a, v3b, v4, v5, repair, corrupt), the expected v4 output (`expected`, .NET) and the expected v5 output (`expectedV5`, Rust) | `SpecFixtureTests` (`expected`) |
 | [`conformance/fixtures/sonar-import.expected.json`](../conformance/fixtures/sonar-import.expected.json) | The Sonar import report for the fixture database | Conformance suite |
 
 **Testing.** Items marked **[conformance]** are checked black-box by the conformance suite (`conformance/`, see its README). The
@@ -42,6 +44,7 @@ implementation SHOULD port those tests.
 14. [Process: options, single instance, exit codes](#14-process-options-single-instance-exit-codes)
 15. [Changes made to the .NET implementation for this spec](#15-changes-made-to-the-net-implementation-for-this-spec)
 16. [Not specified](#16-not-specified)
+17. [Effect chains](#17-effect-chains)
 
 ## 1. Numbers on the wire
 
@@ -430,9 +433,52 @@ Rules, applied to every file (fixtures `repair` and the rest, **[conformance]**)
   (of two keys differing only in case, the later value wins under the first spelling).
 - `windowsDeviceNames`: keys outside 1..64, names that break the Windows name rules (1..32 characters after trimming; see
   API.md "Windows device names") and driver labels such as `Line 3` are dropped; names are trimmed.
-- `version` is written as 4. A file with a higher version is read the same way (unknown fields are lost).
+- `version` is written as 4 (.NET) or 5 (Rust, 10.4). A file with a higher version is read the same way (unknown fields are lost):
+  the .NET app reading a version 5 file keeps the mirrored version 4 fields and drops `chains` (10.4).
 - A file that is not valid JSON or has a wrong type is copied byte-for-byte to `<path>.corrupt` (overwriting) and the
   defaults are used (and written, per 10.1). A missing file means the defaults.
+
+### 10.4 Version 5 (effect chains, Rust)
+
+The Rust implementation (capability `effectChains`) writes version 5: the complete version 4 document plus `chains`
+([`spec/settings.v5.schema.json`](../spec/settings.v5.schema.json), default document
+[`spec/settings/empty.expected.v5.json`](../spec/settings/empty.expected.v5.json)). **[conformance]** (`expectedV5` of every
+fixture, and the `v5` case.)
+
+```json
+"chains": {
+  "Game": { "enabled": true, "stages": [
+    { "id": "game-eq", "type": "Eq", "enabled": true, "params": { "presetId": "flat", "preamp": 0, "bassBoost": 0, "trebleBoost": 0, "voiceClarity": 0, "bands": [ ...10 bands, settings shape... ] } },
+    { "id": "game-limiter", "type": "Limiter", "enabled": true, "params": { "ceilingDb": 0, "releaseMs": 80 } } ] },
+  "Chat": { ... }, "Media": { ... }, "Aux": { ... },
+  "Mic": { "enabled": false, "stages": [ { "id": "mic-gain", "type": "Gain", "enabled": true, "params": { "gainDb": 0 } }, ... ] }
+}
+```
+
+- Keys `Game`..`Mic`; stage `type` is the declared name (`Gain`, `HighPass`, `LowPass`, `Denoiser`, `Gate`, `Expander`, `Eq`,
+  `Compressor`, `Limiter`, `DeEsser`, `Saturation`), read in any letter case like every enum. `params` has every param of the
+  type: numbers by catalog key, the compressor `mode` as `Simple`/`Manual`, the eq stage's `presetId`, tone values and `bands`
+  (the settings band shape of 10.2).
+- **Mirror.** The version 4 fields `eq` and `mic.processing` are still written, derived from the chains with the legacy mapping
+  of API.md "Legacy endpoints on chains": `eq.<Channel>` is the first eq stage (`values.enabled` = the stage switch,
+  `values.limiter` = the channel's first limiter stage is present and on, always false for the mic) or, without one, flat values
+  with `enabled: false` and `presetId: null`; `mic.processing` is the mic chain switch and the first stage of each legacy type
+  (a missing stage: its defaults with `enabled: false`). A version 5 reader ignores them whenever `chains` has the channel.
+- **Reading** (by the fields present, as 10.3): a channel in `chains` takes its chain from there; a channel missing from
+  `chains` (and every channel of a file without `chains`, which is every file of version 4 or older) gets the chain migrated from
+  its version 4 fields (17.4). Within a chain: a stage of an unknown type, a type not allowed on the channel or a second stage of
+  a singleton type is dropped; stages beyond 16 are dropped; an `id` that is missing, not 1..64 characters of `A-Z a-z 0-9 - _`
+  or repeated in the chain is replaced by `<channel>-<type>` (lower case), or `<channel>-<type>-<n>` with the smallest free
+  `n >= 2`; unknown params are ignored, missing ones get the catalog default, numbers are clamped to the catalog range
+  (non-finite: the default), the eq stage's values are normalised as EQ values (10.3) and its `limiter` is not stored. A value
+  of the wrong JSON type makes the whole file invalid, as everywhere.
+- **Downgrade.** The .NET app (version 4) reading a version 5 file ignores `chains` (unknown property) and uses the mirrored
+  fields, so it sounds as close as its fixed chains allow; it then rewrites the file as version 4, without `chains` and without
+  a backup (its backup rule only covers versions below 4). Starting the Rust app on that file again migrates the version 4
+  fields to the default chain shapes, so stages added, removed or reordered meanwhile are lost. The `v5` fixture's `expected` is
+  what .NET writes for a version 5 file.
+- A file of version 4 or older is backed up once as `settings.json.bak-v<old>` before the Rust app rewrites it as version 5
+  (10.1).
 
 ## 11. Device selection
 
@@ -447,7 +493,8 @@ user picks a device; picking one stores its id and name. **[conformance]** (id, 
 - The version is a 64-bit counter that starts at **0 in each process** (the first published state is the baseline, not a
   change). It is not persisted: clients MUST NOT compare versions across a restart (a new snapshot replaces everything).
 - After every change the server diffs the state section by section, in this order: channels game, chat, media, aux, mic;
-  master; chatMix; devices; sessions; engine; eq game, chat, media, aux, mic; presets; micProcessing; deviceNames. Each
+  master; chatMix; devices; sessions; engine; eq game, chat, media, aux, mic; presets; micProcessing; deviceNames; with
+  effect chains also chains game, chat, media, aux, mic (`chain.updated`). Each
   section whose serialised JSON changed produces one delta event with version + 1, in that order. A section that did not
   change produces nothing, so a request that changes nothing does not change the version.
 - `X-State-Version` on a 2xx response and `Health.version` are the version after the request's own deltas. The `snapshot`
@@ -534,5 +581,88 @@ These are deliberately left to the implementation (the UI and the suite do not d
   .NET DSP tests, but the suite cannot check audio.
 - The exact debounce of settings writes (0.5 s in .NET); only "within 5 s" is tested.
 - The order of `ignoredFields` (a set).
-- Behaviour with a settings file from a newer version than 4 beyond "read what is known" (a future format bump should define
-  a downgrade rule).
+- The random part of new stage ids (`<channel>-<type>-<6 hex>`); clients treat stage ids as opaque.
+- Behaviour with a settings file from a newer version than the reader's beyond "read what is known" (10.4 defines the 5 to 4
+  downgrade: the .NET app reads the mirrored fields).
+
+## 17. Effect chains
+
+Capability `effectChains` (the Rust implementation only). API shapes and the legacy mapping: [API.md "Effect
+chains"](API.md#effect-chains). Normative data: [`spec/effects.catalog.json`](../spec/effects.catalog.json) (types, params,
+ranges, defaults, `maxStages`, default chains); `GET /effects` returns its `effects` exactly. **[conformance]**
+
+### 17.1 Running a chain
+
+- A chain runs on a source's captured stereo buffer before the rings to the outputs (the place of the old channel EQ and mic
+  chain), in pieces of at most 4096 frames, never allocating. Its own meters are taken before and after every stage.
+- **Chain switch.** As 7.1: off and fully faded out, the buffer is untouched (bit-exact); switching crossfades linearly
+  between the unprocessed and the processed signal over `floor(0.010 fs)` frames, and a chain coming back from bypass starts
+  every stage from reset state.
+- **Stage switch.** As 7.1: each stage crossfades between its input and its output over `floor(0.010 fs)` frames; a stage
+  switched on starts from reset state. A stage that is off costs nothing.
+- **Parameter changes** move targets only (gains ramp, filters swap coefficients at a buffer boundary keeping their state, the
+  EQ crossfades its filter banks across one buffer, envelopes keep their state): no rebuild, no click.
+- **Structure changes** (another stage list, order or type) build the new chain on the control thread (all buffers allocated
+  there), hand it to the audio thread through a lock-free slot, and run it next to the old one, fed the same input, for
+  `W = L + floor(0.005 fs)` frames (`L` = the new chain's latency in frames, so the denoiser's frame buffer is full); the output
+  stays the old chain's. Then the output crossfades linearly from the old to the new chain over `floor(0.015 fs)` frames
+  (`out = old + (new - old) * k / n`), the old chain goes back to the control thread to be freed, and the new one carries on.
+  A further structure change waits until the transition in progress has finished (only the newest one is kept). When the two
+  chains' latencies differ, the crossfade blends two time-shifted signals for 15 ms; that is smooth but not phase-aligned.
+- Any non-finite output sample silences that buffer and resets every stage (7.1). Detectors are linked across channels (frame
+  peak = max |x|), one-pole coefficients are `c(ms)`, dB conversions and denormal flushing as 7.2.
+- **Latency.** A stage's `latencyMs` is the denoiser's (7.2, at the source's current rate; 20 ms at 48 kHz) and 0 for every
+  other type. The chain's `latencyMs` is the sum over stages that run now: chain on, stage on, the source running (for the
+  denoiser also a supported rate). 2 decimals.
+
+### 17.2 Stages
+
+`fs` is the source rate; `g`, `c(ms)`, `lin -> dB` as in 7.2.
+
+| Type | Behaviour |
+|---|---|
+| `gain` | `10^(gainDb/20)`, ramped linearly per frame from the previous buffer's gain across the buffer (7.2 input gain). |
+| `highPass` | Butterworth high-pass from RBJ high-pass sections (5.2) at `frequencyHz` clamped to [1 Hz, 0.45 fs]: `slope` 12 = one section with `Q = 1/sqrt(2)`; 24 = two sections with `Q = 0.5411961` and `Q = 1.3065630` (4th-order Butterworth). A slope below 18 counts as 12, otherwise 24. New values swap coefficients at a buffer boundary, keeping the state. |
+| `lowPass` | The same with RBJ low-pass sections. |
+| `denoiser` | 7.2 noise suppression (RNNoise, strength blend, resampling at rates other than 48 kHz, fixed latency). Works at any position in the chain; one per chain. The mic chain denoises the mono downmix and writes it to both channels (7.2). App channels (stereo) run two suppressors, one per channel, each fed its own channel, so the stereo image is kept; this costs twice the CPU of the mono case (RNNoise is about 1 to 2 % of one core per instance at 48 kHz). `voiceProbability` is the larger of the two. RNNoise's input is limited to +12 dBFS (4x full scale; the dry path is not), because far louder input overflows its band energies. |
+| `gate` | 7.2 gate (detector linked across the channels: one gain for both, so a stereo image does not shift). `gateOpen` = the gate state; `gainReductionDb` = `-20 log10(lowest gain in the period)`. |
+| `expander` | Detector `env` as the gate's (peak, 20 ms decay). `L = 20 log10(max(env, 1e-6))`; target gain `t = L < T ? max(rangeDb, (L - T)(ratio - 1)) : 0` dB; smoothed in dB as `gdb = t + (gdb - t) * (t > gdb ? c(attack) : c(release))`; output `x * 10^(gdb/20)`. `gateOpen` = `L >= T`; `gainReductionDb` = the largest `-gdb` in the period. |
+| `eq` | Section 5 (preamp, bands, shelves, voice clarity) without a limiter, crossfading new values across one buffer. |
+| `compressor` | 7.2 compressor with the `effective` parameters of 7.3 (`mode` simple: from `amount`; manual: the manual values). |
+| `limiter` | 7.2 limiter (`ceilingDb`, `releaseMs`). With ceiling 0 dB and release 80 ms it is the former EQ safety limiter (5.3). |
+| `deEsser` | Split band: `high = HP(x)` (RBJ high-pass, `frequencyHz`, `Q = 1/sqrt(2)`, TDF-II in binary64), `low = x - high`. Detector on the high band's frame peak `p`: `env = p + (env - p) * (p > env ? c(1) : c(50))`. Over the threshold the band is reduced 4:1, at most by `rangeDb`: `R = clamp(0.75 * (20 log10(max(env, 1e-6)) - thresholdDb), 0, rangeDb)`; output `low + high * 10^(-R/20)` (with `R = 0` that is `x` up to rounding). `gainReductionDb` = the largest `R`. |
+| `saturation` | `d = 10^(driveDb/20)`; `w = tanh(d x) / tanh(d)` per sample (so a full-scale input stays at full scale and `|w| < 1 / tanh(d) <= 1.32`); tone: a one-pole high-pass of `w` at 3 kHz, `h[n] = a (h[n-1] + w[n] - w[n-1])` with `a = exp(-2 pi 3000 / fs)`, and `w' = w + (10^(toneDb/20) - 1) h` (a first-order tilt: up to `toneDb` above 3 kHz); output `x + (w' - x) * mix/100`. Non-finite input samples count as 0. |
+
+Stage meters (`meters.stages`): `in`/`out` are the peak of the buffer entering and leaving the stage in the period (3), on every
+stage that ran; `gainReductionDb` the largest reduction in the period weighted by the stage's crossfade position (7.2), 1
+decimal; `voiceProbability` as 7.2; `active` whether the stage processed audio in the period. The server lists every stage of
+every chain in every frame (zeros and `active: false` for stages with no data).
+
+### 17.3 Validation
+
+Requests are checked as documented in API.md: shape errors are `bad_request`; then types, ids, params (unknown key, wrong
+JSON type, outside the catalog range, an enum value not in `options`, `slope` other than 12 or 24, eq bands as for
+`PATCH /eq`) and the stage count are `validation_failed` with field paths (`stages[i].type`, `stages[i].params.<key>`,
+`params.bands[2].gain`, `stages`); then `stage_not_allowed` (409); then preset problems (404 unknown, 409 other category).
+Nothing changes unless the whole request is valid.
+
+### 17.4 Default chains and migration
+
+Defaults (`defaultChains` in the catalog): mic = `mic-gain` gain, `mic-highpass` highPass, `mic-denoiser` denoiser,
+`mic-gate` gate, `mic-eq` eq (`mic-flat`), `mic-compressor` compressor, `mic-limiter` limiter, chain off; game, chat, media,
+aux = `<channel>-eq` eq (`flat`), `<channel>-limiter` limiter (ceiling 0 dB, release 80 ms), chain on. Every param not listed is
+the catalog default, and every stage is on.
+
+A channel without a stored chain (every file of version 4 or older) migrates from its version 4 values, so it sounds the
+same:
+
+- **Mic**: chain switch = `mic.processing.enabled`; the default mic stages with `inputGain.gainDb`, `highPass.frequencyHz`
+  (slope 12), `noiseSuppression.strength`, the gate values, the mic EQ (`eq.Mic`: values, `presetId`; stage switch =
+  `values.enabled`), the compressor values (mode, amount, manual values) and the limiter values; each stage switch from its
+  stage's `enabled`.
+- **Game..Aux**: chain on; the eq stage gets `eq.<Channel>` (values, `presetId`; stage switch = `values.enabled`), the limiter
+  stage (ceiling 0 dB, release 80 ms) is on when `values.limiter` is true. (The old EQ switch also bypassed its safety limiter;
+  now the limiter stage keeps running when the eq stage is off. Below full scale the limiter does nothing, so this only
+  matters for clipping input.)
+
+Writing the mirror (10.4) from a migrated chain gives back exactly the version 4 values it came from.

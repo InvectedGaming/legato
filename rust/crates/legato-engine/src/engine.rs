@@ -4,8 +4,7 @@
 use crate::endpoints::{ensure_com, DeviceWatch};
 use crate::graph::{Bus, Graph, MIC};
 use crate::wasapi::{self, State, Stream, StreamStatus, Work};
-use legato_core::eq::EqValues;
-use legato_core::mic::MicProcessing;
+use legato_core::chain::Chain;
 use legato_core::model::ChannelId;
 use legato_platform::{AudioEngine, EngineTargets, GainTable, MeterSnapshot, Slot, SlotStatus, StreamState};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -135,6 +134,7 @@ fn supervisor(inner: Arc<Inner>) {
         for (i, &slot) in Slot::ALL.iter().enumerate() {
             reconcile(&inner, slot, &mut streams[i], targets.for_slot(slot));
         }
+        inner.graph.collect_garbage();
         if Instant::now() >= next_drift_log {
             next_drift_log = Instant::now() + DRIFT_LOG_EVERY;
             log_drift(&inner);
@@ -319,12 +319,8 @@ impl AudioEngine for WasapiEngine {
         self.inner.graph.set_gains(gains);
     }
 
-    fn set_channel_eq(&self, channel: ChannelId, values: &EqValues) {
-        self.inner.graph.set_channel_eq(channel, values);
-    }
-
-    fn set_mic_processing(&self, processing: &MicProcessing, mic_eq: &EqValues) {
-        self.inner.graph.set_mic_processing(processing, mic_eq);
+    fn set_chain(&self, channel: ChannelId, chain: &Chain) {
+        self.inner.graph.set_chain(channel, chain);
     }
 
     fn poke(&self) {

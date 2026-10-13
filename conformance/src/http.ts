@@ -43,6 +43,15 @@ function recordCoverage(method: string, path: string) {
   appendFileSync(join(dir, `ops-${process.pid}.txt`), op.operationId + "\n");
 }
 
+/**
+ * Records that the implementation lacks a capability: its `x-capability` operations are then not required by the coverage
+ * check (src/global-setup.ts). Called by the gated test files (tests/chains.test.ts).
+ */
+export function recordGated(capability: string) {
+  const dir = process.env.AM_COVERAGE_DIR;
+  if (dir) appendFileSync(join(dir, `ops-${process.pid}.txt`), `gated:${capability}\n`);
+}
+
 export class Api {
   constructor(readonly inst: Instance) {}
 

@@ -10,9 +10,8 @@
 pub mod fixture;
 pub mod single_instance;
 
+use legato_core::chain::{Chain, EffectType};
 use legato_core::devices::{EndpointInfo, Flow};
-use legato_core::eq::EqValues;
-use legato_core::mic::MicProcessing;
 use legato_core::model::ChannelId;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -185,6 +184,51 @@ impl MicMeters {
     };
 }
 
+/// Meters of one chain stage in one period (linear levels, reduction in dB).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StageMeter {
+    /// The stage's tag (`legato_engine::dsp::chain::stage_uid` of its id); 0 = no data.
+    pub uid: u64,
+    pub kind: Option<EffectType>,
+    pub active: bool,
+    pub input: f32,
+    pub output: f32,
+    pub reduction_db: f32,
+    pub gate_open: bool,
+    pub voice_probability: Option<f32>,
+}
+
+/// Meters of one chain in one period: the chain input and output and each stage, by position.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ChainMeters {
+    pub active: bool,
+    pub input: f32,
+    pub output: f32,
+    /// Stages with data (positions 0..count).
+    pub count: usize,
+    pub stages: [StageMeter; 16],
+}
+
+impl ChainMeters {
+    /// The legacy mic processing meters (API.md "Effect chains: meters"): input after the first gain stage (else the chain
+    /// input), output at the end, the first gate, compressor and limiter, the denoiser's voice probability.
+    pub fn legacy_mic(&self) -> MicMeters {
+        let stages = &self.stages[..self.count.min(16)];
+        let first = |t: EffectType| stages.iter().find(|s| s.kind == Some(t));
+        let reduction = |t: EffectType| first(t).map_or(0.0, |s| s.reduction_db);
+        MicMeters {
+            active: self.active,
+            input: first(EffectType::Gain).map_or(self.input, |s| s.output),
+            output: self.output,
+            gate_open: first(EffectType::Gate).is_none_or(|s| s.gate_open),
+            gate_reduction_db: reduction(EffectType::Gate),
+            compressor_reduction_db: reduction(EffectType::Compressor),
+            limiter_reduction_db: reduction(EffectType::Limiter),
+            voice_probability: first(EffectType::Denoiser).and_then(|s| s.voice_probability),
+        }
+    }
+}
+
 /// Peak levels since the last take: sources are pre-fader (Game..Mic), outputs post-fader.
 #[derive(Clone, Copy, Debug)]
 pub struct MeterSnapshot {
@@ -192,7 +236,10 @@ pub struct MeterSnapshot {
     pub monitor: f32,
     pub stream: f32,
     pub mic_out: f32,
+    /// The legacy mic processing meters (derived from the mic chain).
     pub mic: MicMeters,
+    /// Chain meters of Game..Mic.
+    pub chains: [ChainMeters; 5],
 }
 
 /// Linear gains for the audio thread (binary32 in the engine; computed by the server from the settings).
@@ -248,8 +295,8 @@ pub trait AudioEngine: Send + Sync {
         None
     }
     fn set_gains(&self, _gains: &GainTable) {}
-    fn set_channel_eq(&self, _channel: ChannelId, _values: &EqValues) {}
-    fn set_mic_processing(&self, _processing: &MicProcessing, _mic_eq: &EqValues) {}
+    /// A channel's effect chain (game..mic). The engine rebuilds only when the structure changed.
+    fn set_chain(&self, _channel: ChannelId, _chain: &Chain) {}
     /// Re-read the targets (devices changed or a new selection).
     fn poke(&self) {}
     /// The endpoints the streams should run on; the engine (re)opens streams to match.
@@ -280,7 +327,7 @@ impl AudioEngine for NullEngine {
     }
 
     fn take_meters(&self) -> MeterSnapshot {
-        MeterSnapshot { sources: [0.0; 5], monitor: 0.0, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE }
+        MeterSnapshot { sources: [0.0; 5], monitor: 0.0, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE, chains: Default::default() }
     }
 }
 

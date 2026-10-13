@@ -1,16 +1,17 @@
 //! The per-block audio path never allocates: a counting global allocator (per thread, so parallel tests do not interfere)
-//! around EQ swaps, the mic chain with live parameter changes, the resamplers, the denoiser's resampled path and the whole
-//! graph (capture -> EQ / mic chain -> rings -> drift readers -> mix -> output). Each sequence runs once to warm up (first
-//! designs, FFT plans), then once measured.
+//! around EQ swaps, effect chains with live parameter changes and structure swaps (built on the control side, which is not
+//! measured), the resamplers, the denoiser's resampled path and the whole graph (capture -> chains -> rings -> drift readers
+//! -> mix -> output). Each sequence runs once to warm up (first designs, FFT plans), then once measured.
 
 mod common;
 use common::*;
+use legato_core::chain::{EffectType, Stage};
 use legato_core::eq::EqValues;
 use legato_core::mic::MicProcessing;
 use legato_core::model::{Category, ChannelId};
+use legato_engine::dsp::chain::chain_pair;
 use legato_engine::dsp::denoise::NoiseSuppressor;
 use legato_engine::dsp::eq::{EqParams, EqProcessor};
-use legato_engine::dsp::mic::{MicChain, MicChainConfig};
 use legato_engine::dsp::resampler::SincResampler;
 use legato_engine::graph::{Bus, Graph};
 use legato_platform::GainTable;
@@ -95,28 +96,74 @@ fn mic_chain_does_not_allocate_while_processing_or_reconfiguring() {
     s.compressor.amount = 70.0;
     let mut eq = EqValues::flat(Category::Mic);
     eq.bands[4].gain = 4.0;
-    let cfg1 = MicChainConfig::from_settings(&s, Some(&eq));
+    let cfg1 = mic_chain(&s, &eq);
     let mut s2 = MicProcessing { enabled: true, ..Default::default() };
     s2.compressor.amount = 10.0;
     s2.gate.enabled = false;
-    let cfg2 = MicChainConfig::from_settings(&s2, Some(&EqValues::flat(Category::Mic)));
-    let mut chain = MicChain::new();
+    let cfg2 = mic_chain(&s2, &EqValues::flat(Category::Mic));
+    let (mut control, mut runner) = chain_pair(false);
     let mut buf = noise(480, 0.3, 2);
     let mut odd = noise(4097, 0.3, 3);
-    let mut seq = || {
-        chain.configure(cfg1);
+    let mut audio = 0;
+    for _round in 0..2 {
+        audio = 0;
+        control.set(&cfg1);
         for i in 0..300 {
             if i == 150 {
-                chain.configure(cfg2);
+                assert!(!control.set(&cfg2), "same structure: a parameter update, no rebuild");
             }
-            chain.process(&mut buf, RATE);
+            audio += count(|| runner.process(&mut buf, RATE));
         }
-        chain.process(&mut odd, 44100); // rate change + a buffer longer than MAX_BLOCK
-        chain.process(&mut buf, RATE);
-        let _ = chain.take_meters();
-    };
-    seq();
-    assert_eq!(count(seq), 0);
+        // A rate change and a buffer longer than MAX_BLOCK.
+        audio += count(|| {
+            runner.process(&mut odd, 44100);
+            runner.process(&mut buf, RATE);
+            let _ = runner.meters().take();
+        });
+    }
+    assert_eq!(audio, 0);
+}
+
+#[test]
+fn chain_structure_swaps_do_not_allocate_on_the_audio_thread() {
+    NoiseSuppressor::warm_up_thread();
+    let mut base = mic_chain(&MicProcessing { enabled: true, ..Default::default() }, &EqValues::flat(Category::Mic));
+    let mut reordered = base.clone();
+    reordered.stages.swap(1, 3);
+    let mut grown = reordered.clone();
+    grown.stages.insert(2, Stage::new("mic-deesser-1", EffectType::DeEsser));
+    grown.stages.push(Stage::new("mic-saturation-1", EffectType::Saturation));
+    grown.stages.insert(0, Stage::new("mic-expander-1", EffectType::Expander));
+    let mut shrunk = grown.clone();
+    shrunk.stages.retain(|s| s.ty != EffectType::Denoiser && s.ty != EffectType::Eq);
+    base.stages[0].set_num("gainDb", 3.0);
+    let structures = [base, reordered, grown, shrunk];
+    for stereo in [false, true] {
+        swaps_on(&structures, stereo);
+    }
+}
+
+/// Builds and swaps the structures in turn on a mic-style (mono denoiser) or app-style (stereo denoiser) chain.
+fn swaps_on(structures: &[legato_core::chain::Chain], stereo: bool) {
+    let (mut control, mut runner) = chain_pair(stereo);
+    let mut buf = noise(480, 0.3, 5);
+    let mut audio = 0;
+    let mut swaps_seen = 0;
+    for round in 0..2 {
+        audio = 0;
+        for (k, s) in structures.iter().cycle().take(12).enumerate() {
+            control.set(s); // builds the new chain here, off the audio thread
+            for _ in 0..(10 + k % 3) {
+                audio += count(|| runner.process(&mut buf, RATE));
+            }
+            control.collect();
+        }
+        if round == 1 {
+            swaps_seen = runner.swaps();
+        }
+    }
+    assert!(swaps_seen >= 20, "every structure change was swapped in: {swaps_seen}");
+    assert_eq!(audio, 0, "allocations on the audio thread during chain swaps");
 }
 
 #[test]
@@ -164,7 +211,7 @@ fn the_whole_graph_audio_path_does_not_allocate() {
         GainTable { monitor: [1.0, 0.5, 0.5, 0.25, 0.1], stream: [0.5; 5], master_monitor: 0.8, master_stream: 0.7, mic_out: 1.0 };
     graph.set_gains(&gains);
     let mut mic = MicProcessing { enabled: true, ..Default::default() };
-    graph.set_mic_processing(&mic, &EqValues::flat(Category::Mic));
+    graph.set_chain(ChannelId::Mic, &mic_chain(&mic, &EqValues::flat(Category::Mic)));
     let mut sources: Vec<_> = (0..5).map(|i| graph.source(i)).collect();
     let mut outputs: Vec<_> = Bus::ALL.iter().map(|&b| graph.output(b)).collect();
     let inputs: Vec<Vec<f32>> = (0..5).map(|i| noise(480, 0.3, 10 + i)).collect();
@@ -180,9 +227,16 @@ fn the_whole_graph_audio_path_does_not_allocate() {
                 gains.monitor[0] = if k % 100 == 0 { 0.2 } else { 1.0 };
                 graph.set_gains(&gains);
                 eq.bands[(k / 50) % 10].gain = 3.0;
-                graph.set_channel_eq(ChannelId::Game, &eq);
+                let mut game = app_chain(ChannelId::Game, &eq);
+                if k % 100 == 0 {
+                    // A structure change on the control side: reversed order, plus a saturation stage.
+                    game.stages.reverse();
+                    game.stages.push(Stage::new("game-saturation-1", EffectType::Saturation));
+                }
+                graph.set_chain(ChannelId::Game, &game);
                 mic.compressor.amount = (k % 100) as f64;
-                graph.set_mic_processing(&mic, &EqValues::flat(Category::Mic));
+                graph.set_chain(ChannelId::Mic, &mic_chain(&mic, &EqValues::flat(Category::Mic)));
+                graph.collect_garbage();
             }
             audio += count(|| {
                 for (s, input) in sources.iter_mut().zip(&inputs) {

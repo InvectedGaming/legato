@@ -149,6 +149,13 @@ impl AudioEngine for FixtureEngine {
 
     fn take_meters(&self) -> MeterSnapshot {
         let level = if self.silent { 0.0 } else { 0.5 };
-        MeterSnapshot { sources: [level, 0.0, 0.0, 0.0, 0.0], monitor: level, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE }
+        MeterSnapshot {
+            sources: [level, 0.0, 0.0, 0.0, 0.0],
+            monitor: level,
+            stream: 0.0,
+            mic_out: 0.0,
+            mic: MicMeters::IDLE,
+            chains: Default::default(),
+        }
     }
 }

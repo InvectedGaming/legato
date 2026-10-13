@@ -224,8 +224,12 @@ public sealed record State(long Version, IReadOnlyList<Channel> Channels, Master
 /// <param name="AppIcons">App icons for sessions (not implemented yet).</param>
 /// <param name="MicEq">Mic EQ: the eq stage of the mic chain, with the same endpoints and shapes as the channel EQ
 /// (/api/v1/channels/mic/eq, .../eq/preset, .../eq/response), mic presets (category mic) and Sonar mic config import.</param>
+/// <param name="EffectChains">Effect chains: every channel's processing is an ordered, editable list of stages (GET /api/v1/effects,
+/// GET/PUT /api/v1/channels/{id}/chain, PATCH .../chain/stages/{stageId}, state.chains, chain.updated, meters.stages). The legacy EQ and
+/// mic processing endpoints map onto the first stage of each type. Only the Rust implementation has them; this .NET implementation
+/// reports false and keeps the fixed EQ and mic processing endpoints.</param>
 public sealed record Capabilities(bool Channels, bool ChannelRename, bool ChatMix, bool DeviceSelection, bool AppRouting, bool Meters,
-    bool SettingsBackup, bool Eq, bool Presets, bool MicProcessing, bool DeviceRename, bool AppIcons, bool MicEq);
+    bool SettingsBackup, bool Eq, bool Presets, bool MicProcessing, bool DeviceRename, bool AppIcons, bool MicEq, bool EffectChains);
 
 /// <summary>Value ranges and id sets, so a UI never hardcodes them.</summary>
 /// <param name="VolumeMin">Lowest fader volume.</param>

@@ -8,6 +8,7 @@
 // 0.7071 is the spec's shelf Q (BEHAVIOUR.md 5), not an approximation of 1/sqrt(2).
 #![allow(clippy::approx_constant)]
 
+pub mod chain;
 pub mod devices;
 pub mod eq;
 pub mod json;

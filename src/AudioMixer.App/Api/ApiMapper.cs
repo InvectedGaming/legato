@@ -163,7 +163,7 @@ public static class ApiMapper
         ApiVersion,
         typeof(ApiMapper).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
         new Capabilities(Channels: true, ChannelRename: true, ChatMix: true, DeviceSelection: true, AppRouting: true, Meters: true,
-            SettingsBackup: true, Eq: true, Presets: true, MicProcessing: true, DeviceRename: deviceRename, AppIcons: false, MicEq: true),
+            SettingsBackup: true, Eq: true, Presets: true, MicProcessing: true, DeviceRename: deviceRename, AppIcons: false, MicEq: true, EffectChains: false),
         new Limits(0, 100, MixerService.MaxNameLength, -1, 1, meterRateHz, MeterScale.FloorDb,
             Enum.GetValues<ApiChannelId>(),
             ModelChannels.AppChannels.Select(ToApi).ToList(),

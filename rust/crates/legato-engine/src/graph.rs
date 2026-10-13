@@ -7,20 +7,18 @@
 //!   Mic out (VAC Line 5) = processed mic times the mic main fader, clipped
 //! ```
 //!
-//! Gains come in as atomics (13 floats; a torn read across them only shifts one ramp by a buffer), EQ and mic chain
-//! parameters through mailboxes, and each processor is owned by exactly one audio thread at a time (the stream holds its
-//! `Mutex` guard for its whole life, so the lock is taken once at stream start and never on the audio path).
+//! Gains come in as atomics (13 floats; a torn read across them only shifts one ramp by a buffer), effect chain parameters
+//! through mailboxes and rebuilt chains through a lock-free hand-over slot (`dsp::chain`), and each processor is owned by
+//! exactly one audio thread at a time (the stream holds its `Mutex` guard for its whole life, so the lock is taken once at
+//! stream start and never on the audio path).
 
 use crate::dsp::cells::{AtomicF32, PeakCell};
+use crate::dsp::chain::{chain_pair, ChainControl, ChainMeterCells, ChainRunner};
 use crate::dsp::convert::{mix_ramp, ramp_and_clip};
 use crate::dsp::drift::{target_ms_or_override, DriftReader, DriftTuning, ReaderStats, MAX_MS, MONITOR_TARGET_MS, VIRTUAL_TARGET_MS};
-use crate::dsp::eq::{EqParams, EqProcessor};
-use crate::dsp::mailbox::{mailbox, Reader, Writer};
-use crate::dsp::mic::{MicChain, MicChainConfig, MicMeterCells};
 use crate::dsp::ring::{clock_us, ring, Consumer, Producer};
 use crate::dsp::{CHANNELS, MAX_BLOCK};
-use legato_core::eq::EqValues;
-use legato_core::mic::MicProcessing;
+use legato_core::chain::Chain;
 use legato_core::model::ChannelId;
 use legato_platform::{GainTable, MeterSnapshot, MicMeters};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -92,27 +90,24 @@ fn sane(g: f32) -> f32 {
     }
 }
 
-/// Control-side end of a channel's EQ mailbox, with the last value sent.
-type EqSender = (Writer<Option<EqParams>>, Option<EqParams>);
-
 /// What the control side and the audio threads share.
 pub struct Shared {
     pub gains: GainCells,
-    /// Pre-fader peaks of Game..Mic (the raw input, before EQ or mic processing).
+    /// Pre-fader peaks of Game..Mic (the raw input, before the effect chain).
     pub source_meters: [PeakCell; SOURCE_COUNT],
     /// Post-fader peaks of the three outputs.
     pub output_meters: [PeakCell; 3],
-    pub mic: Arc<MicMeterCells>,
+    /// Effect chain meters of Game..Mic.
+    pub chains: [Arc<ChainMeterCells>; SOURCE_COUNT],
     /// Reader health per output (Monitor and Stream: Game..Mic; MicOut: the mic).
     pub reader_stats: [Vec<Arc<ReaderStats>>; 3],
 }
 
-/// One capture source: meters, EQ or mic chain, and one ring per consumer.
+/// One capture source: meters, its effect chain, and one ring per consumer.
 pub struct SourceProc {
     index: usize,
     producers: Vec<Producer>,
-    eq: Option<(EqProcessor, Reader<Option<EqParams>>)>,
-    chain: Option<(MicChain, Reader<MicChainConfig>)>,
+    chain: ChainRunner,
     buf: Box<[f32]>,
     shared: Arc<Shared>,
 }
@@ -137,24 +132,10 @@ impl SourceProc {
             return;
         }
         let input = &input[..n];
-        self.shared.source_meters[self.index].push_peak(input); // raw level, before EQ / mic processing
+        self.shared.source_meters[self.index].push_peak(input); // raw level, before the effect chain
         let buf = &mut self.buf[..n];
         buf.copy_from_slice(input);
-        if let Some((eq, rx)) = &mut self.eq {
-            let (values, fresh) = rx.fetch();
-            if fresh {
-                eq.set(values);
-            }
-            eq.prepare(rate);
-            eq.process(buf);
-        }
-        if let Some((chain, rx)) = &mut self.chain {
-            let (cfg, fresh) = rx.fetch();
-            if fresh {
-                chain.configure(cfg);
-            }
-            chain.process(buf, rate);
-        }
+        self.chain.process(buf, rate);
         for p in &self.producers {
             p.set_rate(rate);
             p.write_at(buf, now_us);
@@ -242,8 +223,7 @@ pub struct Graph {
     pub shared: Arc<Shared>,
     sources: Vec<Mutex<SourceProc>>,
     outputs: Vec<Mutex<OutputProc>>,
-    eq_tx: Mutex<Vec<EqSender>>,
-    mic_tx: Mutex<(Writer<MicChainConfig>, Option<MicChainConfig>)>,
+    chain_tx: Mutex<Vec<ChainControl>>,
 }
 
 impl Default for Graph {
@@ -269,35 +249,22 @@ impl Graph {
             }
         }
         let reader_stats = [0, 1, 2].map(|b| readers[b].iter().map(DriftReader::stats).collect());
-        let mic_meters = Arc::new(MicMeterCells::default());
+        let (controls, runners): (Vec<ChainControl>, Vec<ChainRunner>) = (0..SOURCE_COUNT).map(|i| chain_pair(i != MIC)).unzip();
         let shared = Arc::new(Shared {
             gains: GainCells::default(),
             source_meters: Default::default(),
             output_meters: Default::default(),
-            mic: mic_meters.clone(),
+            chains: [0, 1, 2, 3, 4].map(|i| controls[i].meters().clone()),
             reader_stats,
         });
-        let mut eq_tx = Vec::new();
-        let (mic_writer, mic_reader) = mailbox(MicChainConfig::off());
-        let mut mic_reader = Some(mic_reader);
         let sources = producers
             .into_iter()
+            .zip(runners)
             .enumerate()
-            .map(|(i, producers)| {
-                let eq = if i < MIC {
-                    let (w, r) = mailbox(Some(EqParams::from_values(&EqValues::default())));
-                    eq_tx.push((w, None));
-                    let mut p = EqProcessor::new();
-                    p.set(Some(EqParams::from_values(&EqValues::default())));
-                    Some((p, r))
-                } else {
-                    None
-                };
-                let chain = (i == MIC).then(|| (MicChain::with_meters(mic_meters.clone()), mic_reader.take().expect("one mic")));
+            .map(|(i, (producers, chain))| {
                 Mutex::new(SourceProc {
                     index: i,
                     producers,
-                    eq,
                     chain,
                     buf: vec![0.0; MAX_BLOCK * CHANNELS].into_boxed_slice(),
                     shared: shared.clone(),
@@ -318,7 +285,7 @@ impl Graph {
                 })
             })
             .collect();
-        Graph { shared, sources, outputs, eq_tx: Mutex::new(eq_tx), mic_tx: Mutex::new((mic_writer, None)) }
+        Graph { shared, sources, outputs, chain_tx: Mutex::new(controls) }
     }
 
     /// The source processor for one capture stream (held by its thread for the stream's life).
@@ -334,39 +301,35 @@ impl Graph {
         self.shared.gains.set(g);
     }
 
-    /// EQ of an app channel (Game..Aux); ignored for others. Unchanged values are not re-sent (no needless crossfade).
-    pub fn set_channel_eq(&self, channel: ChannelId, values: &EqValues) {
-        if !channel.is_app() {
+    /// A channel's effect chain (game..mic). A new structure is built here, off the audio thread; parameter changes only
+    /// update the stages. Unchanged chains send nothing.
+    pub fn set_chain(&self, channel: ChannelId, chain: &Chain) {
+        if !channel.has_eq() {
             return;
         }
-        let p = Some(EqParams::from_values(values));
-        let mut tx = self.eq_tx.lock().unwrap_or_else(|e| e.into_inner());
-        let (w, last) = &mut tx[channel.index()];
-        if *last != p {
-            w.publish(p);
-            *last = p;
+        let mut tx = self.chain_tx.lock().unwrap_or_else(|e| e.into_inner());
+        tx[channel.index()].set(chain);
+    }
+
+    /// Frees chains the audio threads have finished with (the engine calls it about once a second).
+    pub fn collect_garbage(&self) {
+        for c in self.chain_tx.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            c.collect();
         }
     }
 
-    pub fn set_mic_processing(&self, processing: &MicProcessing, mic_eq: &EqValues) {
-        let cfg = MicChainConfig::from_settings(processing, Some(mic_eq));
-        let mut tx = self.mic_tx.lock().unwrap_or_else(|e| e.into_inner());
-        if tx.1 != Some(cfg) {
-            tx.0.publish(cfg);
-            tx.1 = Some(cfg);
-        }
-    }
-
-    /// Peaks since the last take (sources pre-fader, outputs post-fader) and the mic-processing meters.
+    /// Peaks since the last take (sources pre-fader, outputs post-fader) and the chain meters (with the legacy mic
+    /// processing meters derived from the mic chain).
     pub fn take_meters(&self, mic_running: bool) -> MeterSnapshot {
         let s = &self.shared;
-        let mic = s.mic.take();
+        let chains = [0, 1, 2, 3, 4].map(|i| s.chains[i].take());
         MeterSnapshot {
             sources: [0, 1, 2, 3, 4].map(|i| s.source_meters[i].take()),
             monitor: s.output_meters[0].take(),
             stream: s.output_meters[1].take(),
             mic_out: s.output_meters[2].take(),
-            mic: if mic_running { mic } else { MicMeters::IDLE },
+            mic: if mic_running { chains[MIC].legacy_mic() } else { MicMeters::IDLE },
+            chains,
         }
     }
 

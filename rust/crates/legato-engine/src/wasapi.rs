@@ -8,7 +8,7 @@
 use crate::dsp::convert::{from_stereo, to_stereo, SampleKind};
 use crate::dsp::denoise::NoiseSuppressor;
 use crate::dsp::flush_denormals;
-use crate::graph::{Bus, Graph, MIC};
+use crate::graph::{Bus, Graph};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -311,8 +311,9 @@ fn audio_thread(
             let _ = tx.send(Err(e));
         }
         Ok(o) => {
-            if work == Work::Capture(MIC) {
-                NoiseSuppressor::warm_up_thread(); // FFT plans for this thread, before the real-time loop
+            if matches!(work, Work::Capture(_)) {
+                // FFT plans for this thread, before the real-time loop: any chain (not only the mic's) may hold a denoiser.
+                NoiseSuppressor::warm_up_thread();
             }
             status.rate.store(o.info.rate, Ordering::Relaxed);
             let result = run(&o, work, &graph, event, &status, &stop, &tx);

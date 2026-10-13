@@ -4,7 +4,7 @@
 // peak-hold tick). Levels themselves are the server's values (0..1 on its dB scale).
 import type { Meters, MicMeters } from "@client";
 
-type LevelKey = Exclude<keyof Meters, "micProcessing">;
+type LevelKey = Exclude<keyof Meters, "micProcessing" | "stages">;
 type Reader = (m: Meters) => number;
 
 interface Bar {

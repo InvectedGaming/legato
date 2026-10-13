@@ -101,3 +101,15 @@ pub fn dominant_frequency(x: &[f32], rate: u32, lo: f64, hi: f64, step: f64) -> 
         best_f + step * 0.5 * (a - c) / denom
     }
 }
+
+/// An app channel's default chain (eq, limiter) with these EQ values (BEHAVIOUR.md 17.4).
+pub fn app_chain(c: legato_core::model::ChannelId, eq: &legato_core::eq::EqValues) -> legato_core::chain::Chain {
+    let e = legato_core::settings::ChannelEq { preset_id: None, values: eq.clone() };
+    legato_core::chain::Chain::from_legacy(c, &e, &legato_core::mic::MicProcessing::default())
+}
+
+/// The default mic chain with these legacy mic processing settings and mic EQ values.
+pub fn mic_chain(p: &legato_core::mic::MicProcessing, eq: &legato_core::eq::EqValues) -> legato_core::chain::Chain {
+    let e = legato_core::settings::ChannelEq { preset_id: None, values: eq.clone() };
+    legato_core::chain::Chain::from_legacy(legato_core::model::ChannelId::Mic, &e, p)
+}

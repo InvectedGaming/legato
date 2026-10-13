@@ -1,6 +1,8 @@
-//! docs/BEHAVIOUR.md 10: settings.json, version 4. Reads every earlier format (by the fields present), normalizes, writes
-//! atomically, and keeps a one-time backup of a file written by an older version before it is rewritten.
+//! docs/BEHAVIOUR.md 10: settings.json, version 5 (10.4: version 4 plus the effect chains). Reads every earlier format (by the
+//! fields present), normalizes, writes atomically, and keeps a one-time backup of a file written by an older version before it
+//! is rewritten. The version 4 fields `eq` and `mic.processing` are written as a mirror of the chains for older builds.
 
+use crate::chain::{self, Chain};
 use crate::eq::EqValues;
 use crate::json::{num, FileObj, FileResult};
 use crate::mic::MicProcessing;
@@ -9,7 +11,7 @@ use crate::names;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_VERSION: i64 = 4;
+pub const CURRENT_VERSION: i64 = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fader {
@@ -76,7 +78,6 @@ pub struct Mic {
     pub main: Fader,
     pub monitor: Fader,
     pub stream: Fader,
-    pub processing: MicProcessing,
 }
 
 /// The sidetone default: half way, muted.
@@ -92,7 +93,6 @@ impl Default for Mic {
             main: Fader::default(),
             monitor: mic_monitor_default(),
             stream: Fader::default(),
-            processing: MicProcessing::default(),
         }
     }
 }
@@ -131,8 +131,8 @@ pub struct Settings {
     /// Line number to Windows name, sorted by line.
     pub windows_device_names: Vec<(i64, String)>,
     pub reapply_device_names: bool,
-    /// Game, Chat, Media, Aux, Mic.
-    pub eq: [ChannelEq; 5],
+    /// Effect chains of Game, Chat, Media, Aux, Mic.
+    pub chains: [Chain; 5],
 }
 
 impl Default for Settings {
@@ -149,7 +149,7 @@ impl Default for Settings {
             app_assignments: Vec::new(),
             windows_device_names: Vec::new(),
             reapply_device_names: true,
-            eq: ChannelId::EQ.map(ChannelEq::default_for),
+            chains: chain::CHANNELS.map(Chain::default_for),
         };
         s.normalize();
         s
@@ -179,12 +179,22 @@ impl Settings {
         &mut self.channels[c.index()]
     }
 
-    pub fn eq(&self, c: ChannelId) -> &ChannelEq {
-        &self.eq[c.index()]
+    pub fn chain(&self, c: ChannelId) -> &Chain {
+        &self.chains[c.index()]
     }
 
-    pub fn eq_mut(&mut self, c: ChannelId) -> &mut ChannelEq {
-        &mut self.eq[c.index()]
+    pub fn chain_mut(&mut self, c: ChannelId) -> &mut Chain {
+        &mut self.chains[c.index()]
+    }
+
+    /// The legacy EQ view of a channel (its first eq stage).
+    pub fn eq(&self, c: ChannelId) -> ChannelEq {
+        self.chain(c).legacy_eq(c)
+    }
+
+    /// The legacy mic processing view (the mic chain).
+    pub fn mic_processing(&self) -> MicProcessing {
+        self.chain(ChannelId::Mic).legacy_mic()
     }
 
     pub fn windows_device_name(&self, line: i64) -> Option<&str> {
@@ -232,7 +242,6 @@ impl Settings {
             let n = names::normalize_display_name(c.name(), Some(&self.display_names[c.index()]));
             self.display_names[c.index()] = n;
         }
-        self.mic.processing.normalize();
         let mut merged: Vec<(String, ChannelId)> = Vec::new();
         for (k, ch) in std::mem::take(&mut self.app_assignments) {
             if k.trim().is_empty() || !ch.is_app() {
@@ -252,12 +261,8 @@ impl Settings {
         for f in self.faders_mut() {
             f.volume = if f.volume.is_finite() { f.volume.clamp(0.0, 100.0) } else { 100.0 };
         }
-        for (i, c) in ChannelId::EQ.into_iter().enumerate() {
-            let e = &mut self.eq[i];
-            e.values.normalize(c.category());
-            if e.preset_id.as_deref().is_some_and(|p| p.trim().is_empty()) {
-                e.preset_id = None;
-            }
+        for c in chain::CHANNELS {
+            self.chains[c.index()].normalize(c);
         }
         let mut names: Vec<(i64, String)> = std::mem::take(&mut self.windows_device_names)
             .into_iter()
@@ -290,9 +295,11 @@ impl Settings {
             wdn.insert(k.to_string(), Value::String(v.clone()));
         }
         let mut eq = Map::new();
-        for (i, c) in ChannelId::EQ.into_iter().enumerate() {
-            let e = &self.eq[i];
+        let mut chains = Map::new();
+        for c in chain::CHANNELS {
+            let e = self.eq(c);
             eq.insert(c.name().into(), json!({ "presetId": e.preset_id, "values": e.values.to_file() }));
+            chains.insert(c.name().into(), self.chain(c).to_file());
         }
         let mut v = json!({
             "version": self.version,
@@ -305,7 +312,7 @@ impl Settings {
             "mic": {
                 "inputDeviceId": self.mic.input_device_id, "inputDeviceName": self.mic.input_device_name,
                 "main": self.mic.main.to_file(), "monitor": self.mic.monitor.to_file(), "stream": self.mic.stream.to_file(),
-                "processing": self.mic.processing.to_file(),
+                "processing": self.mic_processing().to_file(),
             },
             "chatMix": num(self.chat_mix),
             "chatMixLeft": self.chat_mix_left.name(),
@@ -314,6 +321,7 @@ impl Settings {
             "windowsDeviceNames": wdn,
             "reapplyDeviceNames": self.reapply_device_names,
             "eq": eq,
+            "chains": chains,
         });
         crate::json::tidy_numbers(&mut v);
         v
@@ -324,6 +332,9 @@ impl Settings {
     pub fn from_json(v: &Value) -> FileResult<Settings> {
         let Some(o) = FileObj::from(v, "")? else { return Ok(Settings::default()) };
         let mut s = Settings::default();
+        // The version 4 fields: what a channel without a stored chain migrates from (BEHAVIOUR.md 17.4).
+        let mut legacy_eq: [ChannelEq; 5] = ChannelId::EQ.map(ChannelEq::default_for);
+        let mut legacy_mic = MicProcessing::default();
         if let Some(x) = o.i32("version")? {
             s.version = x;
         }
@@ -368,7 +379,7 @@ impl Settings {
             s.mic.monitor = Fader::read(&m, "monitor", mic_monitor_default())?;
             s.mic.stream = Fader::read(&m, "stream", Fader::default())?;
             if let Some(p) = m.obj("processing")? {
-                s.mic.processing = MicProcessing::from_file(&p)?;
+                legacy_mic = MicProcessing::from_file(&p)?;
             }
         }
         if let Some(x) = o.f64("chatMix")? {
@@ -421,7 +432,26 @@ impl Settings {
                     }
                 };
                 if c.has_eq() {
-                    *s.eq_mut(c) = entry;
+                    legacy_eq[c.index()] = entry;
+                }
+            }
+        }
+        legacy_mic.normalize();
+        for (i, c) in ChannelId::EQ.into_iter().enumerate() {
+            let e = &mut legacy_eq[i];
+            e.values.normalize(c.category());
+            if e.preset_id.as_deref().is_some_and(|p| p.trim().is_empty()) {
+                e.preset_id = None;
+            }
+            s.chains[i] = Chain::from_legacy(c, e, &legacy_mic);
+        }
+        if let Some(d) = o.obj("chains")? {
+            // Version 5: a stored chain wins over the version 4 fields (which are only its mirror).
+            for (k, val) in d.map {
+                let c = ChannelId::parse_file(k).ok_or_else(|| format!("chains: unknown channel '{k}'"))?;
+                let Some(co) = FileObj::from(val, &format!("chains.{k}"))? else { continue };
+                if c.has_eq() {
+                    s.chains[c.index()] = Chain::from_file(&co, Chain::default_for(c).enabled)?;
                 }
             }
         }
@@ -533,16 +563,28 @@ mod tests {
         std::fs::read_to_string(format!("{SPEC}/{name}")).unwrap()
     }
 
-    /// Every case of spec/settings/fixtures.json: reading `input` gives exactly `expected`, and reading `expected` gives it back.
+    /// `LEGATO_UPDATE_SPEC=1 cargo test -p legato-core migration_fixtures` writes the `expectedV5` files from this
+    /// implementation (review the diff before committing).
+    fn update() -> bool {
+        std::env::var("LEGATO_UPDATE_SPEC").is_ok_and(|v| v == "1")
+    }
+
+    /// Every case of spec/settings/fixtures.json: reading `input` gives exactly `expectedV5`, and reading `expectedV5` gives it
+    /// back. The version 4 mirror in `expectedV5` is exactly the .NET `expected` document (BEHAVIOUR.md 10.4).
     #[test]
     fn migration_fixtures() {
         let manifest: Value = serde_json::from_str(&read("fixtures.json")).unwrap();
         for c in manifest["cases"].as_array().unwrap() {
             let name = c["name"].as_str().unwrap();
-            let expected: Value = serde_json::from_str(&read(c["expected"].as_str().unwrap())).unwrap();
+            let file = c["expectedV5"].as_str().unwrap();
             let input = read(c["input"].as_str().unwrap());
             let got = serde_json::from_str::<Value>(&input).map_err(|e| e.to_string()).and_then(|v| Settings::from_json(&v));
             let corrupt = c["corrupt"].as_bool().unwrap();
+            if update() && !corrupt && file != c["input"].as_str().unwrap() {
+                let s = got.as_ref().expect("readable");
+                std::fs::write(format!("{SPEC}/{file}"), to_text(&s.to_json()) + "\n").unwrap();
+            }
+            let expected: Value = serde_json::from_str(&read(file)).unwrap();
             match got {
                 Ok(s) => {
                     assert!(!corrupt, "{name}: should be invalid");
@@ -551,13 +593,18 @@ mod tests {
                 Err(e) => assert!(corrupt, "{name}: unexpected error {e}"),
             }
             let again = Settings::from_json(&expected).unwrap();
-            assert_eq!(again.to_json(), expected, "{name}: expected is not stable");
+            assert_eq!(again.to_json(), expected, "{name}: expectedV5 is not stable");
+            let mut mirror = expected.clone();
+            mirror.as_object_mut().unwrap().remove("chains");
+            mirror["version"] = json!(4);
+            let dotnet: Value = serde_json::from_str(&read(c["expected"].as_str().unwrap())).unwrap();
+            assert_eq!(mirror, dotnet, "{name}: the version 4 mirror differs from the .NET expected document");
         }
     }
 
     #[test]
     fn defaults_are_the_empty_case() {
-        let expected: Value = serde_json::from_str(&read("empty.expected.json")).unwrap();
+        let expected: Value = serde_json::from_str(&read("empty.expected.v5.json")).unwrap();
         assert_eq!(Settings::default().to_json(), expected);
         assert_eq!(Settings::from_json(&Value::Null).unwrap().to_json(), expected);
     }
@@ -584,9 +631,14 @@ mod tests {
         let l2 = load(&p);
         assert!(backup_before_migration(&p, &l2).unwrap().is_none());
         assert_eq!(std::fs::read_to_string(&b).unwrap(), read("v1.input.json"));
-        // The current version needs no backup.
-        let v4 = load(&dir.join("missing.json"));
-        assert!(v4.old_version.is_none());
+        // A missing file needs no backup; a version 4 file gets one (it is rewritten as version 5).
+        let none = load(&dir.join("missing.json"));
+        assert!(none.old_version.is_none());
+        let p4 = dir.join("v4.json");
+        std::fs::write(&p4, read("v4.input.json")).unwrap();
+        let l4 = load(&p4);
+        assert_eq!(l4.old_version, Some(4));
+        assert_eq!(backup_before_migration(&p4, &l4).unwrap().unwrap(), dir.join("v4.json.bak-v4"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

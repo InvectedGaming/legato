@@ -5,11 +5,20 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
-import { describeLaunch, sleep } from "../src/context.js";
+import { describeLaunch, hasChains, sleep } from "../src/context.js";
 import { Api } from "../src/http.js";
 import { launch, type Instance } from "../src/launch.js";
 import { FIXTURE } from "../src/fixture.js";
-import { readSpec, specDir, stateFromSettings, validateSettingsV4 } from "../src/behaviour.js";
+import { readSpec, specDir, stateFromSettings, validateSettingsV4, validateSettingsV5 } from "../src/behaviour.js";
+
+/** The fixture output of the implementation's settings version: `expectedV5` with effect chains (BEHAVIOUR.md 10.4), else `expected`. */
+async function expectedFor(api: Api, c: { expected: string; expectedV5: string }) {
+  const v5 = await hasChains(api);
+  const doc = readSpec("settings", v5 ? c.expectedV5 : c.expected);
+  const validate = v5 ? validateSettingsV5 : validateSettingsV4;
+  expect(validate(doc), JSON.stringify(validate.errors)).toBe(true);
+  return { doc, validate };
+}
 
 const manifest = readSpec("settings", "fixtures.json");
 const cases: [string, any][] = manifest.cases.map((c: any) => [c.name, c]);
@@ -45,11 +54,10 @@ const sortKeys = (v: any): any =>
 
 describeLaunch("settings file migration (spec/settings)", () => {
   test.each(cases)("[fixture] %s", async (_name, c) => {
-    const expected = readSpec("settings", c.expected);
-    expect(validateSettingsV4(expected), JSON.stringify(validateSettingsV4.errors)).toBe(true);
     const inst = await launchWith(c.input);
     try {
       const api = new Api(inst);
+      const expected = (await expectedFor(api, c)).doc;
       const settingsPath = inst.settingsPath!;
 
       // The document the implementation serves and the file it writes back.
@@ -91,17 +99,18 @@ describeLaunch("settings file migration (spec/settings)", () => {
   });
 
   test("no settings file: the empty case's document, and the file is created", async () => {
-    const expected = readSpec("settings", "empty.expected.json");
     const inst = await launchWith(null);
     try {
-      expect(sortKeys((await new Api(inst).get("/api/v1/settings")).json.document)).toEqual(sortKeys(expected));
+      const api = new Api(inst);
+      const expected = (await expectedFor(api, { expected: "empty.expected.json", expectedV5: "empty.expected.v5.json" })).doc;
+      expect(sortKeys((await api.get("/api/v1/settings")).json.document)).toEqual(sortKeys(expected));
       expect(sortKeys(await waitForRewrite(inst.settingsPath!, expected))).toEqual(sortKeys(expected));
     } finally {
       await inst.stop();
     }
   });
 
-  test("a change is written to the file within 5 s, in the v4 format", async () => {
+  test("a change is written to the file within 5 s, in the format of the implementation's version", async () => {
     const inst = await launchWith("v4.input.json");
     try {
       const api = new Api(inst);
@@ -109,7 +118,8 @@ describeLaunch("settings file migration (spec/settings)", () => {
       const want = (await api.get("/api/v1/settings")).json.document;
       expect(want.displayNames.Chat).toBe("Squad");
       expect(want.channels.Chat.monitor.volume).toBe(42);
-      expect(validateSettingsV4(want), JSON.stringify(validateSettingsV4.errors)).toBe(true);
+      const { validate } = await expectedFor(api, { expected: "v4.input.json", expectedV5: "v4.expected.v5.json" });
+      expect(validate(want), JSON.stringify(validate.errors)).toBe(true);
       expect(sortKeys(await waitForRewrite(inst.settingsPath!, want))).toEqual(sortKeys(want));
     } finally {
       await inst.stop();

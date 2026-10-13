@@ -17,6 +17,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 - [Security](#security)
 - [Authentication](#authentication)
 - [Endpoints](#endpoints)
+- [Effect chains](#effect-chains)
 - [Events (WebSocket)](#events-websocket)
 - [Data types](#data-types)
 - [Errors](#errors)
@@ -41,6 +42,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 | **EQ** | A per-channel effect chain on game, chat, media and aux (10 parametric bands, preamp, bass/treble boost, voice clarity, safety limiter). It runs before the mixes split, so both mixes hear it. The mic has the same EQ (without the safety limiter) as a stage of its processing chain. See [EQ](#eq) and [Mic EQ](#mic-eq). |
 | **Preset category** | Presets are either `channel` presets (for game, chat, media, aux) or `mic` presets (for the mic EQ only). A preset can only be applied within its category. See [Presets](#presets). |
 | **Preset** | A named set of EQ values. Built-in presets are read-only; user and Sonar-imported presets can be edited. A channel remembers the preset it came from and whether it was `modified`. |
+| **Effect chain** | Capability `effectChains` (the Rust implementation). Every channel's processing is an ordered list of **stages** (gain, filters, AI noise suppression, gate, expander, EQ, compressor, limiter, de-esser, saturation) that you can reorder, add, remove, duplicate and switch. The fixed EQ and mic processing above become the default chains, and their endpoints keep working on the first stage of each type. See [Effect chains](#effect-chains). |
 | **Version** | A state version number. It only goes up. Each state delta event adds exactly 1. Use it to detect missed updates. |
 
 ## Conventions
@@ -132,6 +134,10 @@ Authorization: Bearer <token>
 | PATCH | `/device-names` | `{ "reapplyOnStart"?: bool }` | `DeviceNames` | 400 |
 | POST | `/channels/{channelId}/rename-device` | `{ "name"?: string, "restore"?: bool }` | `DeviceRenameResult` | 400, 404, 409, 429, 502, 503 |
 | POST | `/master/streaming/rename-device` | `{ "name"?: string, "restore"?: bool }` | `DeviceRenameResult` | 400, 409, 429, 502, 503 |
+| GET | `/effects` | | `Effect[]`, the effect catalog (capability `effectChains`) | |
+| GET | `/channels/{channelId}/chain` | | `Chain` (capability `effectChains`) | 404 |
+| PUT | `/channels/{channelId}/chain` | `ChainUpdate` | `Chain` | 400, 404, 409 |
+| PATCH | `/channels/{channelId}/chain/stages/{stageId}` | `ChainStageUpdate` | `Chain` | 400, 404, 409 |
 | GET | `/openapi.json` | | OpenAPI document | |
 | GET | `/events.schema.json` | | JSON Schema of the events | |
 | WS | `/events` | | event stream | 400 if not a WebSocket upgrade, 401, 403 |
@@ -163,7 +169,7 @@ Content-Type: application/json
 
 ### Mic processing
 
-Capability flag: `micProcessing`. The mic is processed in this fixed order (`order` in the response):
+Capability flag: `micProcessing`. With `effectChains` (Rust) the mic chain is editable and this endpoint is a view of the first stage of each type, see [Legacy endpoints on chains](#legacy-endpoints-on-chains). Without it, the mic is processed in this fixed order (`order` in the response):
 
 1. `inputGain`: trim, `gainDb` -20..+20.
 2. `highPass`: 12 dB/octave Butterworth high-pass, `frequencyHz` 20..300 (80 removes rumble and handling noise).
@@ -267,7 +273,7 @@ Errors:
 
 ### EQ
 
-Each app channel (game, chat, media, aux) has an effect chain. It runs on the captured audio **before** the split into the monitoring and streaming mixes, so both mixes hear it (as in Sonar). The mic has the same EQ as a stage of its processing chain: see [Mic EQ](#mic-eq). `limits.eq.channelIds` lists every channel with an EQ (game, chat, media, aux, mic); other ids return 404.
+With `effectChains` (Rust) these endpoints are a view of the first `eq` stage of each channel's [effect chain](#effect-chains), and the safety limiter is the first `limiter` stage. Each app channel (game, chat, media, aux) has an effect chain. It runs on the captured audio **before** the split into the monitoring and streaming mixes, so both mixes hear it (as in Sonar). The mic has the same EQ as a stage of its processing chain: see [Mic EQ](#mic-eq). `limits.eq.channelIds` lists every channel with an EQ (game, chat, media, aux, mic); other ids return 404.
 
 Order: preamp, 10 parametric bands, bass boost (low shelf at `limits.eq.bassFrequency`, 100 Hz), treble boost (high shelf at `limits.eq.trebleFrequency`, 8 kHz), voice clarity (peak at `limits.eq.voiceClarityFrequency`, 3 kHz), safety limiter.
 
@@ -390,6 +396,194 @@ Errors:
 
 `EngineStream.driftPpm` is the clock-drift correction of a render stream, in parts per million. `fillMs` is the lowest smoothed buffer fill among the sources the stream plays (the target is 25 ms on the Rust monitor, 30 ms on virtual-cable outputs and 20 ms on .NET; a value near 0 means underruns are close) and `driftSettled` says whether every playing source's drift controller has locked (see BEHAVIOUR.md 4.1). All three are `null` for capture streams; `fillMs` and `driftSettled` are also `null` while no source plays or when the engine does not track them.
 
+## Effect chains
+
+Capability flag: `effectChains` (the Rust implementation, `legato`; the .NET implementation reports `false` and has none of
+this). Every channel (game, chat, media, aux, mic) has a chain: an ordered list of stages that runs on the captured audio
+**before** the monitoring/streaming split, so both mixes (and, for the mic, the Mic cable and the sidetone) hear it. You decide
+the order, add and remove stages, duplicate them, and switch each one or the whole chain on and off. Formulas:
+[BEHAVIOUR.md 17](BEHAVIOUR.md#17-effect-chains).
+
+### The catalog
+
+`GET /effects` returns the effect catalog, exactly [`spec/effects.catalog.json`](../spec/effects.catalog.json) `effects`:
+
+```json
+[ { "type": "gate", "name": "Noise gate", "category": "dynamics", "description": "...", "hint": "...", "allowedOn": ["mic", "app"], "singleton": false, "latencyMs": 0,
+    "params": [ { "key": "thresholdDb", "label": "Threshold", "type": "number", "unit": "dB", "min": -90, "max": 0, "default": -50, "step": 0.5, "scale": "db", "options": null }, "..." ] } ]
+```
+
+| type | name | allowedOn | singleton | params (key: range, default) |
+|---|---|---|---|---|
+| `gain` | Gain | mic, app | | `gainDb` -24..24 dB, 0 |
+| `highPass` | High-pass | mic, app | | `frequencyHz` 20..2000, 80; `slope` 12 or 24 dB/oct, 12 |
+| `lowPass` | Low-pass | mic, app | | `frequencyHz` 200..20000, 12000; `slope` 12 or 24 dB/oct, 12 |
+| `denoiser` | AI noise suppression | mic, app | **yes** | `strength` 0..100 %, 100 (adds 20 ms at 48 kHz). Hint: best on voice; on Chat it cleans up other people's noisy mics, on music it can smear. The mic is denoised as a mono downmix; app channels left and right separately (twice the CPU, about 1 to 2 % of one core per channel) |
+| `gate` | Noise gate | mic, app | | `thresholdDb` -90..0, -50; `hysteresisDb` 0..20, 6; `attackMs` 0.1..100, 1; `holdMs` 0..2000, 100; `releaseMs` 1..2000, 150; `rangeDb` -90..0, -60 |
+| `expander` | Expander | mic, app | | `thresholdDb` -90..0, -45; `ratio` 1..10, 2; `attackMs` 0.1..100, 2; `releaseMs` 1..2000, 100; `rangeDb` -90..0, -30 |
+| `eq` | EQ | mic, app | | `preamp`, `bassBoost`, `trebleBoost`, `voiceClarity` -12..12 dB, 0; `bands` (10 bands, as the [EQ](#eq)); `presetId` |
+| `compressor` | Compressor | mic, app | | `mode` simple or manual, simple; `amount` 0..100, 50; `thresholdDb` -60..0, -18; `ratio` 1..20, 3; `attackMs` 0.1..200, 5; `releaseMs` 10..2000, 120; `kneeDb` 0..24, 6; `makeupDb` 0..24, 0 |
+| `limiter` | Limiter | mic, app | | `ceilingDb` -20..0, -1; `releaseMs` 1..1000, 50 |
+| `deEsser` | De-esser | mic, app | | `frequencyHz` 4000..10000, 6000; `thresholdDb` -60..0, -30; `rangeDb` 0..24, 6 |
+| `saturation` | Saturation | mic, app | | `driveDb` 0..36, 6; `toneDb` -12..12, 0; `mix` 0..100 %, 100 |
+
+- `allowedOn`: `mic` is the mic chain, `app` the game, chat, media and aux chains (in catalog v1 every type is allowed on
+  both). `singleton`: at most one stage of the type per chain. `latencyMs`: the nominal delay at 48 kHz (only the denoiser has
+  any). `hint`: short usage advice to show next to the effect, or `null`.
+- Every dynamics stage (gate, expander, compressor, limiter, de-esser) detects on both channels together (the frame's larger
+  sample) and applies one gain to both, so stereo app channels keep their image.
+- `params[].type`: `number` (a JSON number in `min..max`; `step` is a suggestion for controls, any value in range is accepted;
+  `scale` says how a knob should map its travel: `linear`, `log` for frequencies and times, `db` for levels), `enum` (a string
+  from `options`), `eqBands` (the EQ's ten bands, below) and `preset` (an EQ preset id or `null`). `min`, `max` and `step` are
+  `null` for the non-number types and `options` is `null` except for `enum`.
+- New types and new params may appear within v1. A UI should render params generically from the catalog.
+
+### Reading a chain
+
+`GET /channels/{channelId}/chain` (also `state.chains`, game..mic, and the `chain.updated` event):
+
+```json
+{ "channelId": "mic", "enabled": true, "latencyMs": 20, "maxStages": 16,
+  "stages": [
+    { "id": "mic-gain", "type": "gain", "enabled": true, "params": { "gainDb": 0 }, "latencyMs": 0 },
+    { "id": "mic-denoiser", "type": "denoiser", "enabled": true, "params": { "strength": 100 }, "latencyMs": 20 },
+    { "id": "mic-gate-3fa2c1", "type": "gate", "enabled": true, "params": { "thresholdDb": -45, "hysteresisDb": 6, "attackMs": 1, "holdMs": 100, "releaseMs": 150, "rangeDb": -60 }, "latencyMs": 0 },
+    { "id": "mic-eq", "type": "eq", "enabled": true, "params": { "preamp": 0, "bassBoost": 0, "trebleBoost": 0, "voiceClarity": 0, "bands": [ { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 }, "...9 more" ], "presetId": "mic-flat" }, "latencyMs": 0 },
+    { "id": "mic-compressor", "type": "compressor", "enabled": true, "params": { "mode": "simple", "amount": 50, "thresholdDb": -18, "ratio": 3, "attackMs": 5, "releaseMs": 120, "kneeDb": 6, "makeupDb": 0 }, "latencyMs": 0 }
+  ] }
+```
+
+- `params` always holds every param of the type, by key.
+- Stage ids are stable strings, unique within the chain (the default stages are `<channel>-<type>` such as `mic-gate` and
+  `game-eq`; new stages get `<channel>-<type>-<6 hex>`). Treat them as opaque.
+- `enabled` is the chain switch: `false` passes the channel through bit-exact (stage settings are kept). For the mic it is the
+  same switch as `micProcessing.enabled`. A stage's `enabled` switches that stage. Both crossfade over 10 ms.
+- `stages[].latencyMs` is the delay the stage adds when it runs at the source's current sample rate (the denoiser: 20 ms at
+  48 kHz, more at other rates, see [Mic processing](#mic-processing)); `latencyMs` of the chain is the total of the stages that
+  run right now (chain on, stage on, source running). Both have 2 decimals.
+- Default chains (a new settings file, and what older settings files migrate to, [BEHAVIOUR.md 17.4](BEHAVIOUR.md#174-default-chains-and-migration)):
+  mic = gain, highPass, denoiser, gate, eq (`mic-flat`), compressor, limiter, chain **off**; game, chat, media and aux = eq
+  (`flat`), limiter (ceiling 0 dB, release 80 ms, the former EQ safety limiter), chain on.
+
+### Changing the structure: PUT
+
+`PUT /channels/{channelId}/chain` replaces the stage list in one atomic step. Reorder, add, remove and duplicate are all the
+same request: send the list you want.
+
+```http
+PUT /api/v1/channels/mic/chain
+{ "enabled": true, "stages": [
+    { "id": "mic-gain", "type": "gain", "enabled": true },
+    { "id": "mic-denoiser", "type": "denoiser", "enabled": true },
+    { "id": "mic-gate", "type": "gate", "enabled": true, "params": { "thresholdDb": -45 } },
+    { "type": "deEsser", "enabled": true },
+    { "id": "mic-eq", "type": "eq", "enabled": true },
+    { "type": "eq", "enabled": true, "params": { "presetId": "mic-broadcast" } },
+    { "id": "mic-limiter", "type": "limiter", "enabled": true } ] }
+```
+
+- A stage with the `id` of an existing stage of this chain **keeps its state** (all its params); `params` you send are merged
+  onto them. A stage without `id` (or `id: null`) is new: it gets a server id and its params are the catalog defaults merged
+  with the `params` you send. Duplicating = sending a copy of a stage's `type` and `params` without the `id`.
+- Existing stages you leave out are removed. `enabled` (the chain switch) is optional; omitted or `null` keeps it.
+- Every request is checked as a whole before anything changes: 400 `validation_failed` (field paths such as `stages[3].type`,
+  `stages[2].params.thresholdDb`, `stages`) for an unknown type, an unknown param key, a param of the wrong type or out of
+  range, an `id` that is not a stage of this chain or appears twice, a different `type` for an existing id, a missing `type`
+  or `enabled`, more than `maxStages` (16) stages; then 409 `stage_not_allowed` for a type not allowed on this channel
+  (the catalog's `allowedOn`; every type of catalog v1 is allowed everywhere) or a second stage of a singleton type (`denoiser`); then 409 `conflict` for an eq `presetId` of the other
+  category (an unknown preset id is 404). A body that is not the documented shape (not an object, `stages` not an array, an
+  unknown property of the body or of a stage) is 400 `bad_request`.
+- Returns the new `Chain` and emits `chain.updated` (plus `eq.updated` and/or `mic.processing.updated` when the legacy views
+  below change).
+- The engine builds the new chain off the audio thread, runs it next to the old one until it is warmed up (the denoiser's
+  latency plus 5 ms) and then crossfades from the old to the new chain over 15 ms. Nothing allocates on the audio thread and
+  the switch does not click.
+
+### Changing one stage: PATCH
+
+```http
+PATCH /api/v1/channels/mic/chain/stages/mic-gate
+{ "params": { "thresholdDb": -42, "holdMs": 250 } }
+```
+
+- `{ "enabled"?: bool, "params"?: {...} }`, at least one of them (an empty body is 400 `validation_failed`, field `enabled`).
+  `params` is partial: what you leave out keeps its value. Validation as for PUT (field paths `params.<key>`).
+- Returns the whole `Chain` (as PUT does) and emits `chain.updated`. Parameter changes are smoothed or crossfaded in the
+  engine (no rebuild, no click).
+- 404 `not_found` for an unknown channel or stage id.
+
+### EQ stage params
+
+- `bands` reads as the ten `EqBand` objects of the [EQ](#eq) (`{ enabled, type, frequency, gain, q }`). A write may send
+  either that shape (an array of up to ten band objects, matched by position) or entries with an `index` (0..9) and only the
+  fields to change, like `PATCH /channels/{id}/eq`; band fields left out keep their values.
+- `presetId` is the preset the stage was last set from (or `null`). Writing a preset id copies that preset's values into the
+  stage and links it (409 `conflict` for a preset of the other category: mic stages take mic presets, app channels channel
+  presets; 404 for an unknown id); other params in the same request apply on top. Writing `null` unlinks. The `limiter` of a
+  preset is not part of an eq stage (the limiter is its own stage); see the legacy mapping below.
+
+### Legacy endpoints on chains
+
+`/channels/mic/processing` (and `.../reset`) and `/channels/{id}/eq`, `.../eq/preset`, `.../eq/response` keep working, so a UI
+that predates chains still runs. They read from and write to the **first stage of the matching type**:
+
+| Legacy | Stage |
+|---|---|
+| `micProcessing.enabled` | the mic chain's `enabled` |
+| `micProcessing.inputGain` (`gainDb`) | first `gain` stage |
+| `micProcessing.highPass` (`frequencyHz`) | first `highPass` stage (its `slope` is kept) |
+| `micProcessing.noiseSuppression` (`strength`) | the `denoiser` stage |
+| `micProcessing.gate` | first `gate` stage |
+| `micProcessing.compressor` | first `compressor` stage |
+| `micProcessing.limiter` | first `limiter` stage of the mic chain |
+| `ChannelEq.eq` of any channel (`/channels/{id}/eq`), `presetId`, `modified` | first `eq` stage of that channel (`eq.enabled` = the stage switch) |
+| `ChannelEq.eq.limiter` of game..aux | the first `limiter` stage of that channel is present and on (always `false` for the mic) |
+
+- **Reads never fail.** When the stage does not exist, the legacy view shows that stage with its defaults and `enabled: false`
+  (an EQ: flat values, `enabled: false`, `presetId: null`). `micProcessing.order` lists the legacy stages in the order their
+  first stages appear in the mic chain, followed by the missing ones. `micProcessing.latencyMs` is the mic chain's
+  `latencyMs`.
+- **Writes need the stage.** A legacy write that changes a value of a stage the chain does not have is 409 `stage_missing`:
+  `PATCH /channels/mic/processing` with, say, `gate` when the mic chain has no gate; `PATCH` or `PUT .../eq/preset` on a channel
+  without an eq stage; `"limiter": true` on a channel without a limiter stage (`false` then changes nothing). Validation (400)
+  comes first. `POST /presets` with `fromChannel` copies the first eq stage (409 `stage_missing` without one).
+- Applying a preset through `PUT /channels/{id}/eq/preset` sets the eq stage's values, links it, sets its switch to the
+  preset's `enabled`, and (game..aux) switches the first limiter stage to the preset's `limiter` when there is one.
+- `POST /channels/mic/processing/reset` puts the **whole mic chain** back to the default stage list and values (the chain switch
+  is kept): stages you added are removed. It emits `chain.updated`, `mic.processing.updated` and, when the mic EQ changed,
+  `eq.updated`.
+- Legacy writes validate with the legacy ranges (`limits.micProcessing`, `limits.eq`); values set through the chain API may lie
+  outside them (for example a 1 kHz high-pass) and the legacy views report them as they are.
+- A change through either API emits the matching events of both: `chain.updated` and the affected `eq.updated` /
+  `mic.processing.updated`.
+
+### Meters
+
+The `meters` event carries `stages`: per channel id (game..mic), per stage id, the live values of every stage of every chain:
+
+```json
+"stages": { "mic": { "mic-gate": { "in": 0.41, "out": 0.41, "active": true, "gainReductionDb": 0, "gateOpen": true },
+                     "mic-denoiser": { "in": 0.41, "out": 0.38, "active": true, "voiceProbability": 0.93 } },
+            "game": { "game-eq": { "in": 0.9, "out": 0.9, "active": true }, "game-limiter": { "in": 0.9, "out": 0.9, "active": true, "gainReductionDb": 0 } } }
+```
+
+- `in`, `out`: the peak level entering and leaving the stage in the period, on the meter scale (0..1, 3 decimals). `active`:
+  the stage processed audio in the period (chain and stage on, audio flowing).
+- `gainReductionDb` (gate, expander, compressor, limiter, deEsser): the largest gain reduction in the period, 1 decimal.
+  `gateOpen` (gate, expander): the gate state, `true` while the stage is off. `voiceProbability` (denoiser): 0..1, `null` when it
+  did not run.
+- Every stage of every chain is listed in every frame (zeros and `active: false` when nothing flows, as with `--fixture-devices`).
+  Right after a structure change a frame or two may still show zeros for the new stages.
+- The `micProcessing` meters keep their meaning: `input` = after the first gain stage (the chain input if there is none),
+  `output` = end of the mic chain, gate, compressor and limiter values from the first stage of each type, `voiceProbability`
+  from the denoiser.
+
+### Settings
+
+Chains are saved in the settings document (version 5, `chains`; [BEHAVIOUR.md 10](BEHAVIOUR.md#10-settings-file)). Files of
+version 4 or older migrate to the equivalent default chains (their EQ and mic processing values move into the stages), with
+the one-time backup `settings.json.bak-v<old>`.
+
 ## Events (WebSocket)
 
 Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authentication](#authentication)): subprotocols `audiomixer.bearer, <token>` in a browser, or the `Authorization` header elsewhere. Add `?meters=false` if you do not want meter frames. The server sends text frames, each one a single JSON object:
@@ -411,6 +605,7 @@ Connect to `ws://127.0.0.1:<port>/api/v1/events` with the API token (see [Authen
 | `presets.changed` | `Preset[]` | +1. Replace `presets` (both categories). |
 | `mic.processing.updated` | `MicProcessing` | +1. Replace `micProcessing`. Also sent when the denoiser's `active`/`status` changes (for example, the mic stopped). |
 | `devices.renamed` | `DeviceNames` | +1. Windows cable names or the rename helper status changed. A rename also sends `channel.updated` / `master.updated` with the new `virtualDevice` names. |
+| `chain.updated` | `{ channelId, chain: Chain }` | +1. Capability `effectChains`. Replace the `chains` entry with the same `channelId`. |
 | `meters` | `Meters` | the current version, unchanged. Not part of the state. |
 
 Rules:
@@ -424,6 +619,8 @@ Rules:
    - `gateOpen`: the gate state (true when the gate or the chain is off).
    - `gateReductionDb`, `compressorReductionDb`, `limiterReductionDb`: the largest gain reduction in the period, in dB (0 = none).
    - `voiceProbability`: RNNoise's voice-activity estimate 0..1, or `null` when the denoiser did not run.
+
+   With `effectChains`, `stages` holds the meters of every chain stage (see [Effect chains: meters](#meters)).
 5. The server ignores messages that the client sends.
 6. Close codes:
    - `1013` (try again later): your client read events too slowly. Reconnect.
@@ -440,7 +637,9 @@ Example meter frame:
 
 The OpenAPI document is the source of truth for each property. In short:
 
-- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[5] (game, chat, media, aux, mic), presets: Preset[], micProcessing: MicProcessing, deviceNames: DeviceNames }`
+- `State`: `{ version, channels: Channel[5], master: Master, chatMix: ChatMix, devices: Devices, sessions: AppSession[], engine: EngineStatus, eq: ChannelEq[5] (game, chat, media, aux, mic), presets: Preset[], micProcessing: MicProcessing, deviceNames: DeviceNames, chains?: Chain[5] }` (`chains` only with `effectChains`)
+- `Effect`: `{ type, name, category, description, allowedOn: ("mic"|"app")[], singleton, latencyMs, params: EffectParam[] }`; `EffectParam`: `{ key, label, type: number|enum|eqBands|preset, unit, min, max, default, step, scale: linear|log|db, options }`
+- `Chain`: `{ channelId, enabled, stages: ChainStage[], latencyMs, maxStages }`; `ChainStage`: `{ id, type, enabled, params, latencyMs }`
 - `ChannelEq`: `{ channel, presetId, presetName, modified, eq: EqParameters }`
 - `EqParameters`: `{ enabled, preamp, bassBoost, trebleBoost, voiceClarity, limiter, bands: EqBand[10] }`
 - `EqBand`: `{ enabled, type, frequency, gain, q }`
@@ -484,6 +683,8 @@ The two 400 codes follow one rule ([BEHAVIOUR.md 13](BEHAVIOUR.md#13-request-bod
 | `not_found` | 404 | Unknown channel, session, device or route. |
 | `method_not_allowed` | 405 | The HTTP method is not supported on that path. |
 | `conflict` | 409 | The request is valid, but the current state does not allow it (for example, the cable is not mapped). |
+| `stage_not_allowed` | 409 | Effect chains: a stage type the catalog does not allow on that channel (`allowedOn`), or a second stage of a singleton type (a second `denoiser`). |
+| `stage_missing` | 409 | Effect chains: a legacy EQ or mic processing write needs a stage the channel's chain no longer has (for example `PATCH /channels/game/eq` after the eq stage was removed). |
 | `unsupported_media_type` | 415 | The body is not JSON. |
 | `rate_limited` | 429 | Too many device renames; wait a minute. |
 | `helper_failed` | 502 | The rename helper could not apply the change. |
@@ -532,7 +733,7 @@ For UI development next to a running mixer, start a second instance with `--no-a
 
 ## Extension points
 
-These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets`, `micProcessing`, `micEq` and `deviceRename` were added this way, see [EQ](#eq), [Presets](#presets), [Mic processing](#mic-processing) and [Windows device names](#windows-device-names)):
+These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets`, `micProcessing`, `micEq`, `deviceRename` and `effectChains` were added this way, see [EQ](#eq), [Presets](#presets), [Mic processing](#mic-processing) and [Windows device names](#windows-device-names)):
 
 | capability | planned shape |
 |---|---|
@@ -542,6 +743,6 @@ These features do not exist yet. Their capability flags are `false`, and they ha
 
 ## Changing the contract
 
-1. Change the types in `src/AudioMixer.App/Api/Contracts.cs` and the routes in `Api/ApiEndpoints.cs`. Event types live in `Api/ApiEvents.cs`.
+1. Change the types in `src/AudioMixer.App/Api/Contracts.cs` and the routes in `Api/ApiEndpoints.cs`. Event types live in `Api/ApiEvents.cs`. Contract parts that only the Rust implementation serves (effect chains; the .NET app is frozen) live in [`api/openapi.overlay.json`](../api/openapi.overlay.json): the committed `api/openapi.json` is the .NET-generated document merged with it (objects merge recursively, arrays append what they lack), and `api/events.schema.json` is built from the merged document. Rust-only operations carry `x-capability`, and the conformance suite skips them (and their coverage) for an implementation whose capability is `false`.
 2. Run `powershell -ExecutionPolicy Bypass -File scripts\regen-api.ps1`. It regenerates `api/openapi.json`, `api/events.schema.json` and `clients/ts/src/schema.d.ts`, then type-checks the TypeScript client.
 3. Update this document and add contract tests (`tests/AudioMixer.Tests/Api`) and black-box conformance tests (`conformance/`, see its README; a full run fails while an operation has no test). Commit the regenerated files together with the code.

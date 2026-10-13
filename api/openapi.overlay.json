@@ -1,0 +1,320 @@
+{
+  "x-comment": "Contract parts that only the Rust implementation (legato) serves, gated on capabilities.effectChains. The committed api/openapi.json is the .NET-generated document merged with this file (objects merge recursively, arrays append the items they lack, other values from this file win); see tests/AudioMixer.Tests/Api/SpecDriftTests.cs and scripts/regen-api.ps1. Edit this file, then run scripts/regen-api.ps1.",
+  "paths": {
+    "/api/v1/effects": {
+      "get": {
+        "tags": ["Effect chains"],
+        "summary": "The effect catalog: every stage type, where it may be used, and its parameters (spec/effects.catalog.json)",
+        "operationId": "listEffects",
+        "x-capability": "effectChains",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Effect" } } } }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          }
+        },
+        "security": [ { "bearerAuth": [] } ]
+      }
+    },
+    "/api/v1/channels/{channelId}/chain": {
+      "get": {
+        "tags": ["Effect chains"],
+        "summary": "A channel's effect chain (ordered stages with their parameters and latency)",
+        "operationId": "getChannelChain",
+        "x-capability": "effectChains",
+        "parameters": [
+          { "name": "channelId", "in": "path", "description": "Channel id.", "required": true, "schema": { "$ref": "#/components/schemas/ChannelId" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Chain" } } }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          }
+        },
+        "security": [ { "bearerAuth": [] } ]
+      },
+      "put": {
+        "tags": ["Effect chains"],
+        "summary": "Replace a channel's chain: reorder, add, remove and duplicate stages in one atomic change",
+        "description": "Stages that carry an existing id keep their parameters (params given here are merged onto them); stages without an id are new and get a server id (params merge onto the catalog defaults). Stages left out are removed. 400 validation_failed: unknown type, bad params, an unknown or repeated id, a type change of an existing stage, more than maxStages. 409 stage_not_allowed: a type not allowed on this channel (catalog allowedOn), or a second stage of a singleton type.",
+        "operationId": "setChannelChain",
+        "x-capability": "effectChains",
+        "parameters": [
+          { "name": "channelId", "in": "path", "description": "Channel id.", "required": true, "schema": { "$ref": "#/components/schemas/ChannelId" } }
+        ],
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChainUpdate" } } },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Chain" } } }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "409": {
+            "description": "Conflict (code stage_not_allowed)",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          }
+        },
+        "security": [ { "bearerAuth": [] } ]
+      }
+    },
+    "/api/v1/channels/{channelId}/chain/stages/{stageId}": {
+      "patch": {
+        "tags": ["Effect chains"],
+        "summary": "Change one stage: its switch and/or some of its parameters",
+        "description": "Partial: parameters you leave out keep their values. Returns the whole chain. 404 for an unknown channel or stage id.",
+        "operationId": "updateChainStage",
+        "x-capability": "effectChains",
+        "parameters": [
+          { "name": "channelId", "in": "path", "description": "Channel id.", "required": true, "schema": { "$ref": "#/components/schemas/ChannelId" } },
+          { "name": "stageId", "in": "path", "description": "Stage id (from the chain).", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChainStageUpdate" } } },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Chain" } } }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "409": {
+            "description": "Conflict (presetId of the other category)",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          },
+          "401": {
+            "description": "The API token is missing or wrong (code unauthorized).",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          }
+        },
+        "security": [ { "bearerAuth": [] } ]
+      }
+    },
+    "/api/v1/channels/{channelId}/eq": {
+      "patch": {
+        "responses": {
+          "409": {
+            "description": "Conflict (effect chains: stage_missing, the channel's chain has no eq stage, or no limiter stage for limiter: true)",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          }
+        }
+      }
+    },
+    "/api/v1/channels/mic/processing": {
+      "patch": {
+        "responses": {
+          "409": {
+            "description": "Conflict (effect chains: stage_missing, the mic chain has no stage of a type the request changes)",
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChainChannelKind": {
+        "enum": ["mic", "app"],
+        "type": "string",
+        "description": "Where an effect may be used: mic (the mic chain) or app (game, chat, media, aux)."
+      },
+      "EffectParamType": {
+        "enum": ["number", "enum", "eqBands", "preset"],
+        "type": "string",
+        "description": "number: a JSON number in min..max. enum: one of options. eqBands: the EQ's 10 bands (EqBand objects; writes may also send { index, ...changes }). preset: an EQ preset id or null."
+      },
+      "EffectParamScale": {
+        "enum": ["linear", "log", "db"],
+        "type": "string",
+        "description": "How a control should map its travel to the value: linear, log (frequencies, times) or db (levels)."
+      },
+      "EffectParam": {
+        "required": ["default", "key", "label", "max", "min", "options", "scale", "step", "type", "unit"],
+        "type": "object",
+        "properties": {
+          "key": { "type": "string", "description": "Property name in a stage's params." },
+          "label": { "type": "string", "description": "Display label." },
+          "type": { "$ref": "#/components/schemas/EffectParamType" },
+          "unit": { "type": "string", "description": "Display unit (dB, Hz, ms, %, :1, dB/oct) or empty." },
+          "min": { "type": "number", "format": "double", "nullable": true, "description": "Lowest value (number params; null otherwise)." },
+          "max": { "type": "number", "format": "double", "nullable": true, "description": "Highest value (number params; null otherwise)." },
+          "default": { "description": "Value of a new stage: a number, an enum string, the default bands, or null." },
+          "step": { "type": "number", "format": "double", "nullable": true, "description": "Suggested control step (number params; null otherwise). Values between steps are accepted." },
+          "scale": { "$ref": "#/components/schemas/EffectParamScale" },
+          "options": { "type": "array", "items": { "type": "string" }, "nullable": true, "description": "The allowed values of an enum param; null otherwise." }
+        },
+        "additionalProperties": false,
+        "description": "One parameter of an effect."
+      },
+      "Effect": {
+        "required": ["allowedOn", "category", "description", "hint", "latencyMs", "name", "params", "singleton", "type"],
+        "type": "object",
+        "properties": {
+          "type": { "type": "string", "description": "Stage type id (gain, highPass, lowPass, denoiser, gate, expander, eq, compressor, limiter, deEsser, saturation). New types may be added within v1." },
+          "name": { "type": "string", "description": "Display name." },
+          "category": { "type": "string", "description": "Grouping for display: utility, filter, restoration, dynamics or color." },
+          "description": { "type": "string", "description": "One-sentence description for display." },
+          "hint": { "type": "string", "nullable": true, "description": "Short usage advice for display (for example where the effect works best), or null." },
+          "allowedOn": { "type": "array", "items": { "$ref": "#/components/schemas/ChainChannelKind" }, "description": "Chains that may contain it." },
+          "singleton": { "type": "boolean", "description": "At most one stage of this type per chain." },
+          "latencyMs": { "type": "number", "format": "double", "description": "Nominal latency it adds at 48 kHz, in ms." },
+          "params": { "type": "array", "items": { "$ref": "#/components/schemas/EffectParam" }, "description": "Parameters, in display order." }
+        },
+        "additionalProperties": false,
+        "description": "One entry of the effect catalog (spec/effects.catalog.json)."
+      },
+      "ChainStage": {
+        "required": ["enabled", "id", "latencyMs", "params", "type"],
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "Stable stage id, unique within the chain. Address the stage with it." },
+          "type": { "type": "string", "description": "Effect type (GET /api/v1/effects)." },
+          "enabled": { "type": "boolean", "description": "Stage switch; switching crossfades over 10 ms." },
+          "params": { "type": "object", "additionalProperties": true, "description": "Every parameter of the type, by key (see the catalog): numbers, enum strings, eq bands, presetId." },
+          "latencyMs": { "type": "number", "format": "double", "description": "Delay this stage adds when it runs at the source's current rate, in ms (2 decimals)." }
+        },
+        "additionalProperties": false,
+        "description": "One stage of a chain."
+      },
+      "Chain": {
+        "required": ["channelId", "enabled", "latencyMs", "maxStages", "stages"],
+        "type": "object",
+        "properties": {
+          "channelId": { "$ref": "#/components/schemas/ChannelId" },
+          "enabled": { "type": "boolean", "description": "Chain switch. False passes the channel through bit-exact; stage settings are kept. For the mic this is the mic processing switch." },
+          "stages": { "type": "array", "items": { "$ref": "#/components/schemas/ChainStage" }, "description": "Stages in processing order." },
+          "latencyMs": { "type": "number", "format": "double", "description": "Total delay the chain adds right now, in ms (2 decimals): the stages that actually run." },
+          "maxStages": { "type": "integer", "format": "int32", "description": "Most stages a chain can hold (16)." }
+        },
+        "additionalProperties": false,
+        "description": "A channel's effect chain. It runs on the channel's input before the monitoring/streaming split."
+      },
+      "ChainStageInput": {
+        "required": ["enabled", "type"],
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "nullable": true, "description": "An existing stage's id (keeps its state), or omitted/null for a new stage." },
+          "type": { "type": "string", "description": "Effect type. Must equal the existing stage's type when id is given." },
+          "enabled": { "type": "boolean", "description": "Stage switch." },
+          "params": { "type": "object", "additionalProperties": true, "nullable": true, "description": "Parameters to set; the rest keep their values (or the catalog defaults for a new stage)." }
+        },
+        "additionalProperties": false,
+        "description": "One stage in a chain replacement."
+      },
+      "ChainUpdate": {
+        "required": ["stages"],
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean", "nullable": true, "description": "Chain switch; omitted or null = unchanged." },
+          "stages": { "type": "array", "items": { "$ref": "#/components/schemas/ChainStageInput" }, "description": "The whole new stage list, in processing order." }
+        },
+        "additionalProperties": false,
+        "description": "Full replacement of a chain's stage list (PUT)."
+      },
+      "ChainStageUpdate": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean", "nullable": true, "description": "Stage switch; omitted or null = unchanged." },
+          "params": { "type": "object", "additionalProperties": true, "nullable": true, "description": "Parameters to change (partial); eq bands by { index, ...changes }." }
+        },
+        "additionalProperties": false,
+        "description": "Partial update of one stage. Send enabled, params or both."
+      },
+      "ChainUpdated": {
+        "required": ["chain", "channelId"],
+        "type": "object",
+        "properties": {
+          "channelId": { "$ref": "#/components/schemas/ChannelId" },
+          "chain": { "$ref": "#/components/schemas/Chain" }
+        },
+        "additionalProperties": false,
+        "description": "Payload of chain.updated."
+      },
+      "ChainUpdatedEvent": {
+        "required": ["data", "type", "version"],
+        "type": "object",
+        "properties": {
+          "type": { "enum": ["chain.updated"], "type": "string" },
+          "version": { "type": "integer", "description": "State version after this event (previous + 1).", "format": "int64" },
+          "data": { "$ref": "#/components/schemas/ChainUpdated" }
+        },
+        "additionalProperties": false,
+        "description": "One channel's effect chain changed (structure, switches or parameters). Replace the chains entry with this channelId."
+      },
+      "StageMeters": {
+        "required": ["active", "in", "out"],
+        "type": "object",
+        "properties": {
+          "in": { "type": "number", "format": "double", "description": "Level entering the stage (0..1, meter scale)." },
+          "out": { "type": "number", "format": "double", "description": "Level leaving the stage (0..1, meter scale)." },
+          "active": { "type": "boolean", "description": "The stage processed audio in this period." },
+          "gainReductionDb": { "type": "number", "format": "double", "description": "Dynamics stages (gate, expander, compressor, limiter, deEsser): the largest gain reduction in the period, dB (0 = none)." },
+          "gateOpen": { "type": "boolean", "description": "Gate and expander: open (true also while the stage is off)." },
+          "voiceProbability": { "type": "number", "format": "double", "nullable": true, "description": "Denoiser: RNNoise's voice-activity estimate 0..1, or null when it did not run." }
+        },
+        "additionalProperties": false,
+        "description": "Live values of one chain stage."
+      },
+      "Meters": {
+        "properties": {
+          "stages": {
+            "type": "object",
+            "additionalProperties": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/StageMeters" } },
+            "description": "Effect chains: per channel id (game..mic), per stage id, the stage meters. Every stage of every chain is listed. Only with capabilities.effectChains."
+          }
+        }
+      },
+      "State": {
+        "properties": {
+          "chains": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Chain" },
+            "description": "Effect chains of game, chat, media, aux, mic (in that order). Only with capabilities.effectChains."
+          }
+        }
+      },
+      "ServerEvent": {
+        "oneOf": [ { "$ref": "#/components/schemas/ChainUpdatedEvent" } ],
+        "discriminator": { "mapping": { "chain.updated": "#/components/schemas/ChainUpdatedEvent" } }
+      },
+      "ProblemDetails": {
+        "properties": {
+          "code": { "enum": ["stage_not_allowed", "stage_missing"] }
+        }
+      }
+    }
+  }
+}

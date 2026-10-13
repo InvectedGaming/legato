@@ -1,4 +1,4 @@
-//! Offline render: the whole graph (capture -> EQ / mic chain -> rings -> drift readers -> gain ramps -> mix -> clip) on
+//! Offline render: the whole graph (capture -> effect chains -> rings -> drift readers -> gain ramps -> mix -> clip) on
 //! synthetic inputs, compared against the gains BEHAVIOUR.md 2-4 expects. No device involved.
 
 mod common;
@@ -38,9 +38,9 @@ impl Rig {
         graph.set_gains(gains);
         // Flat EQ everywhere (limiter on: transparent below full scale), mic chain off.
         for c in ChannelId::APP {
-            graph.set_channel_eq(c, &EqValues::flat(Category::Channel));
+            graph.set_chain(c, &app_chain(c, &EqValues::flat(Category::Channel)));
         }
-        graph.set_mic_processing(&MicProcessing::default(), &EqValues::flat(Category::Mic));
+        graph.set_chain(ChannelId::Mic, &mic_chain(&MicProcessing::default(), &EqValues::flat(Category::Mic)));
         Rig { graph, freqs: [1000.0, 500.0, 2000.0, 3000.0, 300.0], amps: [0.4, 0.2, 0.1, 0.05, 0.1], t: 0 }
     }
 
@@ -177,14 +177,14 @@ fn channel_eq_runs_before_the_split_and_the_mic_chain_feeds_every_mic_path() {
     let mut rig = Rig::new(&g);
     let mut eq = EqValues::flat(Category::Channel);
     eq.preamp = -6.0;
-    rig.graph.set_channel_eq(ChannelId::Game, &eq);
+    rig.graph.set_chain(ChannelId::Game, &app_chain(ChannelId::Game, &eq));
     let mut mic = MicProcessing { enabled: true, ..Default::default() };
     mic.noise_suppression.enabled = false;
     mic.gate.enabled = false;
     mic.compressor.enabled = false;
     mic.high_pass.enabled = false;
     mic.input_gain.gain_db = -12.0;
-    rig.graph.set_mic_processing(&mic, &EqValues::flat(Category::Mic));
+    rig.graph.set_chain(ChannelId::Mic, &mic_chain(&mic, &EqValues::flat(Category::Mic)));
     let [mon, stream, micout] = rig.render(30, 100);
     let six = lin(-6.0);
     let twelve = lin(-12.0);
@@ -200,7 +200,7 @@ fn channel_eq_runs_before_the_split_and_the_mic_chain_feeds_every_mic_path() {
     let meters = rig.graph.take_meters(true);
     assert!((f64::from(meters.sources[4]) - 0.1).abs() < 0.005);
     assert!(meters.mic.active);
-    assert!((f64::from(meters.mic.input) - 0.1 * twelve).abs() < 0.005);
+    assert!((f64::from(meters.mic.input) - 0.1 * twelve).abs() < 0.005, "{:?} {:?}", meters.mic, &meters.chains[4].stages[..3]);
 }
 
 #[test]

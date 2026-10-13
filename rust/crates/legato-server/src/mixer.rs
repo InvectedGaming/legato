@@ -3,6 +3,7 @@
 //! One lock guards all of it, so a response's `X-State-Version` always matches its own deltas.
 
 use crate::problem::{ApiError, ApiResult};
+use legato_core::chain::{self as chain, Chain, EffectType};
 use legato_core::devices::{self, ChannelMap, EndpointInfo, Flow};
 use legato_core::eq::{self, EqValues};
 use legato_core::json::{num, tidy_numbers};
@@ -66,6 +67,8 @@ pub struct Published {
     pub presets: Value,
     pub mic_processing: Value,
     pub device_names: Value,
+    /// Effect chains of game..mic (`Chain` shape).
+    pub chains: Vec<Value>,
 }
 
 impl Published {
@@ -73,7 +76,7 @@ impl Published {
         json!({
             "version": version, "channels": self.channels, "master": self.master, "chatMix": self.chat_mix,
             "devices": self.devices, "sessions": self.sessions, "engine": self.engine, "eq": self.eq, "presets": self.presets,
-            "micProcessing": self.mic_processing, "deviceNames": self.device_names,
+            "micProcessing": self.mic_processing, "deviceNames": self.device_names, "chains": self.chains,
         })
     }
 }
@@ -104,7 +107,7 @@ pub struct Mixer {
     started: Instant,
     /// Set after every settings change; the saver writes the file 0.5 s after the last one.
     pub dirty: bool,
-    pushed_eq: [Option<EqValues>; 5],
+    pushed_chains: [Option<Chain>; 5],
     /// Platform change counters last acted on (EndpointSource/SessionSource::generation).
     seen_device_gen: u64,
     seen_session_gen: u64,
@@ -152,7 +155,7 @@ impl Mixer {
             next_sub: 1,
             started: Instant::now(),
             dirty: false,
-            pushed_eq: Default::default(),
+            pushed_chains: Default::default(),
             seen_device_gen: 0,
             seen_session_gen: 0,
         };
@@ -290,21 +293,15 @@ impl Mixer {
         g.master_stream = s.master.stream.gain() as f32;
         g.mic_out = main as f32;
         self.platform.engine.set_gains(&g);
-        for (i, c) in ChannelId::EQ.into_iter().enumerate() {
-            let v = &self.settings.eq[i].values;
-            if self.pushed_eq[i].as_ref().is_some_and(|p| p.value_equals(v)) {
+        for c in chain::CHANNELS {
+            let i = c.index();
+            let current = self.settings.chain(c);
+            if self.pushed_chains[i].as_ref() == Some(current) {
                 continue;
             }
-            let mut snap = v.clone();
-            if c == ChannelId::Mic {
-                snap.limiter = false;
-            } else {
-                self.platform.engine.set_channel_eq(c, &snap);
-            }
-            self.pushed_eq[i] = Some(snap);
+            self.platform.engine.set_chain(c, current);
+            self.pushed_chains[i] = Some(current.clone());
         }
-        let mic_eq = self.pushed_eq[4].clone().unwrap_or_else(|| EqValues::flat(Category::Mic));
-        self.platform.engine.set_mic_processing(&self.settings.mic.processing, &mic_eq);
     }
 
     pub fn replace_settings(&mut self, s: Settings) {
@@ -314,9 +311,20 @@ impl Mixer {
         self.platform.engine.poke();
     }
 
+    /// A legacy mic processing change: edits the view and writes it back into the mic chain (the caller has checked that the
+    /// stages it changes exist).
     pub fn update_mic_processing(&mut self, edit: impl FnOnce(&mut MicProcessing)) {
-        edit(&mut self.settings.mic.processing);
-        self.settings.mic.processing.normalize();
+        let mut p = self.settings.mic_processing();
+        edit(&mut p);
+        p.normalize();
+        self.settings.chain_mut(ChannelId::Mic).set_legacy_mic(&p);
+        self.after_change();
+    }
+
+    /// Replaces a channel's chain (already validated) and hands it to the engine.
+    pub fn set_chain(&mut self, c: ChannelId, mut new: Chain) {
+        new.normalize(c);
+        *self.settings.chain_mut(c) = new;
         self.after_change();
     }
 
@@ -404,23 +412,50 @@ impl Mixer {
 
     // ---------- EQ and presets ----------
 
-    pub fn update_eq(&mut self, c: ChannelId, edit: impl FnOnce(&mut EqValues)) {
-        let e = self.settings.eq_mut(c);
-        let mut v = e.values.clone();
-        edit(&mut v);
-        v.normalize(c.category());
-        e.values = v;
-        self.after_change();
+    /// A legacy EQ change: edits the view of the first eq stage and writes it back. 409 stage_missing without an eq stage, or
+    /// when the change switches on a limiter the channel does not have.
+    pub fn update_eq(&mut self, c: ChannelId, edit: impl FnOnce(&mut EqValues)) -> ApiResult<()> {
+        let mut e = self.settings.eq(c);
+        let had_limiter = e.values.limiter;
+        edit(&mut e.values);
+        e.values.normalize(c.category());
+        self.write_legacy_eq(c, &e, had_limiter)
     }
 
+    fn write_legacy_eq(&mut self, c: ChannelId, e: &settings::ChannelEq, had_limiter: bool) -> ApiResult<()> {
+        let chain = self.settings.chain(c);
+        if chain.first(EffectType::Eq).is_none() {
+            return Err(stage_missing(c, "eq"));
+        }
+        if c != ChannelId::Mic && e.values.limiter && !had_limiter && chain.first(EffectType::Limiter).is_none() {
+            return Err(stage_missing(c, "limiter"));
+        }
+        self.settings.chain_mut(c).set_legacy_eq(c, e);
+        self.after_change();
+        Ok(())
+    }
+
+    /// Legacy preset apply: the first eq stage takes the preset's values, link and switch; the first limiter stage (app
+    /// channels) its limiter flag when there is one.
     pub fn apply_preset(&mut self, c: ChannelId, preset_id: &str) -> ApiResult<()> {
         let p = self.presets.find(preset_id).cloned().ok_or_else(|| ApiError::not_found(format!("Unknown preset '{preset_id}'.")))?;
         check_category(&p, c)?;
-        let e = self.settings.eq_mut(c);
-        e.values = p.values.clone();
-        e.preset_id = Some(p.id);
-        self.after_change();
-        Ok(())
+        if self.settings.chain(c).first(EffectType::Eq).is_none() {
+            return Err(stage_missing(c, "eq"));
+        }
+        let mut values = p.values.clone();
+        if self.settings.chain(c).first(EffectType::Limiter).is_none() {
+            values.limiter = false; // no limiter stage: the flag is ignored
+        }
+        let e = settings::ChannelEq { preset_id: Some(p.id), values };
+        self.write_legacy_eq(c, &e, true)
+    }
+
+    /// Validates a preset for an eq stage of a channel (404 unknown, 409 other category) and returns its values.
+    pub fn preset_for_stage(&self, c: ChannelId, preset_id: &str) -> ApiResult<EqValues> {
+        let p = self.presets.find(preset_id).ok_or_else(|| ApiError::not_found(format!("Unknown preset '{preset_id}'.")))?;
+        check_category(p, c)?;
+        Ok(p.values.clone())
     }
 
     pub fn create_preset(
@@ -448,14 +483,21 @@ impl Mixer {
         }
         let mut v = match (values, from) {
             (Some(v), _) => v,
-            (None, Some(fc)) => self.settings.eq(fc).values.clone(),
+            (None, Some(fc)) => {
+                if self.settings.chain(fc).first(EffectType::Eq).is_none() {
+                    return Err(stage_missing(fc, "eq"));
+                }
+                self.settings.eq(fc).values.clone()
+            }
             (None, None) => EqValues::flat(category),
         };
         v.normalize(category);
         let preset = Preset { id: presets::new_id(), name, channel, source: Source::User, source_id: None, values: v };
         self.presets.upsert(preset.clone());
         if let Some(src) = from {
-            self.settings.eq_mut(src).preset_id = Some(preset.id.clone());
+            if let Some(e) = self.settings.chain_mut(src).first_mut(EffectType::Eq).and_then(|s| s.eq.as_mut()) {
+                e.preset_id = Some(preset.id.clone());
+            }
         }
         self.save_presets()?;
         self.after_change();
@@ -501,10 +543,8 @@ impl Mixer {
             return Err(ApiError::conflict("Built-in presets cannot be deleted."));
         }
         self.presets.remove(id);
-        for e in self.settings.eq.iter_mut() {
-            if e.preset_id.as_deref() == Some(id) {
-                e.preset_id = None;
-            }
+        for ch in self.settings.chains.iter_mut() {
+            ch.unlink_preset(id);
         }
         self.save_presets()?;
         self.after_change();
@@ -517,6 +557,7 @@ impl Mixer {
 
     pub fn eq_json(&self, c: ChannelId) -> Value {
         let e = self.settings.eq(c);
+        let e = &e;
         let preset = e.preset_id.as_deref().and_then(|id| self.presets.find(id));
         json!({
             "channel": c.wire(),
@@ -713,36 +754,98 @@ impl Mixer {
         })
     }
 
-    fn mic_processing_json(&self, status: &[SlotStatus]) -> Value {
-        let p = &self.settings.mic.processing;
-        let mic = status.iter().find(|s| s.slot == Slot::CaptureMic);
-        let running = mic.is_some_and(|m| m.state == StreamState::Running);
-        let rate = mic.map(|m| m.sample_rate).unwrap_or(0);
-        let ns_error = self.platform.engine.noise_suppressor_error();
-        let available = ns_error.is_none();
-        let status_text: Option<String> = if let Some(e) = ns_error {
-            Some(e)
-        } else if !p.enabled {
-            Some("Mic processing is off.".into())
-        } else if !p.noise_suppression.enabled {
-            Some("Noise suppression is off.".into())
-        } else if !running {
-            Some("The mic is not running.".into())
-        } else if !n::denoiser_supports_rate(rate) {
-            Some(format!("The mic runs at {rate} Hz; noise suppression supports {}..{} Hz.", n::RESAMPLER_MIN_RATE, n::RESAMPLER_MAX_RATE))
-        } else {
-            None
+    /// The capture stream of a channel's source.
+    fn source_slot(c: ChannelId) -> Slot {
+        match c {
+            ChannelId::Game => Slot::CaptureGame,
+            ChannelId::Chat => Slot::CaptureChat,
+            ChannelId::Media => Slot::CaptureMedia,
+            ChannelId::Aux => Slot::CaptureAux,
+            _ => Slot::CaptureMic,
+        }
+    }
+
+    /// (running, rate) of a channel's source.
+    fn source_state(c: ChannelId, status: &[SlotStatus]) -> (bool, u32) {
+        let s = status.iter().find(|s| s.slot == Self::source_slot(c));
+        (s.is_some_and(|m| m.state == StreamState::Running), s.map(|m| m.sample_rate).unwrap_or(0))
+    }
+
+    /// Why a denoiser stage of this chain does not run now (display text), or None when it does.
+    fn denoiser_status(&self, c: ChannelId, status: &[SlotStatus]) -> Option<String> {
+        let chain = self.settings.chain(c);
+        let (running, rate) = Self::source_state(c, status);
+        if let Some(e) = self.platform.engine.noise_suppressor_error() {
+            return Some(e);
+        }
+        let Some(stage) = chain.first(EffectType::Denoiser) else {
+            return Some(format!("The {} chain has no noise suppression stage.", c.wire()));
         };
+        if !chain.enabled {
+            return Some(if c == ChannelId::Mic { "Mic processing is off.".into() } else { format!("The {} chain is off.", c.wire()) });
+        }
+        if !stage.enabled {
+            return Some("Noise suppression is off.".into());
+        }
+        if !running {
+            return Some(if c == ChannelId::Mic { "The mic is not running.".into() } else { format!("{} is not running.", c.name()) });
+        }
+        if !n::denoiser_supports_rate(rate) {
+            return Some(format!(
+                "The source runs at {rate} Hz; noise suppression supports {}..{} Hz.",
+                n::RESAMPLER_MIN_RATE,
+                n::RESAMPLER_MAX_RATE
+            ));
+        }
+        None
+    }
+
+    /// Denoiser latency (ms, unrounded) at the source's rate (48 kHz when it is not running).
+    fn denoiser_latency(c: ChannelId, status: &[SlotStatus]) -> f64 {
+        let (running, rate) = Self::source_state(c, status);
+        n::denoiser_latency_ms(if running { rate } else { n::DENOISER_RATE })
+    }
+
+    /// A chain in the API shape (`Chain`).
+    pub fn chain_json(&self, c: ChannelId, status: &[SlotStatus]) -> Value {
+        let chain = self.settings.chain(c);
+        let (running, _) = Self::source_state(c, status);
+        let presets = &self.presets;
+        let exists = |id: &str| presets.find(id).is_some();
+        let denoiser_runs = self.denoiser_status(c, status).is_none();
+        let mut total = 0.0;
+        let stages: Vec<Value> = chain
+            .stages
+            .iter()
+            .map(|s| {
+                let latency = if s.ty == EffectType::Denoiser { Self::denoiser_latency(c, status) } else { 0.0 };
+                let runs = chain.enabled && s.enabled && running && (s.ty != EffectType::Denoiser || denoiser_runs);
+                if runs {
+                    total += latency;
+                }
+                json!({ "id": s.id, "type": s.ty.wire(), "enabled": s.enabled, "params": s.params_api(&exists), "latencyMs": n::round(latency, 2) })
+            })
+            .collect();
+        json!({ "channelId": c.wire(), "enabled": chain.enabled, "stages": stages, "latencyMs": n::round(total, 2), "maxStages": chain::max_stages() })
+    }
+
+    fn mic_processing_json(&self, status: &[SlotStatus]) -> Value {
+        let p = self.settings.mic_processing();
+        let chain = self.settings.chain(ChannelId::Mic);
+        let (running, rate) = Self::source_state(ChannelId::Mic, status);
+        let available = self.platform.engine.noise_suppressor_error().is_none();
+        let status_text = self.denoiser_status(ChannelId::Mic, status);
         let active = status_text.is_none();
         let resampled = running && rate != n::DENOISER_RATE && n::denoiser_supports_rate(rate);
-        let ns_latency = n::round(n::denoiser_latency_ms(if running { rate } else { n::DENOISER_RATE }), 2);
+        let ns_latency = n::round(Self::denoiser_latency(ChannelId::Mic, status), 2);
+        let chain_latency = self.chain_json(ChannelId::Mic, status)["latencyMs"].clone();
         let c = &p.compressor;
         let e = p.compressor_effective();
         let (g, l) = (&p.gate, &p.limiter);
         json!({
             "enabled": p.enabled,
-            "order": ["inputGain", "highPass", "noiseSuppression", "gate", "eq", "compressor", "limiter"],
-            "latencyMs": if active { ns_latency } else { 0.0 },
+            "order": chain.legacy_order(),
+            "latencyMs": chain_latency,
             "inputGain": { "enabled": p.input_gain.enabled, "gainDb": num(p.input_gain.gain_db) },
             "highPass": { "enabled": p.high_pass.enabled, "frequencyHz": num(p.high_pass.frequency_hz) },
             "noiseSuppression": { "enabled": p.noise_suppression.enabled, "strength": num(p.noise_suppression.strength), "engine": "rnnoise",
@@ -757,7 +860,6 @@ impl Mixer {
             "limiter": { "enabled": l.enabled, "ceilingDb": num(l.ceiling_db), "releaseMs": num(l.release_ms) },
         })
     }
-
     fn target(c: ChannelId) -> &'static str {
         if c == ChannelId::Stream {
             "streaming"
@@ -804,9 +906,11 @@ impl Mixer {
             presets: Value::Array(self.presets.all().map(Preset::to_api).collect()),
             mic_processing: self.mic_processing_json(&status),
             device_names: self.device_names_json(),
+            chains: chain::CHANNELS.into_iter().map(|c| self.chain_json(c, &status)).collect(),
         };
         p.channels.iter_mut().for_each(tidy_numbers);
         p.eq.iter_mut().for_each(tidy_numbers);
+        p.chains.iter_mut().for_each(tidy_numbers);
         for v in [
             &mut p.master,
             &mut p.chat_mix,
@@ -848,6 +952,10 @@ impl Mixer {
         diff("presets".into(), "presets.changed", &p.presets, &mut events);
         diff("micProcessing".into(), "mic.processing.updated", &p.mic_processing, &mut events);
         diff("deviceNames".into(), "devices.renamed", &p.device_names, &mut events);
+        for (i, c) in p.chains.iter().enumerate() {
+            let data = json!({ "channelId": chain::CHANNELS[i].wire(), "chain": c });
+            diff(format!("chain:{i}"), "chain.updated", &data, &mut events);
+        }
         if self.published.is_some() {
             for (ty, data) in events {
                 self.version += 1;
@@ -968,9 +1076,41 @@ impl Mixer {
                 "limiterReductionDb": db(mp.limiter_reduction_db),
                 "voiceProbability": mp.voice_probability.filter(|v| v.is_finite()).map(|v| n::round(f64::from(v).clamp(0.0, 1.0), 3)),
             },
+            "stages": self.stage_meters_json(&m.chains),
         });
         tidy_numbers(&mut v);
         v
+    }
+
+    /// `meters.stages`: every stage of every chain, matched to the engine's stage meters by the stage tag.
+    fn stage_meters_json(&self, chains: &[legato_platform::ChainMeters; 5]) -> Value {
+        let db = |v: f32| if v.is_finite() { n::round(f64::from(v).max(0.0), 1) } else { 0.0 };
+        let mut out = serde_json::Map::new();
+        for c in chain::CHANNELS {
+            let cm = &chains[c.index()];
+            let mut stages = serde_json::Map::new();
+            for s in &self.settings.chain(c).stages {
+                let uid = legato_engine::dsp::chain::stage_uid(&s.id);
+                let m = cm.stages[..cm.count.min(cm.stages.len())].iter().find(|x| x.uid == uid).copied().unwrap_or_default();
+                let mut v = json!({ "in": n::meter_level(m.input), "out": n::meter_level(m.output), "active": m.active });
+                if matches!(
+                    s.ty,
+                    EffectType::Gate | EffectType::Expander | EffectType::Compressor | EffectType::Limiter | EffectType::DeEsser
+                ) {
+                    v["gainReductionDb"] = json!(db(m.reduction_db));
+                }
+                if matches!(s.ty, EffectType::Gate | EffectType::Expander) {
+                    v["gateOpen"] = json!(if m.uid == uid { m.gate_open } else { true });
+                }
+                if s.ty == EffectType::Denoiser {
+                    v["voiceProbability"] =
+                        json!(m.voice_probability.filter(|v| v.is_finite()).map(|v| n::round(f64::from(v).clamp(0.0, 1.0), 3)));
+                }
+                stages.insert(s.id.clone(), v);
+            }
+            out.insert(c.wire().into(), Value::Object(stages));
+        }
+        Value::Object(out)
     }
 
     /// Ends every event stream (clients see 1001 and reconnect later).
@@ -990,6 +1130,10 @@ impl Mixer {
     pub fn find_app(&self, pid: u32) -> Option<&App> {
         self.apps.iter().find(|a| a.pid == pid)
     }
+}
+
+fn stage_missing(c: ChannelId, what: &str) -> ApiError {
+    ApiError::new(409, "stage_missing", format!("The {} chain has no {what} stage; add one or use the chain API.", c.wire()))
 }
 
 fn check_category(p: &Preset, c: ChannelId) -> ApiResult<()> {
