@@ -1,0 +1,28 @@
+{
+  "name": "@audiomixer/ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The audiomixer web UI. Talks only to the documented /api/v1 contract. Built into src/AudioMixer.App/wwwroot.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@fontsource-variable/rubik": "5.3.0",
+    "@preact/signals": "2.11.3",
+    "@tabler/icons-preact": "3.49.0",
+    "openapi-fetch": "0.17.0",
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "@types/node": "20.19.9",
+    "typescript": "5.9.3",
+    "vite": "7.3.7",
+    "vitest": "4.1.11"
+  }
+}

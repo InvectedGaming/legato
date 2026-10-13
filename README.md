@@ -3,7 +3,8 @@
 A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) lines as virtual devices. Working title.
 
 - **Engine** (`src/AudioMixer.Engine`): WASAPI shared-mode, event-driven capture and render, float32 mixing, drift-compensated resampling, device mapping, per-app routing, settings.
-- **App** (`src/AudioMixer.App`): the host. It serves the versioned **v1 API** (REST + WebSocket) and a throwaway test UI, on `127.0.0.1` only. Any frontend can use the API without backend changes. See [docs/API.md](docs/API.md).
+- **App** (`src/AudioMixer.App`): the host. It serves the versioned **v1 API** (REST + WebSocket) and the web UI, on `127.0.0.1` only. Any frontend can use the API without backend changes. See [docs/API.md](docs/API.md).
+- **Web UI** (`ui/`): Vite + TypeScript + Preact, built into `src/AudioMixer.App/wwwroot`. It talks only to the v1 API. See "Web UI" below and [DESIGN.md](DESIGN.md).
 - **Contract** (`api/`): `openapi.json` (OpenAPI 3) and `events.schema.json` (WebSocket messages). Both are generated from the code. Tests fail if the committed copies differ from the generated ones.
 - **Helper** (`src/AudioMixer.Helper`, `src/AudioMixer.Helper.Protocol`): optional Windows service (SYSTEM) that renames the VAC endpoints in Windows for the app. See "Windows device names" below.
 - **TypeScript client** (`clients/ts`): types generated from the spec, plus a typed WebSocket wrapper.
@@ -42,6 +43,24 @@ dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser 
 
 Run the tests with `dotnet test`. If the app is running, its DLLs in `bin` are locked. Build into another folder with `dotnet test --artifacts-path $env:TEMP\audiomixer-build`.
 
+## Web UI
+
+The page the app serves is built from `ui/` (Vite + TypeScript + Preact, typed by the generated client in `clients/ts`). The built files in `src/AudioMixer.App/wwwroot` are committed, so `dotnet run --project src/AudioMixer.App` needs no Node. After changing `ui/`, rebuild them (Node 20.19+):
+
+```
+powershell -ExecutionPolicy Bypass -File scriptsuild-ui.ps1     # npm ci, typecheck, unit tests, build
+dotnet build src/AudioMixer.App -p:BuildUi=true                    # or: rebuild the UI as part of a .NET build/publish
+```
+
+For UI work, run a second mixer and the Vite dev server against it:
+
+```
+dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser --settings $env:TEMPudiomixer-dev.json --token dev-token-0123456789
+cd ui; $env:AUDIOMIXER_TOKEN='dev-token-0123456789'; npm run dev      # http://localhost:5173
+```
+
+In the dev server only, `?data=worst`, `?data=empty` or `?data=one` (plus optional `&link=reconnecting|unreachable|unauthorized`) swap in worst-case fixture data from `ui/src/dev/fixtures.ts`; nothing is sent to the mixer while a fixture is showing. Design direction and tokens: [DESIGN.md](DESIGN.md).
+
 ## API
 
 The full guide is [docs/API.md](docs/API.md). It covers the concepts, every endpoint and event, errors, and how to build a frontend.
@@ -74,7 +93,7 @@ Renaming a device in Windows does not break the mapping: when the description no
 
 ## Windows device names (optional helper service)
 
-With the helper installed, the app can rename the cables in Windows, so Sound settings, Discord and OBS show `Game (Virtual Audio Cable)` instead of `Line 1 (Virtual Audio Cable)`. Use the "Rename in Windows" button in the UI, or `POST /api/v1/channels/{id}/rename-device` (see [docs/API.md](docs/API.md#windows-device-names)). Without the helper, `capabilities.deviceRename` is `false` and those calls return 503 `helper_unavailable`.
+With the helper installed, the app can rename the cables in Windows, so Sound settings, Discord and OBS show `Game (Virtual Audio Cable)` instead of `Line 1 (Virtual Audio Cable)`. Use "Rename in Windows" in a strip's menu (or the System tab) in the UI, or `POST /api/v1/channels/{id}/rename-device` (see [docs/API.md](docs/API.md#windows-device-names)). Without the helper, `capabilities.deviceRename` is `false` and those calls return 503 `helper_unavailable`.
 
 > **Warning: the helper is a Windows service that runs as SYSTEM.** Writing endpoint names needs Administrator or SYSTEM rights, and the service is what lets the app rename without a UAC prompt. Install it only if you want this feature.
 
@@ -134,7 +153,7 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 - The EQ runs on the captured audio before the Monitoring/Streaming split, so both mixes hear it (as in Sonar). The mic has the same EQ as a stage of its processing chain (see below), without the safety limiter.
 - Changes crossfade over one buffer, so moving a band or switching a preset does not click. A flat EQ leaves the audio bit-for-bit unchanged.
 - Presets come in two categories. **Channel presets** (built-in: Flat, Bass Boost, Bright, Loudness, Footsteps, Voice Clarity, Movie Dialog) apply to Game, Chat, Media and Aux. **Mic presets** (built-in: Flat, Broadcast, Warm, Clarity) apply only to the mic EQ. You cannot apply one category to the other. Your presets are saved in `presets.json` next to `settings.json`. A channel shows "modified" when you change it after applying a preset.
-- **Import from Sonar**: the "Import Sonar presets" button (or `POST /api/v1/presets/import/sonar`) reads a temporary read-only copy of SteelSeries Sonar's database. It never writes to Sonar's files. Sonar's mic configs become mic presets. Features we lack (surround, reverb, smart volume, chat noise reduction, and Sonar's own mic noise cancelling, gate and volume stabilizer) are skipped and listed.
+- **Import from Sonar**: "Import from Sonar" in the EQ tab's preset menu (or `POST /api/v1/presets/import/sonar`) reads a temporary read-only copy of SteelSeries Sonar's database. It never writes to Sonar's files. Sonar's mic configs become mic presets. Features we lack (surround, reverb, smart volume, chat noise reduction, and Sonar's own mic noise cancelling, gate and volume stabilizer) are skipped and listed.
 
 ## Mic processing
 
@@ -148,7 +167,7 @@ The mic goes through a processing chain before it reaches Line 5, the sidetone a
 6. **Compressor**: one "amount" knob, or manual threshold, ratio, attack, release, knee and makeup.
 7. **Limiter**: a ceiling (default -1 dBFS), so the mic never clips into Line 5.
 
-Processing is off by default (also for existing settings files). Turn it on in the Mic processing panel or with `PATCH /api/v1/channels/mic/processing` (see [docs/API.md](docs/API.md#mic-processing)). The mic EQ uses the channel EQ endpoints with the channel id `mic` (`/api/v1/channels/mic/eq`, see [docs/API.md](docs/API.md#mic-eq)). Each stage has its own switch. Changes are smooth: no clicks. The meters show the input and output level, whether the gate is open, and how much the gate, compressor and limiter reduce the level.
+Processing is off by default (also for existing settings files). Turn it on in the Mic chain tab or with `PATCH /api/v1/channels/mic/processing` (see [docs/API.md](docs/API.md#mic-processing)). The mic EQ uses the channel EQ endpoints with the channel id `mic` (`/api/v1/channels/mic/eq`, see [docs/API.md](docs/API.md#mic-eq)). Each stage has its own switch. Changes are smooth: no clicks. The meters show the input and output level, whether the gate is open, and how much the gate, compressor and limiter reduce the level.
 
 If you use the mixer's noise suppression, turn off Discord's own noise suppression (Krisp) and its automatic gain control.
 
@@ -159,11 +178,11 @@ If you use the mixer's noise suppression, turn off Discord's own noise suppressi
   - Set Output Device to `Line 2 (Virtual Audio Cable)` (Chat).
   - Turn off Discord's own noise suppression and auto gain if they sound wrong.
 - **OBS**: add an *Audio Input Capture* source on `Line 6 (Virtual Audio Cable)`. Mute OBS's desktop and mic sources, so you do not capture audio twice.
-- **Games, browsers, music**: use the Apps panel in the UI, or set the output in Windows Settings > System > Sound > Volume mixer.
+- **Games, browsers, music**: drag the app onto a channel strip in the UI (or use the Apps tab), or set the output in Windows Settings > System > Sound > Volume mixer.
 
 ## Per-app routing
 
-The Apps panel lists apps that have audio sessions. Pick a channel for an app to route it there.
+The UI lists apps that have audio sessions: on the channel strip they are routed to, or in the "Not routed" tray. Drag an app onto a strip to route it there, or use its menu (the dots on the app) or the Apps tab, which also has Reset and Reset all apps.
 
 The mixer sets the app's Windows per-app output device for the console and multimedia roles. EarTrumpet uses the same method: the undocumented `IAudioPolicyConfigFactory` from `Windows.Media.Internal.AudioPolicyConfig`. The mixer tries the Win10 21H2+/Win11 interface GUID first, then the older one.
 
@@ -176,7 +195,7 @@ Notes:
 
 - All devices open in shared mode at their Windows mix format. The VAC cables stay at their fixed 48 kHz format.
 - Each source feeds a ring buffer for each output. Each output reads through a drift-compensating resampler. A PI controller on the buffer fill level adjusts the rate by at most ±0.5%. The resampler also converts sample rates.
-- VAC runs on the system timer, so it drifts against the headphones and the mic. The mixer logs drift once a minute (`Drift ...` lines) and shows it in the Engine table. The mixer does not use VAC's own clock correction.
+- VAC runs on the system timer, so it drifts against the headphones and the mic. The mixer logs drift once a minute (`Drift ...` lines) and shows it in the System tab (engine table) and in the engine status chip. The mixer does not use VAC's own clock correction.
 - Unplugged or invalidated devices are reopened automatically, through device notifications and a 1 s supervisor loop. A failed device is retried every 3 s.
 - The mixer never offers VAC endpoints as the monitoring output or the mic input. This prevents feedback loops.
 

@@ -229,7 +229,13 @@ public class AuthTests
     {
         using var host = new ApiTestHost();
         var c = host.AnonymousClient();
-        foreach (var url in new[] { "/app.js", "/style.css" })
+        // The UI build names its assets by content hash, so read them from the page instead of hardcoding them.
+        var html = await c.GetStringAsync("/");
+        var assets = System.Text.RegularExpressions.Regex.Matches(html, "(?:src|href)=\"(/assets/[^\"]+\\.(?:js|css))\"")
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        Assert.NotEmpty(assets);
+        foreach (var url in assets)
             Assert.DoesNotContain(ApiTestHost.Token, await c.GetStringAsync(url));
     }
 

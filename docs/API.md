@@ -75,7 +75,7 @@ On every start the app generates a random API token: 256 bits from the operating
 **How the app's own UI gets the token.** When the server sends `index.html` it writes the token into `<meta name="audiomixer-token" content="...">`. The page script reads it and sends it explicitly with every call. Why this and not a cookie:
 - A cookie is sent automatically with every request to `127.0.0.1`, whatever the port, and `SameSite` treats all ports on one host as the same site. Another local web server's page could then drive the mixer with the user's own cookie. A token that the page must read and attach has no such ambient authority.
 - Another origin cannot read the page. Cross-origin reads are blocked (the server sends no CORS headers), the Host and Origin checks reject foreign origins, and the page is sent with `Cache-Control: no-store`, `X-Frame-Options: DENY` and `frame-ancestors 'none'`. If a browser marks the load as cross-site (`Sec-Fetch-Site: cross-site` or `same-site`), the server sends the page with an empty token.
-- Other static files (`app.js`, `style.css`) never contain the token.
+- Other static files (the UI's scripts, styles and fonts under `/assets/`) never contain the token.
 
 **What this does not do.** It does not protect against a hostile process running as the same Windows user: that process can fetch `/` and read the token, as it could read the app's memory. The token stops web pages and other cross-origin or blind local callers, and it makes the API unusable without a deliberate step.
 
@@ -514,7 +514,7 @@ await api.PATCH("/api/v1/channels/{channelId}", {
 });
 ```
 
-Plain JavaScript works too. The test UI in `src/AudioMixer.App/wwwroot/app.js` is a complete example in about 300 lines.
+Plain JavaScript works too. The app's own UI (`ui/`, see the README) is a complete example: `ui/src/lib/store.ts` keeps the state from the event stream, `ui/src/lib/sync.ts` applies the version rules, and `ui/src/lib/commands.ts` holds every command it sends.
 
 For UI development next to a running mixer, start a second instance with `--no-audio --port 47801 --settings <scratch.json>`. It reads the real devices and sessions but opens no audio streams. It also does not write to your real settings. Pass `--token <value>` to know its token.
 

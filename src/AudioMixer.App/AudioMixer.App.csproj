@@ -19,6 +19,24 @@
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />
   </ItemGroup>
 
+  <!--
+    The web UI lives in ui/ (Vite + TypeScript + Preact) and is built into wwwroot. The built files are committed,
+    so a normal build and `dotnet run` need no Node. To rebuild the UI as part of a .NET build or publish
+    (needs Node 20.19+):  dotnet build -p:BuildUi=true   (or run scripts\build-ui.ps1).
+  -->
+  <Target Name="BuildUi" BeforeTargets="AssignTargetPaths" Condition="'$(BuildUi)' == 'true'">
+    <PropertyGroup>
+      <UiDir>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\ui'))</UiDir>
+    </PropertyGroup>
+    <Exec Command="npm ci" WorkingDirectory="$(UiDir)" Condition="!Exists('$(UiDir)\node_modules')" />
+    <Exec Command="npm run build" WorkingDirectory="$(UiDir)" />
+    <ItemGroup>
+      <!-- The build renames hashed assets: re-read wwwroot so the new files are copied and published. -->
+      <Content Remove="wwwroot\**" />
+      <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <ProjectReference Include="..\AudioMixer.Engine\AudioMixer.Engine.csproj" />
   </ItemGroup>
