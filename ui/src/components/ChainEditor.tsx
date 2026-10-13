@@ -695,6 +695,12 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
     return stageMeter(m, ch, last.id)?.out ?? inLevel(m);
   };
 
+  // Two stages of one type read as Compressor 1 and Compressor 2, so they are told apart without hovering.
+  const nth = (i: number) => {
+    const t = stages[i]!.type;
+    const same = stages.filter((x) => x.type === t).length;
+    return same > 1 ? ` ${stages.slice(0, i + 1).filter((x) => x.type === t).length}` : "";
+  };
   const node = (s: ChainStage, i: number) => {
     const key = keys[i]!;
     const name = nodeName(s.type);
@@ -751,7 +757,7 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
                 }
               }}
             >
-              <span class="cn-name">{name}</span>
+              <span class="cn-name">{name}{nth(i)}</span>
             </button>
             <Switch size="sm" hideLabel label={`${name} on`} checked={s.enabled} disabled={!live} onChange={(v) => toggle(i, v)} />
           </div>
