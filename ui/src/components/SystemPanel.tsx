@@ -19,7 +19,7 @@ function Backup() {
     const blob = new Blob([JSON.stringify(r.document, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `audiomixer-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `legato-settings-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -127,7 +127,7 @@ function DeviceNames() {
           <p class="field-hint">Why: {status.reason}</p>
         </div>
       )}
-      <div class="table-wrap">
+      <div class="table-wrap" tabIndex={0}>
         <table class="table">
           <thead>
             <tr>
@@ -188,7 +188,7 @@ function Engine() {
           ))}
         </ul>
       )}
-      <div class="table-wrap">
+      <div class="table-wrap" tabIndex={0}>
         <table class="table table-dense num">
           <thead>
             <tr>
@@ -233,7 +233,7 @@ export function SystemPanel() {
       <section class="sys-block sys-about" aria-label="About">
         <IconCircleCheck size={16} stroke={1.75} aria-hidden="true" />
         <span>
-          audiomixer {i?.app}, API {i?.api}
+          Legato {i?.app}, API {i?.api}
           {settingsPath.value && (
             <>
               . Settings: <code class="path">{settingsPath.value}</code>

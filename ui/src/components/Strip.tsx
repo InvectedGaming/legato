@@ -7,6 +7,7 @@ import { caps, renameState, deviceNames, engine, eqs, interactive, limits, micPr
 import { windowsNameEntries } from "../lib/rename";
 import { openPanel } from "../lib/view";
 import { AppChip, dropTarget, routableIds } from "./Apps";
+import { ChannelIcon } from "./ChannelIcon";
 import { InlineName, useRenameTrigger } from "./Controls";
 import { DeviceSelect } from "./DeviceSelect";
 import { Fader } from "./Fader";
@@ -30,7 +31,7 @@ function windowsNameItems(target: string, displayName: string): MenuItem[] {
   ];
 }
 
-function LineNote({ v }: { v: Channel["virtualDevice"] }) {
+function LineNote({ v, id }: { v: Channel["virtualDevice"]; id?: string }) {
   if (!v.mapped) {
     return (
       <p class="strip-line is-warn" title="The virtual cable for this channel was not found or is disabled.">
@@ -41,6 +42,7 @@ function LineNote({ v }: { v: Channel["virtualDevice"] }) {
   }
   return (
     <p class="strip-line" title={v.appEndpoint ? `In Windows: ${v.appEndpoint}` : undefined}>
+      {id && <ChannelIcon id={id} size={14} />}
       {v.line ? `Line ${v.line}` : v.appEndpoint}
       {v.appEndpoint && <span class="sr-only">, shown in Windows as {v.appEndpoint}</span>}
     </p>
@@ -127,12 +129,12 @@ export function ChannelStrip({ c }: { c: Channel }) {
         <Menu class="icon-btn" label={`${c.name} options`} trigger={<IconDots size={18} stroke={2} aria-hidden="true" />} items={items} align="end" />
       </header>
       <div class="strip-top">
-      <LineNote v={c.virtualDevice} />
+      <LineNote v={c.virtualDevice} id={c.id} />
 
       {isMic && <DeviceSelect kind="input" label="Microphone" />}
 
       {routable && (
-        <div class="strip-apps" aria-label={`Apps on ${c.name}`}>
+        <div class="strip-apps" role="group" aria-label={`Apps on ${c.name}`} tabIndex={live && caps.value?.appRouting ? undefined : 0 /* chips have no menus while paused: keep the list scrollable by keyboard */}>
           {apps.length === 0 ? <p class="strip-apps-empty">Drop apps here</p> : apps.map((s) => <AppChip key={s.pid} s={s} />)}
         </div>
       )}

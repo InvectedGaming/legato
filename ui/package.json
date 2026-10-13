@@ -12,7 +12,8 @@
     "check": "npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
-    "@fontsource-variable/rubik": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@fontsource-variable/sora": "5.3.0",
     "@preact/signals": "2.11.3",
     "@tabler/icons-preact": "3.49.0",
     "openapi-fetch": "0.17.0",

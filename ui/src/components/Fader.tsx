@@ -138,7 +138,7 @@ export function Fader(p: FaderProps) {
         {p.muted ? "Muted" : db(p.gainDb)}
       </output>
       {/* Always present, so faders with and without a hint line up across strips. */}
-      <span class="fader-hint num" title={p.hintTitle} aria-hidden={p.hint ? undefined : "true"}>
+      <span class={`fader-hint ${/\d/.test(p.hint ?? "") ? "num" : ""}`} title={p.hintTitle} aria-hidden={p.hint ? undefined : "true"}>
         {p.hint ?? " "}
         {p.hint && p.hintTitle && <span class="sr-only"> ({p.hintTitle})</span>}
       </span>

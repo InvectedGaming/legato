@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -15 120 120">
+  <!-- Legato ribbon mark (same drawing as ui/src/components/Logo.tsx) on the app's near-black tile. -->
+  <defs>
+    <linearGradient id="g" x1="8" y1="0" x2="116" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="0.4" stop-color="#3B6CFF"/>
+      <stop offset="0.72" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#E24BD6"/>
+    </linearGradient>
+    <linearGradient id="b" x1="20" y1="0" x2="110" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E40AF"/>
+      <stop offset="0.55" stop-color="#3730A3"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="-15" width="120" height="120" rx="26" fill="#060A12"/>
+  <path d="M22 59 C35 51 45 28 56 28 C64 28 67 48 74 70 C78 82 86 86 94 80 C102 73 108 60 113 53 C105 63 98 79 90 86 C81 93 70 84 67 66 C63 44 61 34 56 34 C46 34 37 55 22 59 Z" fill="url(#b)" opacity="0.85"/>
+  <path d="M8 64 C24 62 36 10 56 10 C70 10 74 40 80 66 C83 78 88 82 94 76 C100 70 106 56 116 50 C108 58 100 76 92 85 C84 92 75 86 72 68 C67 40 64 20 56 20 C44 20 33 64 8 64 Z" fill="url(#g)"/>
+</svg>

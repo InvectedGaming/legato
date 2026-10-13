@@ -13,6 +13,8 @@ interface Bar {
   shown: number;
   peak: number;
   peakAt: number;
+  /** last --peak written (string compare: skip identical writes) */
+  pk: string;
 }
 
 const bars = new Set<Bar>();
@@ -25,16 +27,29 @@ const RELEASE_PER_S = 1.6; // bar falls the full scale in ~0.6 s
 const PEAK_HOLD_MS = 900;
 const reduceMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
+const frameListeners = new Set<(m: Meters | null) => void>();
+
 export function pushMeters(m: Meters): void {
   latest = m;
   for (const l of micListeners) l(m.micProcessing);
+  for (const l of frameListeners) l(m);
   kick();
 }
 
 export function resetMeters(): void {
   latest = null;
   for (const l of micListeners) l(null);
+  for (const l of frameListeners) l(null);
   kick();
+}
+
+/** The latest meter frame (null = no audio / no socket). */
+export const latestMeters = (): Meters | null => latest;
+
+/** Called on every meter frame (25 Hz) and on reset. For views with their own animation loop (the patch bay). */
+export function onMeterFrame(fn: (m: Meters | null) => void): () => void {
+  frameListeners.add(fn);
+  return () => frameListeners.delete(fn);
 }
 
 function kick() {
@@ -56,11 +71,16 @@ function frame(now: number) {
     } else if (now - b.peakAt > PEAK_HOLD_MS) {
       b.peak = Math.max(shown, b.peak - RELEASE_PER_S * dt);
     }
-    if (shown !== b.shown) {
+    if (Math.abs(shown - b.shown) > 0.0005 || (shown === 0 && b.shown !== 0)) {
       b.el.style.setProperty("--level", shown.toFixed(4));
       b.shown = shown;
     }
-    b.el.style.setProperty("--peak", b.peak.toFixed(4));
+    const pk = b.peak.toFixed(3);
+    if (pk !== b.pk) {
+      // only when it moved: a style write per meter per frame adds up
+      b.el.style.setProperty("--peak", pk);
+      b.pk = pk;
+    }
     if (shown > 0.0005 || b.peak > 0.0005) moving = true;
   }
   if (moving) kick();
@@ -72,7 +92,7 @@ const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v))
 /** Binds a meter element to one level. The element reads `--level` and `--peak` (0..1) in CSS. Returns an unbind. */
 export function bindMeter(el: HTMLElement, key: LevelKey | Reader): () => void {
   const read: Reader = typeof key === "function" ? key : (m) => m[key];
-  const b: Bar = { el, read, shown: 0, peak: 0, peakAt: 0 };
+  const b: Bar = { el, read, shown: 0, peak: 0, peakAt: 0, pk: "0" };
   el.style.setProperty("--level", "0");
   el.style.setProperty("--peak", "0");
   bars.add(b);

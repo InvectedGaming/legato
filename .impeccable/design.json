@@ -1,0 +1,604 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-13T04:50:13.688Z",
+  "title": "Design System: Legato",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "canonical": "#060A12",
+        "tonalRamp": [
+          "#010203",
+          "#020407",
+          "#04060B",
+          "#050910",
+          "#22262D",
+          "#5B5E63",
+          "#949699",
+          "#CDCED0"
+        ]
+      },
+      "chrome": {
+        "role": "neutral",
+        "displayName": "Chrome",
+        "canonical": "#0A0F1A",
+        "tonalRamp": [
+          "#020204",
+          "#04060A",
+          "#060A11",
+          "#090D17",
+          "#262A34",
+          "#5E6169",
+          "#96989D",
+          "#CECFD1"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#0D1320",
+        "tonalRamp": [
+          "#020305",
+          "#05070D",
+          "#080C14",
+          "#0B111C",
+          "#292E39",
+          "#60646C",
+          "#979A9F",
+          "#CFD0D2"
+        ]
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control",
+        "canonical": "#111827",
+        "tonalRamp": [
+          "#030406",
+          "#07090F",
+          "#0B0F19",
+          "#0F1522",
+          "#2C3240",
+          "#636771",
+          "#999CA2",
+          "#CFD1D4"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "#161E2E",
+        "tonalRamp": [
+          "#030507",
+          "#090C12",
+          "#0E131D",
+          "#131A28",
+          "#313846",
+          "#666B76",
+          "#9B9FA5",
+          "#D0D2D5"
+        ]
+      },
+      "sunken": {
+        "role": "neutral",
+        "displayName": "Sunken",
+        "canonical": "#04070D",
+        "tonalRamp": [
+          "#010102",
+          "#020305",
+          "#030408",
+          "#04060B",
+          "#212329",
+          "#5A5C60",
+          "#939597",
+          "#CDCDCF"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#EEF2FF",
+        "tonalRamp": [
+          "#242426",
+          "#5D5F64",
+          "#979AA2",
+          "#D1D5E0",
+          "#F0F3FF",
+          "#F4F6FF",
+          "#F8F9FF",
+          "#FCFCFF"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#A5B0C6",
+        "tonalRamp": [
+          "#191A1E",
+          "#41454E",
+          "#69707E",
+          "#919BAE",
+          "#AFB9CD",
+          "#C4CBDA",
+          "#D8DDE7",
+          "#EDEFF4"
+        ]
+      },
+      "text-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#8F9BB3",
+        "tonalRamp": [
+          "#15171B",
+          "#383D46",
+          "#5B6372",
+          "#7E889D",
+          "#9CA6BC",
+          "#B5BDCD",
+          "#CFD4DE",
+          "#E9EBF0"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Electric Blue",
+        "canonical": "#3D7BFF",
+        "tonalRamp": [
+          "#091226",
+          "#183064",
+          "#274EA2",
+          "#366CE0",
+          "#538AFF",
+          "#80A8FF",
+          "#ACC6FF",
+          "#D8E5FF"
+        ]
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Deep Electric Blue",
+        "canonical": "#2F63D9",
+        "tonalRamp": [
+          "#070F21",
+          "#122755",
+          "#1E3F8A",
+          "#2957BF",
+          "#4775DD",
+          "#7698E6",
+          "#A6BCEF",
+          "#D5E0F7"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Pale Electric Blue",
+        "canonical": "#8FB3FF",
+        "tonalRamp": [
+          "#151B26",
+          "#384664",
+          "#5B72A2",
+          "#7E9DE0",
+          "#9CBCFF",
+          "#B5CDFF",
+          "#CFDEFF",
+          "#E9F0FF"
+        ]
+      },
+      "ink-game": {
+        "role": "secondary",
+        "displayName": "Game Violet",
+        "canonical": "#8B5CF6",
+        "tonalRamp": [
+          "#150E25",
+          "#372461",
+          "#583A9C",
+          "#7A51D8",
+          "#986FF7",
+          "#B394F9",
+          "#CDB9FB",
+          "#E8DEFD"
+        ]
+      },
+      "ink-chat": {
+        "role": "secondary",
+        "displayName": "Chat Sky",
+        "canonical": "#38BDF8",
+        "tonalRamp": [
+          "#081C25",
+          "#164A61",
+          "#24789E",
+          "#31A6DA",
+          "#4FC5F9",
+          "#7CD4FA",
+          "#AAE3FC",
+          "#D7F2FE"
+        ]
+      },
+      "ink-media": {
+        "role": "secondary",
+        "displayName": "Media Pink",
+        "canonical": "#EC4899",
+        "tonalRamp": [
+          "#230B17",
+          "#5D1C3C",
+          "#962E61",
+          "#CF3F86",
+          "#EE5DA5",
+          "#F387BC",
+          "#F7B1D3",
+          "#FBDAEB"
+        ]
+      },
+      "ink-aux": {
+        "role": "secondary",
+        "displayName": "Aux Amber",
+        "canonical": "#FBBF24",
+        "tonalRamp": [
+          "#261D05",
+          "#634B0E",
+          "#A07917",
+          "#DDA820",
+          "#FBC63D",
+          "#FCD56F",
+          "#FDE4A1",
+          "#FEF2D3"
+        ]
+      },
+      "ink-mic": {
+        "role": "secondary",
+        "displayName": "Mic Teal",
+        "canonical": "#2DD4BF",
+        "tonalRamp": [
+          "#07201D",
+          "#12534B",
+          "#1D8779",
+          "#28BAA8",
+          "#45D9C6",
+          "#75E3D5",
+          "#A5EDE4",
+          "#D5F6F2"
+        ]
+      },
+      "ink-master": {
+        "role": "secondary",
+        "displayName": "Master Blue",
+        "canonical": "#5B90FF",
+        "tonalRamp": [
+          "#0E1626",
+          "#243964",
+          "#3A5CA2",
+          "#507FE0",
+          "#6E9DFF",
+          "#93B6FF",
+          "#B9CFFF",
+          "#DEE9FF"
+        ]
+      },
+      "ok": {
+        "role": "state",
+        "displayName": "OK",
+        "canonical": "#34D399",
+        "tonalRamp": [
+          "#082017",
+          "#14533C",
+          "#218661",
+          "#2EB986",
+          "#4BD8A5",
+          "#7AE2BC",
+          "#A8ECD3",
+          "#D6F6EB"
+        ]
+      },
+      "warn": {
+        "role": "state",
+        "displayName": "Warn",
+        "canonical": "#FBBF24",
+        "tonalRamp": [
+          "#261D05",
+          "#634B0E",
+          "#A07917",
+          "#DDA820",
+          "#FBC63D",
+          "#FCD56F",
+          "#FDE4A1",
+          "#FEF2D3"
+        ]
+      },
+      "bad": {
+        "role": "state",
+        "displayName": "Bad",
+        "canonical": "#FB6B6B",
+        "tonalRamp": [
+          "#261010",
+          "#632A2A",
+          "#A04444",
+          "#DD5E5E",
+          "#FB7C7C",
+          "#FC9E9E",
+          "#FDC0C0",
+          "#FEE1E1"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "Routing view heading."
+      },
+      "strip-name": {
+        "displayName": "Strip name",
+        "purpose": "Channel names on strips, readable across a desk."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text and node names."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Buttons, selects, chips, menu hints."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Labels bound to a control or axis: fader labels, patch column heads, bus tags, table heads."
+      },
+      "numeral": {
+        "displayName": "Numeral",
+        "purpose": "Every engine number: dB, ms, Hz, counts."
+      },
+      "wordmark": {
+        "displayName": "Wordmark",
+        "purpose": "Lowercase 'legato' beside the ribbon mark."
+      }
+    },
+    "shadows": [
+      {
+        "name": "bevel",
+        "value": "inset 0 1px 0 rgb(255 255 255 / 0.07)",
+        "purpose": "1px top light on every raised surface (strong: 0.12)."
+      },
+      {
+        "name": "inset",
+        "value": "inset 0 1px 2px rgb(0 0 0 / 0.55)",
+        "purpose": "Recessed tracks, inputs, meters, troughs, pressed buttons."
+      },
+      {
+        "name": "shadow-1",
+        "value": "0 1px 2px rgb(0 0 0 / 0.4)",
+        "purpose": "Buttons at rest."
+      },
+      {
+        "name": "shadow-2",
+        "value": "0 2px 8px rgb(0 0 0 / 0.45)",
+        "purpose": "Strips, nodes, work panel."
+      },
+      {
+        "name": "shadow-3",
+        "value": "0 8px 24px rgb(0 0 0 / 0.5)",
+        "purpose": "Full-state card, dragged node."
+      },
+      {
+        "name": "shadow-4",
+        "value": "0 18px 48px rgb(0 0 0 / 0.6)",
+        "purpose": "Menus, dialogs, notices."
+      },
+      {
+        "name": "glass",
+        "value": "background rgb(17 24 39 / 0.78); backdrop-filter: blur(24px) saturate(150%)",
+        "purpose": "Menus and notices only; the top bar uses rgb(10 15 26 / 0.92) and blur(16px) saturate(140%)."
+      },
+      {
+        "name": "live-glow",
+        "value": "0 0 14px rgb(45 212 191 / 0.55)",
+        "purpose": "Live signal only, for example the on-air mic pill. Cable glow opacity is the meter level times 0.3."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Press, menus, dialogs, notices."
+      },
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.2, 0, 0, 1)",
+        "purpose": "Hover and colour changes."
+      },
+      {
+        "name": "ease-spring",
+        "value": "cubic-bezier(0.34, 1.4, 0.5, 1)",
+        "purpose": "Switch thumbs only."
+      },
+      {
+        "name": "ease-in-out",
+        "value": "cubic-bezier(0.77, 0, 0.175, 1)",
+        "purpose": "Things moving on screen: patch rows and cable reroute glides."
+      },
+      {
+        "name": "dur-fast",
+        "value": "140ms",
+        "purpose": "Hover, press, colour."
+      },
+      {
+        "name": "dur-base",
+        "value": "200ms",
+        "purpose": "Switch, dialogs, notices."
+      },
+      {
+        "name": "dur-move",
+        "value": "260ms",
+        "purpose": "Patch node and cable glides."
+      },
+      {
+        "name": "dur-slow",
+        "value": "320ms",
+        "purpose": "Defined token for longer transitions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "1100px"
+      },
+      {
+        "name": "compact",
+        "value": "960px"
+      },
+      {
+        "name": "third-monitor",
+        "value": "760px"
+      },
+      {
+        "name": "work-panel-beside",
+        "value": "2000px"
+      },
+      {
+        "name": "patch-canvas-min",
+        "value": "760px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default control button: 32px, 8px radius, bevel and shadow.",
+      "html": "<button class=\"ds-btn\">Reset mic chain</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 13px;border-radius:8px;border:1px solid rgb(255 255 255/.07);background:#111827;box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 1px 2px rgb(0 0 0/.4);color:#EEF2FF;font:500 13px Sora,system-ui,sans-serif;cursor:pointer;transition:background-color .14s,border-color .14s,transform .14s}.ds-btn:hover{background:#161E2E;border-color:rgb(255 255 255/.14)}.ds-btn:focus-visible{outline:2px solid #5B90FF;outline-offset:2px}.ds-btn:active{transform:translateY(1px) scale(.99);box-shadow:inset 0 1px 2px rgb(0 0 0/.55)}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one primary action in a context; blue glow on hover.",
+      "html": "<button class=\"ds-btn-primary\">Save preset</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 13px;border-radius:8px;border:1px solid rgb(91 144 255/.6);background:#2F63D9;box-shadow:inset 0 1px 0 rgb(255 255 255/.12),0 1px 2px rgb(0 0 0/.4);color:#fff;font:500 13px Sora,system-ui,sans-serif;cursor:pointer;transition:box-shadow .14s}.ds-btn-primary:hover{box-shadow:inset 0 1px 0 rgb(255 255 255/.12),0 0 16px rgb(61 123 255/.4)}.ds-btn-primary:focus-visible{outline:2px solid #5B90FF;outline-offset:2px}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Destructive action: red wash, red text, names the action. Never solid red.",
+      "html": "<button class=\"ds-btn-danger\">Reset all apps</button>",
+      "css": ".ds-btn-danger{height:32px;padding:0 13px;border-radius:8px;border:1px solid rgb(251 107 107/.32);background:rgb(251 107 107/.14);color:#FF9A9A;font:500 13px Sora,system-ui,sans-serif;cursor:pointer;transition:background-color .14s,border-color .14s}.ds-btn-danger:hover{background:rgb(251 107 107/.22);border-color:rgb(251 107 107/.45)}.ds-btn-danger:focus-visible{outline:2px solid #5B90FF;outline-offset:2px}"
+    },
+    {
+      "name": "View switch",
+      "kind": "nav",
+      "refersTo": "view-switch",
+      "description": "Mixer / Routing: sunken trough, accent wash and glowing witness bar on the current view.",
+      "html": "<div class=\"ds-views\"><button class=\"ds-view\" aria-current=\"page\">Mixer</button><button class=\"ds-view\">Routing</button></div>",
+      "css": ".ds-views{display:inline-flex;gap:2px;padding:3px;border-radius:12px;background:#04070D;box-shadow:inset 0 1px 2px rgb(0 0 0/.55);border:1px solid rgb(255 255 255/.07)}.ds-view{position:relative;height:32px;padding:0 14px;border:1px solid transparent;border-radius:9px;background:transparent;color:#A5B0C6;font:500 13px Sora,system-ui,sans-serif;cursor:pointer}.ds-view:hover{color:#EEF2FF}.ds-view:focus-visible{outline:2px solid #5B90FF;outline-offset:2px}.ds-view[aria-current=page]{background:rgb(61 123 255/.14);border-color:rgb(61 123 255/.28);color:#EEF2FF;font-weight:600}.ds-view[aria-current=page]::after{content:\"\";position:absolute;left:14px;right:14px;bottom:-4px;height:2px;border-radius:2px;background:#3D7BFF;box-shadow:0 0 10px #3D7BFF}"
+    },
+    {
+      "name": "Status chip",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "description": "Engine and connection state: light plus words; simulated is dashed amber.",
+      "html": "<span class=\"ds-status\"><i class=\"ds-light\"></i>Connected</span> <span class=\"ds-status ds-sim\">Routing simulated</span>",
+      "css": ".ds-status{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;border:1px solid rgb(255 255 255/.07);background:#0D1320;box-shadow:inset 0 1px 0 rgb(255 255 255/.07);color:#A5B0C6;font:500 12px Sora,system-ui,sans-serif}.ds-light{width:8px;height:8px;border-radius:50%;background:#34D399}.ds-sim{border-style:dashed;border-color:rgb(251 191 36/.55);color:#EEF2FF}"
+    },
+    {
+      "name": "App chip",
+      "kind": "chip",
+      "refersTo": "app-chip",
+      "description": "An app, tinted by the channel ink it is routed to; draggable.",
+      "html": "<span class=\"ds-chip\">Discord</span>",
+      "css": ".ds-chip{--ink:#38BDF8;display:inline-flex;align-items:center;height:28px;padding:0 11px;border-radius:999px;background:color-mix(in oklab,var(--ink) 14%,#111827);border:1px solid color-mix(in oklab,var(--ink) 42%,transparent);box-shadow:inset 0 1px 0 rgb(255 255 255/.07);color:#EEF2FF;font:400 12px Sora,system-ui,sans-serif;cursor:grab}"
+    },
+    {
+      "name": "Strip with fader",
+      "kind": "card",
+      "refersTo": "strip",
+      "description": "Channel strip: 2px flat identity line, name, fader with flat ink fill, mono value, mute.",
+      "html": "<section class=\"ds-strip\" style=\"--ink:#8B5CF6\"><div class=\"ds-name\">Game</div><div class=\"ds-track\"><div class=\"ds-rail\"><div class=\"ds-fill\"></div></div><div class=\"ds-cap\"></div></div><div class=\"ds-val\">-6.0 dB</div><button class=\"ds-mute\">Mute</button></section>",
+      "css": ".ds-strip{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;width:158px;padding:14px 10px 10px;border-radius:16px;background:#0D1320;border:1px solid rgb(255 255 255/.07);box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 2px 8px rgb(0 0 0/.45);color:#EEF2FF}.ds-strip::before{content:\"\";position:absolute;top:-1px;left:16px;right:16px;height:2px;border-radius:0 0 2px 2px;background:var(--ink)}.ds-name{align-self:flex-start;font:600 16px Sora,system-ui,sans-serif;letter-spacing:-.015em}.ds-track{position:relative;width:32px;height:150px}.ds-rail{position:absolute;top:10px;bottom:10px;left:50%;width:8px;margin-left:-4px;border-radius:999px;background:rgb(255 255 255/.07);box-shadow:inset 0 1px 2px rgb(0 0 0/.55)}.ds-fill{position:absolute;left:0;right:0;bottom:0;height:62%;border-radius:999px;background:var(--ink)}.ds-cap{position:absolute;left:1px;bottom:80px;width:30px;height:20px;border-radius:5px;background:linear-gradient(180deg,#344158,#1a2232);border:1px solid rgb(255 255 255/.16);box-shadow:inset 0 1px 0 rgb(255 255 255/.12),0 3px 8px rgb(0 0 0/.55)}.ds-cap::after{content:\"\";position:absolute;left:7px;right:7px;top:8px;height:2px;border-radius:1px;background:var(--ink)}.ds-val{font:500 12px \"JetBrains Mono\",ui-monospace,monospace;font-variant-numeric:tabular-nums;letter-spacing:-.02em}.ds-mute{width:100%;height:30px;border-radius:8px;border:1px solid rgb(255 255 255/.07);background:#111827;box-shadow:inset 0 1px 0 rgb(255 255 255/.07);color:#A5B0C6;font:500 12px Sora,system-ui,sans-serif;cursor:pointer}.ds-mute:hover{background:#161E2E;color:#EEF2FF}.ds-mute:focus-visible{outline:2px solid #5B90FF;outline-offset:2px}"
+    },
+    {
+      "name": "Meter",
+      "kind": "custom",
+      "refersTo": "strip",
+      "description": "Sunken bar, scale painted once (ink, amber, red); a cover slides off by transform.",
+      "html": "<div class=\"ds-meter\" style=\"--ink:#2DD4BF\"><div class=\"ds-mfill\"></div><div class=\"ds-mcover\"></div></div>",
+      "css": ".ds-meter{position:relative;overflow:hidden;width:8px;height:150px;border-radius:3px;background:#04070D;box-shadow:inset 0 1px 2px rgb(0 0 0/.55)}.ds-mfill{position:absolute;inset:0;background:linear-gradient(to top,var(--ink) 0 80%,#FBBF24 80% 93%,#FB6B6B 93%);-webkit-mask:repeating-linear-gradient(to top,#000 0 3px,transparent 3px 4px);mask:repeating-linear-gradient(to top,#000 0 3px,transparent 3px 4px)}.ds-mcover{position:absolute;inset:0;background:#04070D;transform:translateY(-62%)}"
+    },
+    {
+      "name": "Patch node and cable",
+      "kind": "custom",
+      "refersTo": "patch-node",
+      "description": "Routing view: an app node, its cable (halo, ink body) and a channel node with identity line.",
+      "html": "<div class=\"ds-patch\" style=\"--ink:#8B5CF6\"><div class=\"ds-pnode\">Chrome</div><svg viewBox=\"0 0 120 20\" width=\"120\" height=\"20\"><path d=\"M0 10 H120\" class=\"ds-halo\"/><path d=\"M0 10 H120\" class=\"ds-body\"/></svg><div class=\"ds-pnode ds-ch\"><b>Game</b><span>2 apps</span></div></div>",
+      "css": ".ds-patch{display:flex;align-items:center;padding:14px;border-radius:16px;background:#0A0F1A;color:#EEF2FF;font:500 13px Sora,system-ui,sans-serif}.ds-pnode{position:relative;display:flex;flex-direction:column;justify-content:center;height:40px;padding:0 14px;border-radius:12px;background:#0D1320;border:1px solid rgb(255 255 255/.07);box-shadow:inset 0 1px 0 rgb(255 255 255/.07),0 2px 8px rgb(0 0 0/.45)}.ds-ch{height:60px;justify-content:flex-start;padding-top:12px}.ds-ch::before{content:\"\";position:absolute;top:-1px;left:14px;right:14px;height:2px;border-radius:0 0 2px 2px;background:var(--ink)}.ds-ch span{font-size:11px;color:#8F9BB3}.ds-halo{fill:none;stroke:#0A0F1A;stroke-width:8;stroke-linecap:round}.ds-body{fill:none;stroke:var(--ink);stroke-width:2.5;opacity:.62;stroke-linecap:round}.ds-pnode:hover{border-color:color-mix(in oklab,var(--ink) 50%,transparent)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Audio in Harmony",
+    "overview": "**Creative North Star: \"Audio in Harmony\"**\r\n\r\nLegato is a dense, dark control surface for people who read it from across a desk. It is Brad's own earlier product, brought across as design only: a navy-black graphite ramp, one electric-blue accent, six channel inks, Sora for words and JetBrains Mono for every number. Depth comes from value, never from spread shadow. The one thing allowed to glow is live signal.\r\n\r\nThe identity is read by colour and by shape together. Each channel keeps its ink everywhere it appears (strip identity line, fader fill, meter, app chip, cable, EQ curve, swatch), so \"violet is Game, teal is Mic\" is learned once. State is never colour alone: a muted thing is hatched or dashed and says \"Muted\", simulated routing is a dashed amber outline with an icon and words.\r\n\r\nThe Routing view applies the same discipline to a patch bay. It does not draw free bezier spaghetti. Cables run in ordered lanes like a transit map: apps are sorted into their channel's lane so app cables never cross, channel nodes sit centred on their lane, and sends tap two vertical mix buses (Monitor bus, Stream bus) drawn once.\r\n\r\n**Who it is for, and when.** Gamers and streamers on Windows, in two modes. At a glance, mid-game, often on a second monitor across the desk: is the mic live, is anything muted, is chat over the game, what does the stream hear. Everything that answers those is on the first screen, large, readable without hovering. And setup sessions: routing apps, EQ, the mic chain, Windows names; these are one view or tab away and may be dense. Surface mode is Operate: the tool disappears into the task and the world shows in colour, type, density and the live-signal glow.\r\n\r\n**Key Characteristics:**\r\n- Navy-black ramp: depth is value (ground, chrome, panel, control, raised), plus a 1px top bevel on raised things and an inner shadow on recessed ones.\r\n- Glow means live signal and nothing else. Fills and identity lines are flat.\r\n- One accent (#3D7BFF) for selection, focus and the primary action. The spectrum gradient exists only in the ribbon logo.\r\n- Shape is state: hatched fader rail, struck speaker, dashed muted cable, hatched \"Mic muted\" pill, dashed EQ handle.\r\n- Radii by role: 8px controls, 12px chips and nodes, 16px panels, full pill for app chips and tags.\r\n- Every number is Mono with tabular figures, so levels do not jitter.\r\n- Dark only: the scene is a night room with a game on the main screen.",
+    "keyCharacteristics": [
+      "Navy-black ramp: depth is value (ground, chrome, panel, control, raised), plus a 1px top bevel on raised things and an inner shadow on recessed ones.\r",
+      "Glow means live signal and nothing else. Fills and identity lines are flat.\r",
+      "One accent (#3D7BFF) for selection, focus and the primary action. The spectrum gradient exists only in the ribbon logo.\r",
+      "Shape is state: hatched fader rail, struck speaker, dashed muted cable, hatched \"Mic muted\" pill, dashed EQ handle.\r",
+      "Radii by role: 8px controls, 12px chips and nodes, 16px panels, full pill for app chips and tags.\r",
+      "Every number is Mono with tabular figures, so levels do not jitter.\r",
+      "Dark only: the scene is a night room with a game on the main screen.\r"
+    ],
+    "rules": [
+      {
+        "name": "The Live Signal Rule",
+        "body": "Glow means live signal and nothing else: meters, cables carrying audio (driven by meter level), the on-air mic and open gate, drag and hover targets, the view-switch and tab witness, and focus. Fills and identity lines are flat.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Accent Rule",
+        "body": "Electric blue is selection, focus and the primary action. It is not a decoration. The spectrum gradient (cyan, blue, violet, magenta) appears in the ribbon logo only.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Follows Rule",
+        "body": "A channel's ink stays on that channel on every surface. Never reassign an ink to another meaning; never tint a neighbour with it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mono Numbers Rule",
+        "body": "Every number the engine produces is Mono with tabular figures; no proportional digits where values move. Words are never Mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lowercase Wordmark Rule",
+        "body": "The brand is always written \"legato\", lowercase, beside the ribbon mark.",
+        "section": "typography"
+      },
+      {
+        "name": "The Value Not Spread Rule",
+        "body": "Rank is told by surface value and a 1px top bevel. Do not add larger or coloured shadows to raise a surface.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Glass Floats Rule",
+        "body": "Glass belongs to what floats over content (menus, notices, the top bar). Panels, strips and nodes are opaque.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** let only live signal glow: meters, audio-carrying cables, the on-air mic, drag and hover targets, the view and tab witness, focus.\r",
+      "**Do** keep a channel's ink on that channel everywhere, and use the lighter text tint (#A78BFA, #F472B6) when Game or Media ink is small text.\r",
+      "**Do** tell state by shape as well as colour: hatched rail, struck speaker with the word \"Muted\", dashed muted cable, hatched \"Mic muted\", dashed EQ handle, dashed simulated chip.\r",
+      "**Do** set every engine number in Mono with tabular figures.\r",
+      "**Do** use 8px for controls, 12px for chips and nodes, 16px for panels, a pill for app chips and tags.\r",
+      "**Do** keep fills and identity lines flat, and carry depth with the value ramp and the 1px top bevel (inset for recessed things).\r",
+      "**Do** keep a non-drag route for every drag (route menu per app, Apps tab list) and keep channel to output cables fixed.\r",
+      "**Do** keep text at AA or better on panel: #EEF2FF 16.6:1, #A5B0C6 8.5:1, #8F9BB3 6.6:1.\r"
+    ],
+    "donts": [
+      "**Don't** put the spectrum gradient anywhere but the ribbon logo.\r",
+      "**Don't** glow a fill, a strip's identity line or a resting control; glow is not decoration.\r",
+      "**Don't** draw free bezier cables or let two app cables cross; sort apps into their channel's lane.\r",
+      "**Don't** merge Monitor and Stream into one control or bus; they are two, told apart by shape (double rail for stream).\r",
+      "**Don't** use a solid red button; destructive actions are a red wash, red text and a named action.\r",
+      "**Don't** use glass on panels, strips or nodes; glass floats.\r",
+      "**Don't** use colour alone for mute, off, simulated or error.\r",
+      "**Don't** copy Sonar's look.\r"
+    ]
+  }
+}

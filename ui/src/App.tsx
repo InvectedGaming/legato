@@ -1,15 +1,18 @@
-import { IconAlertTriangle, IconPlugConnectedX, IconReload, IconTestPipe, IconX } from "@tabler/icons-preact";
+import { IconAdjustmentsHorizontal, IconAlertTriangle, IconPlugConnectedX, IconReload, IconRoute, IconTestPipe, IconX } from "@tabler/icons-preact";
 import type { ComponentChildren } from "preact";
 import { AppChip, dropTarget } from "./components/Apps";
 import { AppsPanel } from "./components/AppsPanel";
 import { ChatMix } from "./components/ChatMix";
 import { EqPanel } from "./components/EqPanel";
+import { Logo } from "./components/Logo";
 import { MicPanel } from "./components/MicPanel";
+import { PatchBay } from "./components/PatchBay";
 import { ChannelStrip, MasterStrip } from "./components/Strip";
 import { SystemPanel } from "./components/SystemPanel";
 import { dismiss, notices } from "./lib/notices";
 import { appAlive, caps, channels, deviceNames, engine, info, link, master, mixer, routingSimulated, sessions } from "./lib/store";
-import { draggingPid, openPanel, panelTab, type PanelTab } from "./lib/view";
+import { showRoutingView, visibleTabs } from "./lib/gating";
+import { draggingPid, openPanel, panelTab, view, type PanelTab } from "./lib/view";
 
 function StatusChips() {
   const e = engine.value;
@@ -161,15 +164,10 @@ function Mixer() {
   );
 }
 
-const TABS: { id: PanelTab; label: string; show: () => boolean }[] = [
-  { id: "eq", label: "EQ", show: () => !!(caps.value?.eq || caps.value?.micEq) },
-  { id: "mic", label: "Mic chain", show: () => !!caps.value?.micProcessing },
-  { id: "apps", label: "Apps", show: () => !!caps.value?.appRouting },
-  { id: "system", label: "System", show: () => true },
-];
+const TAB_LABEL: Record<PanelTab, string> = { eq: "EQ", mic: "Mic chain", apps: "Apps", system: "System" };
 
 function WorkPanel() {
-  const tabs = TABS.filter((t) => t.show());
+  const tabs = visibleTabs(caps.value).map((id) => ({ id, label: TAB_LABEL[id] }));
   const active = tabs.find((t) => t.id === panelTab.value)?.id ?? tabs[0]?.id ?? "system";
   const sysAttention = (engine.value && engine.value.status !== "ok") || deviceNames.value?.lines.some((l) => l.appliedName && !l.upToDate);
   const onKey = (e: KeyboardEvent) => {
@@ -234,9 +232,27 @@ function Notices() {
   );
 }
 
+/** Mixer (strips and work panel) or Routing (the patch bay). Navigation between two views of the same mixer. */
+function ViewSwitch() {
+  const v = view.value;
+  const item = (id: "mixer" | "routing", label: string, icon: ComponentChildren) => (
+    <button type="button" class="view-btn" aria-current={v === id ? "page" : undefined} onClick={() => (view.value = id)}>
+      {icon}
+      {label}
+    </button>
+  );
+  return (
+    <nav class="views" aria-label="View">
+      {item("mixer", "Mixer", <IconAdjustmentsHorizontal size={16} stroke={1.5} aria-hidden="true" />)}
+      {item("routing", "Routing", <IconRoute size={16} stroke={1.5} aria-hidden="true" />)}
+    </nav>
+  );
+}
+
 export function App() {
   const l = link.value;
   const hasState = !!mixer.value && !!info.value;
+  const routing = view.value === "routing" && showRoutingView(caps.value);
   let body: ComponentChildren;
   if (l === "unauthorized") {
     body = (
@@ -259,9 +275,16 @@ export function App() {
         <p>Nothing answers at {location.host}. Start it with <code>dotnet run --project src/AudioMixer.App</code>; this page keeps trying and connects on its own.</p>
       </FullState>
     );
+  } else if (hasState && routing) {
+    body = (
+      <div class="layout layout-routing" data-paused={l === "live" ? undefined : ""}>
+        <PatchBay />
+      </div>
+    );
   } else {
     body = (
       <div class="layout" data-paused={l === "live" ? undefined : ""}>
+        <h1 class="sr-only">Mixer</h1>
         <div class="layout-mixer">
           <Tray />
           {hasState ? <Mixer /> : <SkeletonMixer />}
@@ -273,7 +296,11 @@ export function App() {
   return (
     <>
       <header class="top">
-        <h1 class="wordmark">audiomixer</h1>
+        <span class="brand">
+          <Logo />
+          <span class="sr-only">Legato</span>
+        </span>
+        {hasState && l !== "unauthorized" && showRoutingView(caps.value) && <ViewSwitch />}
         <StatusChips />
       </header>
       <Banners />
