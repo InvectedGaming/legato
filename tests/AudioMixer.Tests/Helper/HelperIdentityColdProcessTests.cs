@@ -15,14 +15,19 @@ namespace AudioMixer.Tests.Helper;
 /// </summary>
 public class HelperIdentityColdProcessTests
 {
+    /// <summary>
+    /// The probe's build output. Both build layouts put it at this test assembly's folder with the project folder name swapped:
+    /// default <c>tests\AudioMixer.Tests\bin\cfg\tfm</c> becomes <c>tests\AudioMixer.IdentityProbe\bin\cfg\tfm</c>, and with
+    /// --artifacts-path <c>artifacts\bin\AudioMixer.Tests\pivot</c> becomes <c>artifacts\bin\AudioMixer.IdentityProbe\pivot</c>.
+    /// (The old lookup counted folders up from the default layout, so it always failed under --artifacts-path.)
+    /// </summary>
     private static string ProbeExe()
     {
-        // tests\AudioMixer.Tests\bin\<cfg>\<tfm>\  ->  tests\AudioMixer.IdentityProbe\bin\<cfg>\<tfm>\
-        var here = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-        var tfm = Path.GetFileName(here);
-        var cfg = Path.GetFileName(Path.GetDirectoryName(here)!);
-        var testsDir = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(here)!)!)!)!;
-        var exe = Path.Combine(testsDir, "AudioMixer.IdentityProbe", "bin", cfg, tfm, "AudioMixer.IdentityProbe.exe");
+        var parts = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar).Split(Path.DirectorySeparatorChar);
+        var i = Array.LastIndexOf(parts, "AudioMixer.Tests");
+        Assert.True(i >= 0, "unexpected test output folder: " + AppContext.BaseDirectory);
+        parts[i] = "AudioMixer.IdentityProbe";
+        var exe = Path.Combine(string.Join(Path.DirectorySeparatorChar, parts), "AudioMixer.IdentityProbe.exe");
         Assert.True(File.Exists(exe), "probe not built: " + exe);
         return exe;
     }

@@ -225,15 +225,27 @@ public class ResamplerTests
     public void Denoiser_resampled_path_does_not_allocate()
     {
         using var ns = new NoiseSuppressor();
-        ns.Prepare(44100, 2);
         var buf = Stereo(Tone(440, 0.3, 44100, 441));
+        // GetAllocatedBytesForCurrentThread also counts one-time runtime work done on this thread: interning the string literals
+        // of a method the first time it is compiled with them (e.g. SincResampler.Configure's exception message), class
+        // initialisation, and tiered-compilation transitions (OSR). Whether that work fell inside the measured window used to
+        // depend on timing and on which other tests had already run in the process, so the test failed now and then. So the
+        // warm-up now runs exactly the measured sequence once (both rates, the rate change included), and the test project
+        // runs with tiered compilation off (AudioMixer.Tests.csproj), so no method is recompiled while it is being measured.
+        void Run()
+        {
+            ns.Prepare(44100, 2);
+            for (var i = 0; i < 300; i++)
+            {
+                if (i == 150) ns.Prepare(96000, 2); // a rate change reconfigures without allocating too
+                ns.Process(buf);
+            }
+        }
+        Run();
+        ns.Prepare(44100, 2);
         for (var i = 0; i < 20; i++) ns.Process(buf);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 300; i++)
-        {
-            if (i == 150) ns.Prepare(96000, 2); // a rate change reconfigures without allocating too
-            ns.Process(buf);
-        }
+        Run();
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 

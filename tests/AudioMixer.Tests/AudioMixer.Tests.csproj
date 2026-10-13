@@ -7,6 +7,10 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- No tiered compilation in the test host: methods are compiled once, fully optimised, on first call. The zero-allocation
+         tests (GC.GetAllocatedBytesForCurrentThread) then cannot pick up a recompilation (OSR, tier-up) that happens to land in
+         their measured window. See ResamplerTests.Denoiser_resampled_path_does_not_allocate. -->
+    <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
 
   <ItemGroup>
