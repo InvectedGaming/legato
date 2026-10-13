@@ -3,95 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#141318">
   <title>audiomixer</title>
   <!-- The server replaces the placeholder with the per-launch API token when it serves this page to a same-origin browser. -->
   <meta name="audiomixer-token" content="__AUDIOMIXER_TOKEN__">
-  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+  <script type="module" crossorigin src="/assets/index-DdIUVibb.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-Doxb_YOu.css">
 </head>
 <body>
-  <!-- Throwaway test UI: renders the /api/v1/events state stream and sends /api/v1 REST commands. See docs/API.md. -->
-  <header>
-    <h1>audiomixer</h1>
-    <span id="conn" class="pill bad">connecting</span>
-    <span id="backend" class="muted"></span>
-  </header>
-
-  <div id="problems" class="problems hidden"></div>
-
-  <main>
-    <section class="mixer">
-      <div id="master" class="strip master"></div>
-      <div id="strips" class="strips"></div>
-    </section>
-
-    <section class="chatmix">
-      <select id="cm-left" title="Channel at the left end"></select>
-      <span class="label" id="cm-left-level">100%</span>
-      <input type="range" id="chatmix" min="-1" max="1" step="0.01" value="0" title="Left end = left channel only, centre = both 100%, right end = right channel only">
-      <span class="label" id="cm-right-level">100%</span>
-      <select id="cm-right" title="Channel at the right end"></select>
-      <span class="muted">ChatMix (monitoring only)</span>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Apps</h2>
-        <button id="refresh-devices">Refresh devices</button>
-        <button id="reset-all" class="danger">Reset all apps</button>
-      </div>
-      <p class="muted small">Assigning an app sets its Windows per-app output device (persists in Windows). Some apps must restart playback to switch.</p>
-      <table id="apps">
-        <thead><tr><th>App</th><th>PID</th><th>Playing on</th><th>Channel</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </section>
-
-    <section class="panel hidden" id="mic-panel">
-      <div class="panel-head">
-        <h2>Mic processing</h2>
-        <label><input type="checkbox" id="mic-enabled"> Processing on</label>
-        <button id="mic-reset">Reset stages</button>
-      </div>
-      <div class="mic-meters">
-        <span>In</span><div class="meter"><div id="meter-mp-input"></div></div>
-        <span>Out</span><div class="meter"><div id="meter-mp-output"></div></div>
-        <span id="mp-gate" class="pill">gate</span>
-        <span class="small">gate <b id="mp-gate-gr">0</b> dB, comp <b id="mp-comp-gr">0</b> dB, lim <b id="mp-lim-gr">0</b> dB, voice <b id="mp-vad">-</b></span>
-      </div>
-      <p class="muted small" id="mic-status"></p>
-      <div id="mic-stages" class="mic-stages"></div>
-      <h3>EQ stage <span class="muted small">(after the gate, before the compressor; mic presets only)</span></h3>
-      <div id="mic-eq"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Windows device names</h2>
-        <span id="helper-status" class="pill bad">helper: checking</span>
-        <button id="helper-check">Check helper</button>
-        <label class="small"><input type="checkbox" id="reapply"> Re-apply at start</label>
-      </div>
-      <p class="muted small">Renames the cables in Windows (Sound settings, Discord, OBS) to the channel names. Needs the helper service: scripts\install-helper.ps1 (runs as SYSTEM).</p>
-      <table id="device-names">
-        <thead><tr><th>Line</th><th>Channel</th><th>Windows playback / recording</th><th>Applied</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </section>
-
-    <section class="panel">
-      <h2>EQ / presets</h2>
-      <p class="muted small">Per channel, applied before the monitoring/streaming split (both mixes hear it).</p>
-      <div id="eq"></div>
-    </section>
-
-    <section class="panel">
-      <h2>Engine</h2>
-      <table id="engine"><thead><tr><th>Stream</th><th>Device</th><th>State</th><th>Rate</th><th>Underruns</th><th>Dropped</th><th>Drift corr.</th><th>Error</th></tr></thead><tbody></tbody></table>
-      <p class="muted small" id="settings-path"></p>
-    </section>
-  </main>
-
-  <script src="app.js"></script>
-  <script src="eq.js"></script>
+  <div id="app"></div>
+  <noscript>audiomixer needs JavaScript.</noscript>
 </body>
 </html>

@@ -5,3 +5,7 @@ obj/
 *.suo
 TestResults/
 node_modules/
+
+# design-review scratch (impeccable)
+.impeccable/review/
+.impeccable/questions/

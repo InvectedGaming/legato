@@ -1,0 +1,238 @@
+import { useRef, useState } from "preact/hooks";
+import { IconAlertTriangle, IconCircleCheck, IconDownload, IconRefresh, IconUpload } from "@tabler/icons-preact";
+import * as cmd from "../lib/commands";
+import { notify } from "../lib/notices";
+import { canRenameDevices, caps, channelName, deviceNames, engine, info, interactive, settingsPath } from "../lib/store";
+import { inkOf } from "./Apps";
+import { Switch } from "./Controls";
+import { Dialog } from "./Dialog";
+
+/** Settings backup: the document is opaque (not part of the contract); it is saved and PUT back unchanged. */
+function Backup() {
+  const file = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<{ name: string; doc: Record<string, never> } | null>(null);
+  const live = interactive.value;
+  if (!caps.value?.settingsBackup) return null;
+  const exportNow = async () => {
+    const r = await cmd.getSettings();
+    if (!r) return;
+    const blob = new Blob([JSON.stringify(r.document, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `audiomixer-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  return (
+    <section class="sys-block" aria-labelledby="sys-backup">
+      <div class="sys-head">
+        <h3 id="sys-backup">Settings backup</h3>
+        <button type="button" class="btn btn-sm" disabled={!live} onClick={exportNow}>
+          <IconDownload size={14} stroke={1.75} aria-hidden="true" />
+          Export
+        </button>
+        <button type="button" class="btn btn-quiet btn-sm" disabled={!live} onClick={() => file.current?.click()}>
+          <IconUpload size={14} stroke={1.75} aria-hidden="true" />
+          Restore from file
+        </button>
+        <input
+          ref={file}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={async (e) => {
+            const f = (e.currentTarget as HTMLInputElement).files?.[0];
+            (e.currentTarget as HTMLInputElement).value = "";
+            if (!f) return;
+            try {
+              const doc = JSON.parse(await f.text());
+              if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error();
+              setPending({ name: f.name, doc });
+            } catch {
+              notify({ tone: "error", title: "Restore settings failed", body: `${f.name} is not a settings file.` });
+            }
+          }}
+        />
+      </div>
+      <p class="field-hint">Faders, names, ChatMix, EQ and the mic chain, in one file. EQ presets are kept separately and are not included.</p>
+      <Dialog
+        open={!!pending}
+        onClose={() => setPending(null)}
+        title="Restore settings?"
+        actions={
+          <>
+            <button type="button" class="btn btn-quiet" onClick={() => setPending(null)}>Cancel</button>
+            <button
+              type="button"
+              class="btn btn-danger"
+              onClick={async () => {
+                if (pending && (await cmd.restoreSettings(pending.doc))) {
+                  notify({ tone: "success", title: "Settings restored" });
+                  setPending(null);
+                }
+              }}
+            >
+              Restore
+            </button>
+          </>
+        }
+      >
+        <p>
+          Replace the current mixer settings with <b>{pending?.name}</b>? Values the file lacks get defaults.
+        </p>
+      </Dialog>
+    </section>
+  );
+}
+
+function DeviceNames() {
+  const d = deviceNames.value;
+  const live = interactive.value;
+  if (!d) return null;
+  const can = canRenameDevices.value && live;
+  return (
+    <section class="sys-block" aria-labelledby="sys-names">
+      <div class="sys-head">
+        <h3 id="sys-names">Windows device names</h3>
+        <span class={`badge ${d.helperAvailable ? "badge-ok" : ""}`}>
+          {d.helperAvailable ? `Helper ${d.helperVersion ?? ""}`.trim() : "Helper not installed"}
+        </span>
+        <button type="button" class="btn btn-quiet btn-sm" disabled={!live} onClick={() => cmd.checkHelper()}>
+          <IconRefresh size={14} stroke={1.75} aria-hidden="true" />
+          Check again
+        </button>
+      </div>
+      {d.helperAvailable ? (
+        <div class="sys-row">
+          <Switch label="Re-apply names when the mixer starts" checked={d.reapplyOnStart} disabled={!live} onChange={(v) => cmd.setReapply(v)} />
+        </div>
+      ) : (
+        <div class="callout">
+          <p>
+            Windows, Discord and OBS show the cables as <b>Line 1</b> to <b>Line 6</b>. The optional helper service renames them to your
+            channel names. It runs as SYSTEM, so install it only if you want this. From the repo folder:
+          </p>
+          <ol class="steps">
+            <li>Normal PowerShell: <code>powershell -ExecutionPolicy Bypass -File scripts\publish-helper.ps1</code></li>
+            <li>PowerShell as administrator: <code>scripts\install-helper.ps1 -ManifestSha256 &lt;hash from step 1&gt;</code></li>
+          </ol>
+          {d.helperError && <p class="field-hint">Helper status: {d.helperError}</p>}
+        </div>
+      )}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Line</th>
+              <th scope="col">Carries</th>
+              <th scope="col">Windows shows</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.lines.map((l) => {
+              const name = channelName(l.target);
+              const same = l.playbackName === l.recordingName;
+              return (
+                <tr key={l.line}>
+                  <td class="num">{l.line}</td>
+                  <td><span class="tag" style={{ "--ink": inkOf(l.target === "streaming" ? "master" : l.target) }}>{name}</span></td>
+                  <td>
+                    {same ? l.playbackName ?? "missing" : `${l.playbackName ?? "missing"} / ${l.recordingName ?? "missing"}`}
+                    {l.appliedName && !l.upToDate && (
+                      <span class="warn-inline">
+                        <IconAlertTriangle size={14} stroke={2} aria-hidden="true" /> not {l.appliedName} any more
+                      </span>
+                    )}
+                  </td>
+                  <td class="cell-actions">
+                    <button type="button" class="btn btn-sm" disabled={!can} onClick={() => cmd.renameDevice(l.target, {})} title={`Rename to ${name}`}>
+                      Rename
+                    </button>
+                    <button type="button" class="btn btn-quiet btn-sm" disabled={!can || !l.appliedName} onClick={() => cmd.renameDevice(l.target, { restore: true })}>
+                      Restore
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Engine() {
+  const e = engine.value;
+  if (!e) return null;
+  return (
+    <section class="sys-block" aria-labelledby="sys-engine">
+      <div class="sys-head">
+        <h3 id="sys-engine">Engine</h3>
+        <span class={`badge badge-${e.status}`}>{e.status === "ok" ? "Healthy" : e.status === "degraded" ? "Degraded" : "Down"}</span>
+        <span class="field-hint">Driver: {e.backend}</span>
+      </div>
+      {e.problems.length > 0 && (
+        <ul class="problems">
+          {e.problems.map((p, i) => (
+            <li key={i}><IconAlertTriangle size={14} stroke={2} aria-hidden="true" /> {p}</li>
+          ))}
+        </ul>
+      )}
+      <div class="table-wrap">
+        <table class="table table-dense num">
+          <thead>
+            <tr>
+              <th scope="col">Stream</th>
+              <th scope="col">Device</th>
+              <th scope="col">State</th>
+              <th scope="col" class="r">Rate</th>
+              <th scope="col" class="r">Underruns</th>
+              <th scope="col" class="r">Dropped</th>
+              <th scope="col" class="r">Drift</th>
+            </tr>
+          </thead>
+          <tbody>
+            {e.streams.map((s) => (
+              <tr key={s.id} data-state={s.state}>
+                <td>{s.id}</td>
+                <td class="cell-device" title={s.error ?? s.deviceName ?? ""}>
+                  {s.deviceName ?? s.deviceId ?? "none"}
+                  {s.error && <span class="cell-error">{s.error}</span>}
+                </td>
+                <td><span class={`state state-${s.state}`}>{s.state}</span></td>
+                <td class="r">{s.sampleRate ? `${(s.sampleRate / 1000).toFixed(1)} kHz` : ""}</td>
+                <td class="r">{s.underruns}</td>
+                <td class="r">{s.droppedFrames}</td>
+                <td class="r">{s.driftPpm === null ? "" : `${s.driftPpm} ppm`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export function SystemPanel() {
+  const i = info.value;
+  return (
+    <div class="system">
+      <DeviceNames />
+      <Engine />
+      <Backup />
+      <section class="sys-block sys-about" aria-label="About">
+        <IconCircleCheck size={16} stroke={1.75} aria-hidden="true" />
+        <span>
+          audiomixer {i?.app}, API {i?.api}
+          {settingsPath.value && (
+            <>
+              . Settings: <code class="path">{settingsPath.value}</code>
+            </>
+          )}
+        </span>
+      </section>
+    </div>
+  );
+}
