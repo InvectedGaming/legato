@@ -119,6 +119,8 @@ export function response(eq: EqParams, points: number, fs = 48000): { frequency:
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 export const validateSettingsV4 = ajv.compile(readSpec("settings.v4.schema.json"));
+/** Version 5 (effect chains, BEHAVIOUR.md 10.4): what an implementation with capabilities.effectChains writes. */
+export const validateSettingsV5 = ajv.compile(readSpec("settings.v5.schema.json"));
 
 const camel = (s: string) => s[0].toLowerCase() + s.slice(1);
 

@@ -1,0 +1,1316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://audiomixer.local/spec/settings.v5.schema.json",
+  "title": "audiomixer settings.json, version 5 (effect chains)",
+  "description": "The settings file as the Rust implementation (capability effectChains) WRITES it (docs/BEHAVIOUR.md 10.4): the version 4 document plus `chains`. `eq` and `mic.processing` are written as the version 4 mirror of the chains. Stage params follow spec/effects.catalog.json (this schema's param ranges are generated from it). Readers are lenient as for version 4.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "displayNames",
+    "channels",
+    "master",
+    "mic",
+    "chatMix",
+    "chatMixLeft",
+    "chatMixRight",
+    "appAssignments",
+    "windowsDeviceNames",
+    "reapplyDeviceNames",
+    "eq",
+    "chains"
+  ],
+  "properties": {
+    "version": {
+      "const": 5,
+      "description": "Format version. Readers accept 1..5 (and migrate by the fields present); the Rust implementation writes 5, the .NET one 4."
+    },
+    "displayNames": {
+      "description": "Display names of the channels and of the streaming mix (Stream). Trimmed, 1..40 characters, no control characters. The default is the key itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Game",
+        "Chat",
+        "Media",
+        "Aux",
+        "Mic",
+        "Stream"
+      ],
+      "properties": {
+        "Game": {
+          "$ref": "#/$defs/displayName"
+        },
+        "Chat": {
+          "$ref": "#/$defs/displayName"
+        },
+        "Media": {
+          "$ref": "#/$defs/displayName"
+        },
+        "Aux": {
+          "$ref": "#/$defs/displayName"
+        },
+        "Mic": {
+          "$ref": "#/$defs/displayName"
+        },
+        "Stream": {
+          "$ref": "#/$defs/displayName"
+        }
+      }
+    },
+    "channels": {
+      "description": "The faders of the four app channels. Mic and Stream are never keys here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Game",
+        "Chat",
+        "Media",
+        "Aux"
+      ],
+      "properties": {
+        "Game": {
+          "$ref": "#/$defs/channel"
+        },
+        "Chat": {
+          "$ref": "#/$defs/channel"
+        },
+        "Media": {
+          "$ref": "#/$defs/channel"
+        },
+        "Aux": {
+          "$ref": "#/$defs/channel"
+        }
+      }
+    },
+    "master": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "monitor",
+        "stream",
+        "outputDeviceId",
+        "outputDeviceName"
+      ],
+      "properties": {
+        "monitor": {
+          "$ref": "#/$defs/fader"
+        },
+        "stream": {
+          "$ref": "#/$defs/fader"
+        },
+        "outputDeviceId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Monitoring output chosen by the user (Windows endpoint id), or null."
+        },
+        "outputDeviceName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its friendly name at the time, for matching when the id changes. Null in a new file."
+        }
+      }
+    },
+    "mic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputDeviceId",
+        "inputDeviceName",
+        "main",
+        "monitor",
+        "stream",
+        "processing"
+      ],
+      "properties": {
+        "inputDeviceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputDeviceName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "main": {
+          "$ref": "#/$defs/fader",
+          "description": "Mic main fader (the Mic cable). Default 100, unmuted."
+        },
+        "monitor": {
+          "$ref": "#/$defs/fader",
+          "description": "Sidetone into the monitoring mix. Default volume 50, muted."
+        },
+        "stream": {
+          "$ref": "#/$defs/fader"
+        },
+        "processing": {
+          "$ref": "#/$defs/micProcessing"
+        }
+      }
+    },
+    "chatMix": {
+      "type": "number",
+      "minimum": -1,
+      "maximum": 1,
+      "description": "ChatMix balance. Default 0."
+    },
+    "chatMixLeft": {
+      "$ref": "#/$defs/appChannel",
+      "description": "Default Game. Left and right are two different app channels."
+    },
+    "chatMixRight": {
+      "$ref": "#/$defs/appChannel",
+      "description": "Default Chat."
+    },
+    "appAssignments": {
+      "description": "Informational: process name (lower-case, no .exe) to the channel the user routed it to. Windows holds the real routing. Not written while routing is simulated.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/appChannel"
+      }
+    },
+    "windowsDeviceNames": {
+      "description": "Windows names the app gave the virtual cable lines through the rename helper: line number (1..64, as a string key) to name.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^([1-9]|[1-5][0-9]|6[0-4])$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32
+      }
+    },
+    "reapplyDeviceNames": {
+      "type": "boolean",
+      "description": "Re-apply windowsDeviceNames at start. Default true."
+    },
+    "eq": {
+      "description": "EQ of each channel that has one. Mic is the EQ stage of the mic chain and never has the EQ limiter on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Game",
+        "Chat",
+        "Media",
+        "Aux",
+        "Mic"
+      ],
+      "properties": {
+        "Game": {
+          "$ref": "#/$defs/channelEq"
+        },
+        "Chat": {
+          "$ref": "#/$defs/channelEq"
+        },
+        "Media": {
+          "$ref": "#/$defs/channelEq"
+        },
+        "Aux": {
+          "$ref": "#/$defs/channelEq"
+        },
+        "Mic": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/channelEq"
+            },
+            {
+              "properties": {
+                "values": {
+                  "properties": {
+                    "limiter": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "chains": {
+      "description": "Effect chains (BEHAVIOUR.md 10.4, 17). A stage type is its declared name (Gain .. Saturation).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Game",
+        "Chat",
+        "Media",
+        "Aux",
+        "Mic"
+      ],
+      "properties": {
+        "Game": {
+          "$ref": "#/$defs/appChain"
+        },
+        "Chat": {
+          "$ref": "#/$defs/appChain"
+        },
+        "Media": {
+          "$ref": "#/$defs/appChain"
+        },
+        "Aux": {
+          "$ref": "#/$defs/appChain"
+        },
+        "Mic": {
+          "$ref": "#/$defs/micChain"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "appChannel": {
+      "enum": [
+        "Game",
+        "Chat",
+        "Media",
+        "Aux"
+      ]
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "fader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "volume",
+        "muted"
+      ],
+      "properties": {
+        "volume": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Fader position 0..100. Default 100."
+        },
+        "muted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "monitor",
+        "stream"
+      ],
+      "properties": {
+        "monitor": {
+          "$ref": "#/$defs/fader"
+        },
+        "stream": {
+          "$ref": "#/$defs/fader"
+        }
+      }
+    },
+    "toggle": {
+      "type": "boolean"
+    },
+    "micProcessing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "inputGain",
+        "highPass",
+        "noiseSuppression",
+        "gate",
+        "compressor",
+        "limiter"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Global switch. Default false (also for files written before mic processing existed)."
+        },
+        "inputGain": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "gainDb"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "gainDb": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 20
+            }
+          }
+        },
+        "highPass": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "frequencyHz"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "frequencyHz": {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 300
+            }
+          }
+        },
+        "noiseSuppression": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "strength"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "strength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        },
+        "gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "thresholdDb",
+            "hysteresisDb",
+            "attackMs",
+            "holdMs",
+            "releaseMs",
+            "rangeDb"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "thresholdDb": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 0
+            },
+            "hysteresisDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "attackMs": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 100
+            },
+            "holdMs": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 2000
+            },
+            "rangeDb": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 0
+            }
+          }
+        },
+        "compressor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "mode",
+            "amount",
+            "thresholdDb",
+            "ratio",
+            "attackMs",
+            "releaseMs",
+            "kneeDb",
+            "makeupDb"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mode": {
+              "enum": [
+                "Simple",
+                "Manual"
+              ]
+            },
+            "amount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "thresholdDb": {
+              "type": "number",
+              "minimum": -60,
+              "maximum": 0
+            },
+            "ratio": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "attackMs": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 200
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 10,
+              "maximum": 2000
+            },
+            "kneeDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            },
+            "makeupDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            }
+          }
+        },
+        "limiter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "ceilingDb",
+            "releaseMs"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "ceilingDb": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 0
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        }
+      }
+    },
+    "band": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "type",
+        "frequency",
+        "gain",
+        "q"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "type": {
+          "enum": [
+            "Peaking",
+            "LowShelf",
+            "HighShelf",
+            "LowPass",
+            "HighPass",
+            "Notch"
+          ]
+        },
+        "frequency": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 20000
+        },
+        "gain": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "q": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10
+        }
+      }
+    },
+    "eqValues": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "preamp",
+        "bassBoost",
+        "trebleBoost",
+        "voiceClarity",
+        "limiter",
+        "bands"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "preamp": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "bassBoost": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "trebleBoost": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "voiceClarity": {
+          "type": "number",
+          "minimum": -12,
+          "maximum": 12
+        },
+        "limiter": {
+          "type": "boolean"
+        },
+        "bands": {
+          "type": "array",
+          "minItems": 10,
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/band"
+          }
+        }
+      }
+    },
+    "channelEq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "presetId",
+        "values"
+      ],
+      "properties": {
+        "presetId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "Preset last applied (a built-in id or an id from presets.json), or null. An id that no longer exists is kept here but reported as presetId null by the API."
+        },
+        "values": {
+          "$ref": "#/$defs/eqValues"
+        }
+      }
+    },
+    "stageGain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Gain"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gainDb"
+          ],
+          "properties": {
+            "gainDb": {
+              "type": "number",
+              "minimum": -24,
+              "maximum": 24
+            }
+          }
+        }
+      }
+    },
+    "stageHighPass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "HighPass"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "frequencyHz",
+            "slope"
+          ],
+          "properties": {
+            "frequencyHz": {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 2000
+            },
+            "slope": {
+              "type": "number",
+              "minimum": 12,
+              "maximum": 24,
+              "enum": [
+                12,
+                24
+              ]
+            }
+          }
+        }
+      }
+    },
+    "stageLowPass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "LowPass"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "frequencyHz",
+            "slope"
+          ],
+          "properties": {
+            "frequencyHz": {
+              "type": "number",
+              "minimum": 200,
+              "maximum": 20000
+            },
+            "slope": {
+              "type": "number",
+              "minimum": 12,
+              "maximum": 24,
+              "enum": [
+                12,
+                24
+              ]
+            }
+          }
+        }
+      }
+    },
+    "stageDenoiser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Denoiser"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "strength"
+          ],
+          "properties": {
+            "strength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    },
+    "stageGate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Gate"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "thresholdDb",
+            "hysteresisDb",
+            "attackMs",
+            "holdMs",
+            "releaseMs",
+            "rangeDb"
+          ],
+          "properties": {
+            "thresholdDb": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 0
+            },
+            "hysteresisDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "attackMs": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 100
+            },
+            "holdMs": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 2000
+            },
+            "rangeDb": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 0
+            }
+          }
+        }
+      }
+    },
+    "stageExpander": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Expander"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "thresholdDb",
+            "ratio",
+            "attackMs",
+            "releaseMs",
+            "rangeDb"
+          ],
+          "properties": {
+            "thresholdDb": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 0
+            },
+            "ratio": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "attackMs": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 100
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 2000
+            },
+            "rangeDb": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 0
+            }
+          }
+        }
+      }
+    },
+    "stageEq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Eq"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "preamp",
+            "bassBoost",
+            "trebleBoost",
+            "voiceClarity",
+            "bands",
+            "presetId"
+          ],
+          "properties": {
+            "preamp": {
+              "type": "number",
+              "minimum": -12,
+              "maximum": 12
+            },
+            "bassBoost": {
+              "type": "number",
+              "minimum": -12,
+              "maximum": 12
+            },
+            "trebleBoost": {
+              "type": "number",
+              "minimum": -12,
+              "maximum": 12
+            },
+            "voiceClarity": {
+              "type": "number",
+              "minimum": -12,
+              "maximum": 12
+            },
+            "bands": {
+              "type": "array",
+              "minItems": 10,
+              "maxItems": 10,
+              "items": {
+                "$ref": "#/$defs/band"
+              }
+            },
+            "presetId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "stageCompressor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Compressor"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "amount",
+            "thresholdDb",
+            "ratio",
+            "attackMs",
+            "releaseMs",
+            "kneeDb",
+            "makeupDb"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "Simple",
+                "Manual"
+              ]
+            },
+            "amount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "thresholdDb": {
+              "type": "number",
+              "minimum": -60,
+              "maximum": 0
+            },
+            "ratio": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "attackMs": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 200
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 10,
+              "maximum": 2000
+            },
+            "kneeDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            },
+            "makeupDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            }
+          }
+        }
+      }
+    },
+    "stageLimiter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Limiter"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ceilingDb",
+            "releaseMs"
+          ],
+          "properties": {
+            "ceilingDb": {
+              "type": "number",
+              "minimum": -20,
+              "maximum": 0
+            },
+            "releaseMs": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        }
+      }
+    },
+    "stageDeEsser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "DeEsser"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "frequencyHz",
+            "thresholdDb",
+            "rangeDb"
+          ],
+          "properties": {
+            "frequencyHz": {
+              "type": "number",
+              "minimum": 4000,
+              "maximum": 10000
+            },
+            "thresholdDb": {
+              "type": "number",
+              "minimum": -60,
+              "maximum": 0
+            },
+            "rangeDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 24
+            }
+          }
+        }
+      }
+    },
+    "stageSaturation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "enabled",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "type": {
+          "const": "Saturation"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "driveDb",
+            "toneDb",
+            "mix"
+          ],
+          "properties": {
+            "driveDb": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 36
+            },
+            "toneDb": {
+              "type": "number",
+              "minimum": -12,
+              "maximum": 12
+            },
+            "mix": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          }
+        }
+      }
+    },
+    "stageId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Unique within the chain."
+    },
+    "appChain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "stages"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "stages": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/stageGain"
+              },
+              {
+                "$ref": "#/$defs/stageHighPass"
+              },
+              {
+                "$ref": "#/$defs/stageLowPass"
+              },
+              {
+                "$ref": "#/$defs/stageGate"
+              },
+              {
+                "$ref": "#/$defs/stageExpander"
+              },
+              {
+                "$ref": "#/$defs/stageEq"
+              },
+              {
+                "$ref": "#/$defs/stageCompressor"
+              },
+              {
+                "$ref": "#/$defs/stageLimiter"
+              },
+              {
+                "$ref": "#/$defs/stageDeEsser"
+              },
+              {
+                "$ref": "#/$defs/stageSaturation"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "micChain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "stages"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "stages": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/stageGain"
+              },
+              {
+                "$ref": "#/$defs/stageHighPass"
+              },
+              {
+                "$ref": "#/$defs/stageLowPass"
+              },
+              {
+                "$ref": "#/$defs/stageDenoiser"
+              },
+              {
+                "$ref": "#/$defs/stageGate"
+              },
+              {
+                "$ref": "#/$defs/stageExpander"
+              },
+              {
+                "$ref": "#/$defs/stageEq"
+              },
+              {
+                "$ref": "#/$defs/stageCompressor"
+              },
+              {
+                "$ref": "#/$defs/stageLimiter"
+              },
+              {
+                "$ref": "#/$defs/stageDeEsser"
+              },
+              {
+                "$ref": "#/$defs/stageSaturation"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
