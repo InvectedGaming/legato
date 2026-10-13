@@ -89,11 +89,16 @@ public sealed class FixtureEngine : NullAudioEngine, IMicProcessingEngine
             s >= EngineSlot.OutputMonitor ? 1.00002 : 1)).ToList();
 }
 
-/// <summary>--no-rename-helper (implied by --fixture-devices): the rename helper is never contacted, so no Windows endpoint can be renamed.</summary>
+/// <summary>The rename helper is never contacted for a dev/test instance (--no-rename-helper, --fixture-devices, --no-audio, --fake-routing), so no Windows endpoint can be renamed.</summary>
 public sealed class DisabledRenameHelperClient : IRenameHelperClient
 {
-    public const string Reason = "Windows device renaming is turned off for this instance (--no-rename-helper or --fixture-devices).";
+    private readonly string _reason;
+
+    /// <param name="flag">The flag that disabled the helper, e.g. "--no-audio".</param>
+    public DisabledRenameHelperClient(string flag) => _reason = Describe(flag);
+
+    public static string Describe(string flag) => $"disabled for dev instance ({flag}); pass --allow-rename-helper to use the real helper";
 
     public Task<HelperResponse> SendAsync(HelperRequest request, CancellationToken ct = default) =>
-        throw new HelperUnavailableException(Reason);
+        throw new HelperUnavailableException(_reason);
 }

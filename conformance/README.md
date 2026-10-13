@@ -65,7 +65,7 @@ are dev/test-only and are not part of the HTTP contract, but a conforming implem
 | Flag | Environment | Meaning |
 |---|---|---|
 | `--fixture-devices` | `AUDIOMIXER_FIXTURE_DEVICES=1` | Use the fixed device fixture below instead of Windows: endpoints, app sessions and a fake running engine. No audio device is opened or read. Implies `--no-rename-helper`. |
-| `--no-rename-helper` | `AUDIOMIXER_NO_RENAME_HELPER=1` | Never contact the rename helper service: `capabilities.deviceRename` is false, rename calls answer 503 `helper_unavailable`, and `deviceRenameError` says why. A test instance can then never rename a real Windows endpoint, even when the helper is installed. |
+| `--no-rename-helper` | `AUDIOMIXER_NO_RENAME_HELPER=1` | Never contact the rename helper service: `capabilities.deviceRename` is false, rename calls answer 503 `helper_unavailable`, and `deviceRenameError` says why. A test instance can then never rename a real Windows endpoint, even when the helper is installed. `--no-audio` and `--fake-routing` imply it too (an implementation may also offer `--allow-rename-helper` to opt back in, which the harness never passes), so `deviceRename` is false under the harness flags even without it. |
 | `--sonar-db <path>` | `AUDIOMIXER_SONAR_DB` | Read the Sonar import from this SQLite file instead of SteelSeries' own. A missing file answers 404, an unreadable one 409. In fixture mode without it, the import never reads the real Sonar database (it answers 404). |
 
 The suite refuses to run if `GET /version` does not report `routingSimulated: true`.

@@ -522,6 +522,8 @@ For UI development next to a running mixer, start a second instance with `--no-a
 
 `--no-audio` implies `--fake-routing` (which can also be passed on its own): app routing is simulated. `PUT`/`DELETE /sessions/{pid}/route` and `POST /sessions/reset-routes` work and the sessions report the route (`route`, `channel`) as usual, but routes live in memory for that launch only. Windows per-app device preferences are never read or written, so every app starts unrouted and real apps keep playing where they were. `GET /version` returns `routingSimulated: true` in this mode (the app's UI shows a "Routing simulated" note); it is `false` when routes really change Windows.
 
+`--no-audio` and `--fake-routing` (and `--fixture-devices`) also imply `--no-rename-helper`, so a dev instance never contacts the rename helper service and cannot rename real Windows devices. `GET /version` then returns `capabilities.deviceRename: false` and `deviceRenameError` such as "disabled for dev instance (--no-audio); pass --allow-rename-helper to use the real helper". `--allow-rename-helper` opts back in for deliberately testing the real helper.
+
 ## Extension points
 
 These features do not exist yet. Their capability flags are `false`, and they have no endpoints. When a feature is added, its flag becomes `true` and its resources are added, without changing existing shapes (`eq`, `presets`, `micProcessing`, `micEq` and `deviceRename` were added this way, see [EQ](#eq), [Presets](#presets), [Mic processing](#mic-processing) and [Windows device names](#windows-device-names)):

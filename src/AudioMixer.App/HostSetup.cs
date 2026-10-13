@@ -37,8 +37,24 @@ public sealed class MixerHostOptions
     public bool FixtureDevices { get; set; }
     /// <summary>Dev/test only (--no-rename-helper / AUDIOMIXER_NO_RENAME_HELPER): never contact the rename helper service.</summary>
     public bool NoRenameHelper { get; set; }
-    /// <summary>True when the rename helper must not be contacted (--no-rename-helper, or implied by --fixture-devices).</summary>
-    public bool RenameHelperDisabled => NoRenameHelper || FixtureDevices;
+    /// <summary>
+    /// Dev/test opt-in (--allow-rename-helper / AUDIOMIXER_ALLOW_RENAME_HELPER): let a --no-audio or --fake-routing instance contact the real
+    /// rename helper anyway. Does not override --no-rename-helper or --fixture-devices (fake endpoints must never reach the real helper).
+    /// </summary>
+    public bool AllowRenameHelper { get; set; }
+    /// <summary>
+    /// Why the rename helper is not contacted, or null when it is. --no-rename-helper, --fixture-devices, --no-audio and --fake-routing each
+    /// disable it, so a dev instance cannot rename real Windows endpoints; <see cref="AllowRenameHelper"/> re-enables it for the last two.
+    /// </summary>
+    public string? RenameHelperDisabledReason =>
+        NoRenameHelper ? "--no-rename-helper"
+        : FixtureDevices ? "--fixture-devices"
+        : AllowRenameHelper ? null
+        : !Audio ? "--no-audio"
+        : FakeRouting ? "--fake-routing"
+        : null;
+    /// <summary>True when the rename helper must not be contacted.</summary>
+    public bool RenameHelperDisabled => RenameHelperDisabledReason is not null;
     /// <summary>Dev/test only (--sonar-db / AUDIOMIXER_SONAR_DB): read the Sonar import from this database file instead of Sonar's own.</summary>
     public string? SonarDbPath { get; set; }
 
@@ -59,6 +75,7 @@ public sealed class MixerHostOptions
             "--fake-routing" => "--AudioMixer:FakeRouting=true",
             "--fixture-devices" => "--AudioMixer:FixtureDevices=true",
             "--no-rename-helper" => "--AudioMixer:NoRenameHelper=true",
+            "--allow-rename-helper" => "--AudioMixer:AllowRenameHelper=true",
             _ => a,
         }).ToArray();
 
@@ -73,6 +90,7 @@ public sealed class MixerHostOptions
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_FAKE_ROUTING") is { Length: > 0 } fr && fr != "0") d["AudioMixer:FakeRouting"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_FIXTURE_DEVICES") is { Length: > 0 } fx && fx != "0") d["AudioMixer:FixtureDevices"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_RENAME_HELPER") is { Length: > 0 } nh && nh != "0") d["AudioMixer:NoRenameHelper"] = "true";
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_ALLOW_RENAME_HELPER") is { Length: > 0 } ah && ah != "0") d["AudioMixer:AllowRenameHelper"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_SONAR_DB") is { Length: > 0 } sd) d["AudioMixer:SonarDbPath"] = sd;
         return d;
     }
