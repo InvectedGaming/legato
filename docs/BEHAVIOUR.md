@@ -329,6 +329,10 @@ culture-invariantly. `skipped[].reason` is display text.
 - When: during start-up the loaded and normalised settings are written back (so an old or hand-edited file is stored as
   version 4 at once; the suite allows 5 s after `/health` answers) **[conformance]**; after each change, debounced (0.5 s after the last change)
   **[conformance: within 5 s]**; and on a clean shutdown.
+- Before a file written by an older version (its `version` is below 4) is rewritten at start, its original bytes are copied
+  once to `<path>.bak-v<old>` (for example `settings.json.bak-v1`). An existing backup is never overwritten, a failed copy
+  does not stop the start, and a version 4, missing or unreadable file makes no backup (an unreadable one is kept as
+  `.corrupt`, 10.3).
 
 ### 10.2 Format (version 4)
 
@@ -464,6 +468,7 @@ Behaviour that was accidental and was changed so the spec could pick the right b
 | A new settings file has no preferred devices (was the author's "Headphones (2- Arctis Nova 7 Gen 2)" and "Microphone (3- HyperX SoloCast)"). | Hardware-specific defaults; existing files keep their saved devices. |
 | Display names are normalised on load (trim, defaults for empty or control characters, 40 characters); `appAssignments` keep app channels only and no longer fail on keys differing only in case; a band without `frequency` gets its slot's default (was 1000 Hz); enum numbers in the file make it invalid (were accepted). | A hand-edited file could carry values the API rejects or crash the load. |
 | Sonar warnings format numbers culture-invariantly. | `2,5` on a German system. |
+| A file from an older version is backed up once to `settings.json.bak-v<old>` before the start-up rewrite (10.1). | The rewrite at start replaces the user's original file; a backup lets them go back to an older build. |
 
 ## 16. Not specified
 
