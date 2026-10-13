@@ -12,7 +12,7 @@ const GRID_HZ = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 const GAIN_TYPES = new Set(["peaking", "lowShelf", "highShelf"]);
 
 /** Fetches the magnitude response from the server whenever the EQ changes (latest request wins). */
-function useResponse(channel: ChannelId, q: ChannelEq | undefined, points: number) {
+export function useResponse(channel: ChannelId, q: ChannelEq | undefined, points: number) {
   const [res, setRes] = useState<EqResponse | null>(null);
   const seq = useRef(0);
   const inflight = useRef(false);

@@ -1,16 +1,15 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import type { MicMeters, MicProcessing, MicStageId, components } from "@client";
+import type { MicProcessing, MicStageId, components } from "@client";
 import { IconAdjustmentsHorizontal, IconRefresh } from "@tabler/icons-preact";
 import * as cmd from "../lib/commands";
 import { num } from "../lib/format";
-import { onMicMeters } from "../lib/meters";
 import { caps, eqs, interactive, limits, micProcessing } from "../lib/store";
 import { openPanel } from "../lib/view";
 import { Switch } from "./Controls";
 import { Dialog } from "./Dialog";
 import { Knob } from "./Knob";
-import { Meter } from "./Meter";
+import { MicChain } from "./MicChain";
 
 type Lim = components["schemas"]["MicProcessingLimits"];
 type Range = components["schemas"]["MicParamRange"];
@@ -72,64 +71,6 @@ const BLURB: Record<MicStageId, string> = {
   limiter: "Stops the mic from clipping.",
 };
 
-/** Live gain-reduction readout for one stage, written straight from the meter stream. */
-function Reduction({ pick, label }: { pick: (m: MicMeters) => number; label: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const bar = useRef<HTMLSpanElement>(null);
-  useEffect(
-    () =>
-      onMicMeters((m) => {
-        const v = m && m.active ? pick(m) : 0;
-        if (ref.current) ref.current.textContent = v > 0.05 ? `−${v.toFixed(1)} dB` : "0 dB";
-        // Display scale only: a full bar is 24 dB of reduction.
-        if (bar.current) bar.current.style.transform = `scaleX(${Math.min(1, v / 24).toFixed(3)})`;
-      }),
-    [],
-  );
-  return (
-    <span class="gr" title={`${label} gain reduction`}>
-      <span class="gr-track" aria-hidden="true"><span ref={bar} class="gr-fill" /></span>
-      <span ref={ref} class="gr-value num">0 dB</span>
-    </span>
-  );
-}
-
-function LiveStrip() {
-  const gate = useRef<HTMLSpanElement>(null);
-  const vad = useRef<HTMLSpanElement>(null);
-  const idle = useRef<HTMLSpanElement>(null);
-  useEffect(
-    () =>
-      onMicMeters((m) => {
-        if (gate.current) {
-          const open = m ? m.gateOpen : true;
-          gate.current.dataset.state = !m || !m.active ? "idle" : open ? "open" : "closed";
-          gate.current.textContent = !m || !m.active ? "Gate idle" : open ? "Gate open" : "Gate closed";
-        }
-        if (vad.current) vad.current.textContent = m?.voiceProbability == null ? "n/a" : `${Math.round(m.voiceProbability * 100)}%`;
-        if (idle.current) idle.current.hidden = !!m?.active;
-      }),
-    [],
-  );
-  return (
-    <div class="mic-live">
-      <div class="mic-live-meter">
-        <span class="field-label">In</span>
-        <Meter horizontal source={(m) => m.micProcessing.input} label="Mic level after input gain" />
-      </div>
-      <div class="mic-live-meter">
-        <span class="field-label">Out</span>
-        <Meter horizontal source={(m) => m.micProcessing.output} label="Mic level at the end of the chain" />
-      </div>
-      <span ref={gate} class="gate-state" data-state="idle">Gate idle</span>
-      <span class="mic-live-vad">
-        <span class="field-label">Voice</span> <span ref={vad} class="num">n/a</span>
-      </span>
-      <span ref={idle} class="field-hint">No mic audio right now.</span>
-    </div>
-  );
-}
-
 function Stage({ id, mp, lim, live }: { id: MicStageId; mp: MicProcessing; lim: Lim; live: boolean }) {
   const patch = (key: string, body: Parameters<typeof cmd.patchMic>[0]) => cmd.patchMicLatest(`${id}/${key}`, body);
 
@@ -139,7 +80,8 @@ function Stage({ id, mp, lim, live }: { id: MicStageId; mp: MicProcessing; lim: 
     return (
       <li class="stage" data-off={q.eq.enabled ? undefined : ""}>
         <div class="stage-head">
-          <Switch label={TITLES.eq} checked={q.eq.enabled} disabled={!live} onChange={(v) => cmd.patchEq("mic", { enabled: v })} />
+          <h3 class="stage-title">{TITLES.eq}</h3>
+          {!q.eq.enabled && <span class="stage-off">Bypassed</span>}
           <span class="stage-blurb">{BLURB.eq}</span>
         </div>
         <div class="stage-body">
@@ -156,7 +98,8 @@ function Stage({ id, mp, lim, live }: { id: MicStageId; mp: MicProcessing; lim: 
   const st = mp[id];
   const head = (extra?: ComponentChildren) => (
     <div class="stage-head">
-      <Switch label={TITLES[id]} checked={st.enabled} disabled={!live} onChange={(v) => cmd.patchMic({ [id]: { enabled: v } })} />
+      <h3 class="stage-title">{TITLES[id]}</h3>
+      {!st.enabled && <span class="stage-off">Bypassed</span>}
       {extra}
       <span class="stage-blurb">{BLURB[id]}</span>
     </div>
@@ -201,7 +144,7 @@ function Stage({ id, mp, lim, live }: { id: MicStageId; mp: MicProcessing; lim: 
       const g = mp.gate;
       return (
         <li class="stage" data-off={st.enabled ? undefined : ""}>
-          {head(<Reduction label="Gate" pick={(m) => m.gateReductionDb} />)}
+          {head()}
           <div class="stage-body">
             <Param label="Threshold" unit="dB" step={1} range={lim.gateThresholdDb} value={g.thresholdDb} disabled={dis} onChange={(v) => patch("thr", { gate: { thresholdDb: v } })} />
             <details class="more">
@@ -223,7 +166,7 @@ function Stage({ id, mp, lim, live }: { id: MicStageId; mp: MicProcessing; lim: 
       const manual = c.mode === "manual";
       return (
         <li class="stage" data-off={st.enabled ? undefined : ""}>
-          {head(<Reduction label="Compressor" pick={(m) => m.compressorReductionDb} />)}
+          {head()}
           <div class="stage-body stage-comp">
             <div class="seg seg-sm" role="radiogroup" aria-label="Compressor mode">
               {(["simple", "manual"] as const).map((m) => (
@@ -270,7 +213,7 @@ function Stage({ id, mp, lim, live }: { id: MicStageId; mp: MicProcessing; lim: 
       const l = mp.limiter;
       return (
         <li class="stage" data-off={st.enabled ? undefined : ""}>
-          {head(<Reduction label="Limiter" pick={(m) => m.limiterReductionDb} />)}
+          {head()}
           <div class="stage-body">
             <Param label="Ceiling" unit="dB" digits={1} step={0.1} range={lim.limiterCeilingDb} value={l.ceilingDb} disabled={dis} onChange={(v) => patch("ceil", { limiter: { ceilingDb: v } })} />
             <details class="more">
@@ -310,8 +253,8 @@ export function MicPanel() {
           Reset stages
         </button>
       </div>
-      <LiveStrip />
-      <ol class="stages" data-chain-off={mp.enabled ? undefined : ""} aria-label="Processing order">
+      <MicChain mp={mp} live={live} limits={lim} />
+      <ol class="stages" data-chain-off={mp.enabled ? undefined : ""} aria-label="Stage settings, in processing order">
         {mp.order.map((id) => (
           <Stage key={id} id={id} mp={mp} lim={lim} live={live} />
         ))}
