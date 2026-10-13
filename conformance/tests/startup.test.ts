@@ -79,6 +79,22 @@ describeLaunch("startup", () => {
     }
   });
 
+  test("--no-audio / --fake-routing imply --no-rename-helper: deviceRename is false even without it", async () => {
+    // A dev instance must never reach a real, installed rename helper (it could rename real Windows devices).
+    const inst = await launch({
+      args: ({ port, dir, token, sonarDb }) =>
+        defaultArgs(port, dir, token, sonarDb).filter((a) => a !== "--fixture-devices" && a !== "--no-rename-helper"),
+    });
+    try {
+      const v = (await new Api(inst).get("/api/v1/version")).json;
+      expect(v.capabilities.deviceRename).toBe(false);
+      expect(typeof v.deviceRenameError).toBe("string");
+      expect(v.deviceRenameError.length).toBeGreaterThan(0);
+    } finally {
+      await inst.stop();
+    }
+  });
+
   test("health is 200 with status down when no output stream runs (--no-audio without the device fixture)", async () => {
     const inst = await launch({
       args: ({ port, dir, token, sonarDb }) => defaultArgs(port, dir, token, sonarDb).filter((a) => a !== "--fixture-devices"),

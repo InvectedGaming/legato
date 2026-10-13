@@ -61,10 +61,11 @@ builder.Services.AddSingleton(sp =>
 });
 builder.Services.AddSingleton<ApiToken>();
 // Optional device-rename helper (Windows service, scripts\install-helper.ps1). Without it, deviceRename is false and rename calls answer 503.
-// --no-rename-helper and --fixture-devices (dev/test only) never contact it, so a test instance cannot rename real Windows endpoints.
+// --no-rename-helper, --fixture-devices, --no-audio and --fake-routing (dev/test) never contact it, so a dev instance cannot rename real
+// Windows endpoints. --allow-rename-helper opts a --no-audio/--fake-routing instance back in.
 builder.Services.AddSingleton<IRenameHelperClient>(sp =>
-    sp.GetRequiredService<IOptions<MixerHostOptions>>().Value.RenameHelperDisabled
-        ? new AudioMixer.App.Fixtures.DisabledRenameHelperClient()
+    sp.GetRequiredService<IOptions<MixerHostOptions>>().Value.RenameHelperDisabledReason is { } why
+        ? new AudioMixer.App.Fixtures.DisabledRenameHelperClient(why)
         : new PipeRenameHelperClient());
 builder.Services.AddSingleton(sp => new DeviceRenameService(sp.GetRequiredService<MixerService>(), sp.GetRequiredService<IRenameHelperClient>(),
     sp.GetRequiredService<ILoggerFactory>().CreateLogger("audiomixer.rename")));
@@ -118,6 +119,12 @@ app.Lifetime.ApplicationStarted.Register(() =>
     if (app.Services.GetRequiredService<MixerService>().RoutingSimulated)
         app.Logger.LogWarning("App routing is SIMULATED ({Why}): routes are kept in memory for this launch only; Windows per-app devices are never changed.",
             o.FakeRouting ? "--fake-routing" : "implied by --no-audio");
+    if (o.RenameHelperDisabledReason is { } helperOff)
+        app.Logger.LogWarning("Rename helper DISABLED ({Why}): this instance will not contact it and cannot rename Windows devices.", helperOff);
+    else if (o.AllowRenameHelper && (!o.Audio || o.FakeRouting))
+        app.Logger.LogWarning("Rename helper ENABLED by --allow-rename-helper on a dev instance: renames affect REAL Windows devices.");
+    else
+        app.Logger.LogInformation("Rename helper enabled: device renames reach the Windows helper service.");
     app.Logger.LogInformation("API token {Token} ({Source}). The UI gets it automatically; other clients need --token or AUDIOMIXER_TOKEN to know it.",
         token.Masked, token.IsOverride ? "from --token/AUDIOMIXER_TOKEN" : "random for this launch");
     if (o.OpenBrowser)
