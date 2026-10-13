@@ -131,6 +131,7 @@ export function EffectPicker({ req, catalog, stages, kind, maxStages, onPick, on
                     {why ? <span class="picker-why">{why}.</span> : null}
                     {why ? " " : ""}
                     {firstSentence(describe(def))}
+                    {def.hint ? <span class="picker-hint"> {def.hint}</span> : null}
                   </span>
                 </button>
               );

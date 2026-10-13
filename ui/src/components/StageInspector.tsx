@@ -300,6 +300,7 @@ export function StageInspector({ ch, stage, index, count, live, isFirstEq, hint,
             </span>
           )}
         </p>
+        {def?.hint && <p class="insp-advice">{def.hint}</p>}
         <div class="insp-actions">
           <Switch label="On" checked={stage.enabled} disabled={dis} onChange={onToggle} />
           <button

@@ -12,7 +12,7 @@ import type { State } from "@client";
 const P = (key: string, o: Partial<EffectParam> = {}): EffectParam => ({ key, label: key, type: "number", unit: "dB", min: -60, max: 0, default: -20, step: 1, scale: "db", options: null, ...o });
 const N = (key: string, o: Partial<EffectParam> = {}) => numParam(P(key, o));
 const D = (type: string, o: Partial<EffectDef> = {}): EffectDef => ({
-  type, name: type, category: "Dynamics", description: "", allowedOn: ["mic", "app"], singleton: false, latencyMs: 0, params: [], ...o,
+  type, name: type, category: "Dynamics", description: "", hint: null, allowedOn: ["mic", "app"], singleton: false, latencyMs: 0, params: [], ...o,
 });
 const S = (id: string, type = id, enabled = true, latencyMs = 0): ChainStage => ({ id, type, enabled, params: {}, latencyMs });
 const ids = (s: ChainStage[]) => s.map((x) => x.id);

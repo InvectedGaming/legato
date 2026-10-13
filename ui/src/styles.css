@@ -3221,6 +3221,15 @@ main {
 .picker-why {
   color: var(--warn);
 }
+.picker-hint {
+  color: var(--text-2);
+}
+.insp-advice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-3);
+  max-width: 70ch;
+}
 
 .notice-action {
   flex: none;
