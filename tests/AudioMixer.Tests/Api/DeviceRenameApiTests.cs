@@ -22,12 +22,14 @@ public class DeviceRenameApiTests
         Assert.False((await Read<VersionInfo>(await c.GetAsync("/api/v1/version"))).Capabilities.DeviceRename);
         var names = await Read<DeviceNames>(await c.GetAsync("/api/v1/device-names"));
         Assert.False(names.HelperAvailable);
-        Assert.Contains("install-helper.ps1", names.HelperError);
+        Assert.Contains("publish-helper.ps1", names.HelperError);
+        Assert.Contains("install-helper.ps1 -ManifestSha256", names.HelperError);
         Assert.Equal(6, names.Lines.Count);
         Assert.Equal(["game", "chat", "media", "aux", "mic", "streaming"], names.Lines.Select(l => l.Target));
 
         var p = await Problem(await c.PostAsync("/api/v1/channels/game/rename-device", Body("{}")), 503, ProblemCodes.HelperUnavailable);
-        Assert.Contains("install-helper.ps1", p["detail"]!.GetValue<string>());
+        Assert.Contains("publish-helper.ps1", p["detail"]!.GetValue<string>());
+        Assert.Contains("install-helper.ps1 -ManifestSha256", p["detail"]!.GetValue<string>());
         Assert.Empty(host.RenameHelper.Writer.Writes);
     }
 

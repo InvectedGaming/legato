@@ -89,7 +89,7 @@ public sealed class FakeRenameHelper : IRenameHelperClient
 
     public Task<HelperResponse> SendAsync(HelperRequest request, CancellationToken ct = default)
     {
-        if (!Installed) throw new HelperUnavailableException("The rename helper service is not running. Install it with scripts\\install-helper.ps1 (as administrator).");
+        if (!Installed) throw new HelperUnavailableException("The rename helper service is not running. Install it in two steps: run scripts\\publish-helper.ps1 in a normal PowerShell, then scripts\\install-helper.ps1 -ManifestSha256 <hash> as administrator.");
         lock (Requests) Requests.Add(request);
         var frame = HelperProtocol.Encode(request);
         return Task.FromResult(Handler.Handle(frame.AsSpan(4), new ClientInfo(1234, "TEST\\user")));

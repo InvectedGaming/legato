@@ -59,6 +59,28 @@ builder.Services.AddHostedService<DeviceRenameHost>(); // after MixerHost, so de
 
 var app = builder.Build();
 
+// One instance per port. Runs before app.Run(), so no audio stream is opened by a second launch. Test hosts (TestServer) skip it.
+if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>() 
+        .GetType().Name.StartsWith("KestrelServer", StringComparison.Ordinal)) // KestrelServerImpl; internal, so match by name
+{
+    var opts = app.Services.GetRequiredService<IOptions<MixerHostOptions>>().Value;
+    var existing = $"http://127.0.0.1:{opts.Port}/";
+    switch (await SingleInstance.CheckAsync(opts.Port))
+    {
+        case StartupCheck.AlreadyRunning:
+            Console.WriteLine($"audiomixer is already running at {existing}" + (opts.OpenBrowser ? " — opening it" : ""));
+            if (opts.OpenBrowser)
+            {
+                try { Process.Start(new ProcessStartInfo(existing) { UseShellExecute = true }); }
+                catch (Exception ex) { Console.Error.WriteLine($"Could not open the browser: {ex.Message}"); }
+            }
+            return 0;
+        case StartupCheck.PortBusy:
+            Console.Error.WriteLine($"audiomixer cannot start: port {opts.Port} is in use by another program. Free it, or pick another port with --port <number>.");
+            return 1;
+    }
+}
+
 app.UseMiddleware<ProblemMiddleware>();
 app.UseMiddleware<SameOriginMiddleware>();
 app.UseMiddleware<ApiTokenMiddleware>();
@@ -88,6 +110,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
 });
 
 app.Run();
+return 0;
 
 /// <summary>Entry point; public so WebApplicationFactory can host it in tests.</summary>
 public partial class Program;

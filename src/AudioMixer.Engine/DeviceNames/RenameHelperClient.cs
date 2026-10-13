@@ -56,7 +56,7 @@ public sealed class PipeRenameHelperClient : IRenameHelperClient
             if (ct.IsCancellationRequested) throw;
             throw new HelperUnavailableException(ex is UnauthorizedAccessException
                 ? "The rename helper refused the connection (it only serves the user who installed it)."
-                : "The rename helper service is not running. Install it with scripts\\install-helper.ps1 (as administrator).", ex);
+                : "The rename helper service is not running. Install it in two steps: run scripts\\publish-helper.ps1 in a normal PowerShell, then scripts\\install-helper.ps1 -ManifestSha256 <hash> as administrator.", ex);
         }
         try
         {
