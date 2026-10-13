@@ -2396,22 +2396,22 @@ main {
 
 /* a wide panel: one row, left to right, the way the signal flows */
 @container work (min-width: 960px) {
-  .chain {
+  .chain:not(.chain-edit) {
     --wire-gap: 16px;
     padding: 14px;
   }
-  .chain-rail {
+  .chain:not(.chain-edit) .chain-rail {
     display: flex;
     gap: var(--wire-gap);
   }
-  .cn {
+  .chain:not(.chain-edit) .cn {
     flex: 1 1 0;
   }
-  .cn-term {
+  .chain:not(.chain-edit) .cn-term {
     flex: 0 0 64px;
   }
-  .cn-card,
-  .cn-term .cn-card {
+  .chain:not(.chain-edit) .cn-card,
+  .chain:not(.chain-edit) .cn-term .cn-card {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr auto;
     align-items: start;
@@ -2420,49 +2420,119 @@ main {
     min-height: 116px;
     padding: 10px 11px;
   }
-  .cn-live {
+  .chain:not(.chain-edit) .cn-live {
     align-self: center;
   }
-  .cn-term .cn-card {
+  .chain:not(.chain-edit) .cn-term .cn-card {
     grid-template-rows: auto 1fr;
     justify-items: center;
     padding: 10px 8px;
   }
-  .cterm-meter {
+  .chain:not(.chain-edit) .cterm-meter {
     width: 8px;
     height: 100%;
     min-height: 72px;
   }
-  .cterm-fill {
+  .chain:not(.chain-edit) .cterm-fill {
     background: linear-gradient(to top, var(--ink, var(--ink-mic)) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
     -webkit-mask: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px);
     mask: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px);
   }
-  .cterm-meter::after {
+  .chain:not(.chain-edit) .cterm-meter::after {
     transform: translateY(calc(var(--level, 0) * -100%));
   }
-  .cgate {
+  .chain:not(.chain-edit) .cgate {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
   }
-  .cgate-pill {
+  .chain:not(.chain-edit) .cgate-pill {
     align-self: flex-start;
   }
-  .cw {
+  .chain:not(.chain-edit) .cw {
     left: calc(-1 * var(--wire-gap));
     top: 21px;
     width: var(--wire-gap);
     height: 2px;
   }
-  .cw-flow::after {
+  .chain:not(.chain-edit) .cw-flow::after {
     inset: 0 -10px;
     background: repeating-linear-gradient(to right, rgb(255 255 255 / 0.9) 0 3px, transparent 3px 10px);
   }
-  .chain[data-live] .cw-flow::after {
+  .chain:not(.chain-edit)[data-live] .cw-flow::after {
     animation-name: cw-flow-h;
   }
 }
+/* The editor needs room for "+" between nodes and readable names: it lays out in a row from 1240px, stacked below. */
+@container work (min-width: 1240px) {
+  .chain.chain-edit {
+    --wire-gap: 16px;
+    padding: 14px;
+  }
+  .chain-edit .chain-rail {
+    display: flex;
+    gap: var(--wire-gap);
+  }
+  .chain-edit .cn {
+    flex: 1 1 0;
+  }
+  .chain-edit .cn-term {
+    flex: 0 0 64px;
+  }
+  .chain-edit .cn-card,
+  .chain-edit .cn-term .cn-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    align-items: start;
+    gap: 8px;
+    height: 100%;
+    min-height: 116px;
+    padding: 10px 11px;
+  }
+  .chain-edit .cn-live {
+    align-self: center;
+  }
+  .chain-edit .cn-term .cn-card {
+    grid-template-rows: auto 1fr;
+    justify-items: center;
+    padding: 10px 8px;
+  }
+  .chain-edit .cterm-meter {
+    width: 8px;
+    height: 100%;
+    min-height: 72px;
+  }
+  .chain-edit .cterm-fill {
+    background: linear-gradient(to top, var(--ink, var(--ink-mic)) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
+    -webkit-mask: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px);
+    mask: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px);
+  }
+  .chain-edit .cterm-meter::after {
+    transform: translateY(calc(var(--level, 0) * -100%));
+  }
+  .chain-edit .cgate {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .chain-edit .cgate-pill {
+    align-self: flex-start;
+  }
+  .chain-edit .cw {
+    left: calc(-1 * var(--wire-gap));
+    top: 21px;
+    width: var(--wire-gap);
+    height: 2px;
+  }
+  .chain-edit .cw-flow::after {
+    inset: 0 -10px;
+    background: repeating-linear-gradient(to right, rgb(255 255 255 / 0.9) 0 3px, transparent 3px 10px);
+  }
+  .chain.chain-edit[data-live] .cw-flow::after {
+    animation-name: cw-flow-h;
+  }
+}
+
 
 /* ---------- effect chains (editable; capability effectChains) ---------- */
 
@@ -2509,6 +2579,50 @@ main {
 }
 .chain-edit .cn-head {
   gap: 4px;
+}
+/* the footer: the setting's name gives way (ellipsis), its value never does */
+.chain-edit .cn-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  text-overflow: clip;
+}
+.chain-edit .cn-foot .cfoot-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chain-edit .cn-foot .cfoot-val,
+.chain-edit .cn-foot .cname-text {
+  flex: none;
+  white-space: nowrap;
+}
+.chain-edit .cn-foot .cname-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* names wrap to a second line before they cut off, so two long names stay told apart */
+.chain-edit .cn-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.3;
+}
+.fx-bar .switch-label {
+  max-width: min(46ch, 50vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cn-grip {
   flex: none;
@@ -2635,12 +2749,12 @@ main {
 .cn-add-mid {
   position: absolute;
   z-index: 2;
-  left: 12px;
-  top: calc(-0.5 * var(--wire-gap) - 10px);
+  left: 10px;
+  top: calc(-0.5 * var(--wire-gap) - 12px);
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--line-strong);
@@ -2654,7 +2768,7 @@ main {
 .cn-add-mid::before {
   content: "";
   position: absolute;
-  inset: -4px; /* 28px target */
+  inset: -2px; /* 28px target */
 }
 @media (hover: hover) and (pointer: fine) {
   .cn-add-mid {
@@ -2721,7 +2835,7 @@ main {
   cursor: not-allowed;
 }
 
-@container work (min-width: 960px) {
+@container work (min-width: 1240px) {
   .chain-edit {
     --wire-gap: 28px;
     overflow-x: auto;
@@ -2734,10 +2848,10 @@ main {
     min-width: min-content;
   }
   .chain-edit .cn-stage {
-    flex: 1 0 140px;
+    flex: 1 0 150px;
     max-width: 220px;
   }
-  .cn-add-end {
+  .chain-edit .cn-add-end {
     flex: 0 0 104px;
   }
   .cn-add-card {
@@ -2745,8 +2859,8 @@ main {
     min-height: 116px;
   }
   .cn-add-mid {
-    left: calc(-0.5 * var(--wire-gap) - 10px);
-    top: 12px;
+    left: calc(-0.5 * var(--wire-gap) - 12px);
+    top: 10px;
   }
 }
 

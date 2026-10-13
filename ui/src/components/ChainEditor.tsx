@@ -15,7 +15,7 @@ import {
 } from "../lib/chainstore";
 import {
   duplicateStage, insertStage, isTemp, keyParam, moveStage, newStage, numParam, numValue, orderingHints, removeStage, setStageEnabled,
-  type ChainStage, type EffectDef, type Hint,
+  type ChainStage, type EffectDef,
 } from "../lib/chains";
 import { num } from "../lib/format";
 import { bindMeter, onMeterFrame } from "../lib/meters";
@@ -148,6 +148,24 @@ function EqGlyph({ ch }: { ch: ChannelId }) {
   );
 }
 
+/** The "+" on the wire before a node. At module scope so it keeps its element (the picker anchors to it). */
+function AddSlot({ at, open, disabled, onOpen }: { at: number; open: boolean; disabled: boolean; onOpen: (at: number, anchor: HTMLElement) => void }) {
+  return (
+    <button
+      type="button"
+      class="cn-add-btn cn-add-mid"
+      aria-label={`Add an effect before stage ${at + 1}`}
+      title="Add an effect here"
+      aria-haspopup="menu"
+      aria-expanded={open ? "true" : "false"}
+      disabled={disabled}
+      onClick={(e) => onOpen(at, e.currentTarget as HTMLElement)}
+    >
+      <IconPlus size={12} stroke={2.25} aria-hidden="true" />
+    </button>
+  );
+}
+
 function Passthrough() {
   return (
     <svg class="cglyph cglyph-pass" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
@@ -191,8 +209,8 @@ function NodeFoot({ ch, stage, firstEq }: { ch: ChannelId; stage: ChainStage; fi
   if (!p) return <span class="cname-text">On</span>;
   return (
     <>
-      <span class="cfoot-label">{p.label} </span>
-      {fmtParam(p, numValue(stage, p))}
+      <span class="cfoot-label">{p.label}</span>
+      <span class="cfoot-val">{fmtParam(p, numValue(stage, p))}</span>
     </>
   );
 }
@@ -345,7 +363,6 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
   const maxStages = view.maxStages;
   const firstEqId = stages.find((s) => s.type === "eq")?.id ?? null;
   const hints = orderingHints(stages);
-  const hintOf = (id: string): Hint | null => hints.find((h) => h.stageId === id) ?? null;
   const selIndexRaw = selKey ? keys.indexOf(selKey) : -1;
   const selIndex = selIndexRaw >= 0 ? selIndexRaw : stages.length ? 0 : -1;
   const sel = selIndex >= 0 ? stages[selIndex]! : null;
@@ -664,21 +681,6 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
 
   const openPicker = (at: number, anchor: HTMLElement) => setPicker((p) => (p && p.anchor === anchor ? null : { at, anchor }));
 
-  const AddSlot = ({ at }: { at: number }) => (
-    <button
-      type="button"
-      class="cn-add-btn cn-add-mid"
-      aria-label={`Add an effect before stage ${at + 1}`}
-      title="Add an effect here"
-      aria-haspopup="menu"
-      aria-expanded={picker?.at === at ? "true" : "false"}
-      disabled={!live}
-      onClick={(e) => openPicker(at, e.currentTarget as HTMLElement)}
-    >
-      <IconPlus size={12} stroke={2.25} aria-hidden="true" />
-    </button>
-  );
-
   const wireInto = (i: number): Read => (m) => {
     if (!chainOn || i === 0) return inLevel(m);
     const prev = stages[i - 1];
@@ -698,7 +700,6 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
     const name = nodeName(s.type);
     const def = defOf(s.type);
     const bypass = !s.enabled || !chainOn;
-    const hint = hintOf(s.id);
     const firstEq = s.id === firstEqId;
     const items: MenuItem[] = [
       { label: "Edit", onSelect: () => setSelKey(key) },
@@ -720,7 +721,7 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
         data-selected={key === keys[selIndex] ? "" : undefined}
       >
         <Wire read={wireInto(i)} />
-        <AddSlot at={i} />
+        <AddSlot at={i} open={picker?.at === i} disabled={!live} onOpen={openPicker} />
         <div class="cn-card" onPointerDown={(e) => onPointerDown(e, i)}>
           <div class="cn-head">
             <span class="cn-grip" aria-hidden="true" title="Drag to move">
@@ -729,10 +730,11 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
             <button
               type="button"
               class="cn-handle"
-              aria-label={`${name}, stage ${i + 1} of ${stages.length}${s.enabled ? "" : ", bypassed"}${hint ? ", has a hint" : ""}`}
+              aria-label={`${stageName(s.type)}, stage ${i + 1} of ${stages.length}${s.enabled ? "" : ", bypassed"}`}
               aria-describedby="chain-keys"
               aria-current={key === keys[selIndex] ? "true" : undefined}
               aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete"
+              title={stageName(s.type)}
               onClick={() => {
                 if (swallowClick.current) return;
                 setSelKey(key);
@@ -758,11 +760,6 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
             <div class="cn-foot num">
               <NodeFoot ch={ch} stage={s} firstEq={firstEq} />
             </div>
-            {hint && (
-              <span class="cn-hint" title={hint.text} aria-hidden="true">
-                <IconBulb size={13} stroke={1.75} />
-              </span>
-            )}
             <Menu class="icon-btn cn-menu" label={`${name} options`} trigger={<IconDots size={16} stroke={2} aria-hidden="true" />} items={items} align="end" />
           </div>
         </div>
@@ -848,14 +845,14 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
           count={stages.length}
           live={live}
           isFirstEq={sel.id === firstEqId}
-          hint={hintOf(sel.id)}
+          hint={null}
           onToggle={(v) => toggle(selIndex, v)}
           onDuplicate={() => duplicate(selIndex)}
           onRemove={() => remove(selIndex)}
           onMove={(to) => moveTo(selIndex, to, "menu")}
         />
       ) : (
-        <p class="insp-empty">No effects on {channelName(ch)} yet. Add one with the + in the chain: the audio passes through them left to right.</p>
+        <p class="insp-empty">No effects on {channelName(ch)} yet. Use Add the first effect: the audio passes through the effects from left to right.</p>
       )}
 
       <EffectPicker

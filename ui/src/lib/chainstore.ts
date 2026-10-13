@@ -98,6 +98,25 @@ export function chainView(ch: string): ChainView | null {
 
 export const defOf = (type: string): EffectDef | undefined => catalog.value?.find((d) => d.type === type);
 
+/**
+ * Plain-language descriptions for the effects this UI knows (the catalog's own descriptions are written for
+ * implementers). Effects added to the catalog later fall back to the catalog's text.
+ */
+const PLAIN: Record<string, string> = {
+  gain: "Turns the level up or down.",
+  highPass: "Cuts rumble and low hum below the cutoff.",
+  lowPass: "Cuts hiss and harshness above the cutoff.",
+  denoiser: "AI noise suppression for voice: takes out fans, keyboards and room noise.",
+  gate: "Silences the signal when it drops below the threshold, such as between words.",
+  expander: "Turns quiet noise down gently instead of cutting it off.",
+  eq: "Ten bands, tone controls and presets to shape the sound.",
+  compressor: "Evens out loud and quiet parts, with one knob or manual settings.",
+  limiter: "Keeps peaks under the ceiling so nothing clips.",
+  deEsser: "Softens sharp S and T sounds.",
+  saturation: "Adds warmth and harmonics.",
+};
+export const describe = (def: EffectDef): string => PLAIN[def.type] ?? def.description;
+
 /** A stage's display name: the catalog name, else its type. */
 export const stageName = (type: string): string => defOf(type)?.name ?? type;
 

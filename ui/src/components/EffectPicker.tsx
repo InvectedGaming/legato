@@ -1,6 +1,7 @@
 // The add-effect picker: a popover anchored to the "+" that opened it, grouped by catalog category. Each row says what
 // the effect does and what it costs in latency; rows that cannot be added here stay visible, dimmed, with the reason.
 import { useEffect, useId, useRef } from "preact/hooks";
+import { describe } from "../lib/chainstore";
 import { num } from "../lib/format";
 import { categoryLabel, pickerGroups, type ChainKind, type ChainStage, type EffectDef } from "../lib/chains";
 
@@ -129,7 +130,7 @@ export function EffectPicker({ req, catalog, stages, kind, maxStages, onPick, on
                   <span id={descId} class="picker-desc">
                     {why ? <span class="picker-why">{why}.</span> : null}
                     {why ? " " : ""}
-                    {firstSentence(def.description)}
+                    {firstSentence(describe(def))}
                   </span>
                 </button>
               );

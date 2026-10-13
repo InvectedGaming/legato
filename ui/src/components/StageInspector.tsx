@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { IconAdjustmentsHorizontal, IconArrowBackUp, IconBulb, IconCopy, IconTrash } from "@tabler/icons-preact";
 import type { ChannelId } from "@client";
-import { announce, defOf, patchStage, stageMeter } from "../lib/chainstore";
+import { announce, defOf, describe, patchStage, stageMeter } from "../lib/chainstore";
 import {
   fromSlider, inspectorLayout, isNumParam, isTemp, numParam, numValue, sliderRange, stepDigits, toSlider,
   type ChainStage, type EffectParam, type Hint, type ParamControl,
@@ -292,7 +292,7 @@ export function StageInspector({ ch, stage, index, count, live, isFirstEq, hint,
           {saving && <span class="insp-saving">Saving…</span>}
         </div>
         <p class="insp-desc">
-          {def?.description ?? "Not in the effect catalog of this mixer."}
+          {def ? describe(def) : "Not in the effect catalog of this mixer."}
           {def && (
             <span class="insp-lat">
               {" "}
