@@ -22,6 +22,8 @@ public class DeviceRenameApiTests
         Assert.False((await Read<VersionInfo>(await c.GetAsync("/api/v1/version"))).Capabilities.DeviceRename);
         var names = await Read<DeviceNames>(await c.GetAsync("/api/v1/device-names"));
         Assert.False(names.HelperAvailable);
+        var version = await Read<VersionInfo>(await c.GetAsync("/api/v1/version"));
+        Assert.Equal(names.HelperError, version.DeviceRenameError); // the reason is on /version too
         Assert.Contains("publish-helper.ps1", names.HelperError);
         Assert.Contains("install-helper.ps1 -ManifestSha256", names.HelperError);
         Assert.Equal(6, names.Lines.Count);
@@ -43,7 +45,24 @@ public class DeviceRenameApiTests
         Assert.True(names.HelperAvailable);
         Assert.Equal("fake", names.Method);
         Assert.Null(names.HelperError);
-        Assert.True((await Read<VersionInfo>(await c.GetAsync("/api/v1/version"))).Capabilities.DeviceRename);
+        var version = await Read<VersionInfo>(await c.GetAsync("/api/v1/version"));
+        Assert.True(version.Capabilities.DeviceRename);
+        Assert.Null(version.DeviceRenameError);
+    }
+
+    [Fact]
+    public async Task A_helper_that_refuses_this_account_reports_why_on_version()
+    {
+        using var host = new ApiTestHost();
+        var c = host.Client();
+        host.RenameHelper.Installed = true;
+        host.RenameHelper.Refuses = true;
+        var names = await Read<DeviceNames>(await c.GetAsync("/api/v1/device-names")); // pings
+        Assert.False(names.HelperAvailable);
+        var version = await Read<VersionInfo>(await c.GetAsync("/api/v1/version"));
+        Assert.False(version.Capabilities.DeviceRename);
+        Assert.Contains("refused this account (forbidden)", version.DeviceRenameError);
+        Assert.Contains("audiomixer helper", version.DeviceRenameError);
     }
 
     [Fact]

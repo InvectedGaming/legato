@@ -139,5 +139,6 @@ Set-HelperServiceRecovery -Name $ServiceName
 Start-Service -Name $ServiceName
 (Get-Service -Name $ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
 & $exe --ping
-if ($LASTEXITCODE -ne 0) { Write-Warning 'The service is running but did not answer the ping. See Event Viewer > Application, source "audiomixer helper".' }
+$verdict = Get-PingVerdict -ExitCode $LASTEXITCODE -AllowedSid $allowed -CallerSid (Get-CurrentUserSid)
+if ($verdict.Ok) { Write-Host $verdict.Message } else { Write-Warning $verdict.Message }
 Write-Host "Installed. The service runs as SYSTEM from $installDir and serves $allowedName only. Remove it with scripts\uninstall-helper.ps1."

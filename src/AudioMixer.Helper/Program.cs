@@ -71,9 +71,13 @@ static async Task<int> ClientMode(HelperRequest request)
         await HelperProtocol.WriteFrameAsync(pipe, request, cts.Token);
         var body = await HelperProtocol.ReadFrameAsync(pipe, HelperProtocol.MaxResponseBytes, cts.Token);
         var r = JsonSerializer.Deserialize<HelperResponse>(body, HelperProtocol.Json)!;
-        Console.WriteLine($"helper {r.HelperVersion} ({r.Method}): {(r.Ok ? "ok" : r.Code + ": " + r.Message)}");
+        // Error replies carry no method (it is only reported once the request is accepted).
+        var method = string.IsNullOrEmpty(r.Method) ? "" : $" ({r.Method})";
+        Console.WriteLine($"helper {r.HelperVersion}{method}: {(r.Ok ? "ok" : r.Code + ": " + r.Message)}");
         foreach (var c in r.Changes) Console.WriteLine($"  {c.EndpointId}: \"{c.PreviousName}\" -> \"{c.Name}\"");
-        return r.Ok ? 0 : 1;
+        // Exit codes (install-helper.ps1 reads them): 0 ok, 1 refused for another reason, 3 unreachable, 4 untrusted server,
+        // 5 refused because this account is not the one the service serves.
+        return r.Ok ? 0 : r.Code == HelperErrors.Forbidden ? 5 : 1;
     }
     catch (HelperServerUntrustedException ex)
     {

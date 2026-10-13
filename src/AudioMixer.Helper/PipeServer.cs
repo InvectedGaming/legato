@@ -56,27 +56,106 @@ public interface IPipeClientIdentity
 /// <summary>
 /// Reads the client SID with ImpersonateNamedPipeClient (the client connects at Identification level, so the token can only be
 /// queried, never used to act), then reverts at once. The SID comes from the connection's own token, so it cannot be raced
-/// the way a process-id lookup can.
+/// the way a process-id lookup can. The SID is the token's TokenUser (never TokenOwner, which is BUILTIN\Administrators for
+/// an elevated admin), so the installing user's elevated and non-elevated sessions both match, and nobody else does.
+///
+/// While a thread impersonates an Identification-level token, every access check made on its behalf fails, including the
+/// file opens behind an assembly load. So the impersonation window contains native calls only (warmed up in the static
+/// constructor, so no marshalling stub is built inside the window): impersonate, open the thread token as self, revert.
+/// The token is read after reverting. An earlier version ran WindowsIdentity.GetCurrent inside the window; in a fresh
+/// service process its first use loaded System.Collections there, the load failed, and every client was refused.
 /// </summary>
 public sealed class ImpersonationClientIdentity : IPipeClientIdentity
 {
+    private const uint TOKEN_QUERY = 0x0008;
+    private const int TokenUser = 1;
+
+    static ImpersonationClientIdentity()
+    {
+        // Warm-up: bind every P/Invoke used inside the impersonation window. These calls fail harmlessly or do nothing.
+        _ = ImpersonateNamedPipeClient(IntPtr.Zero);
+        if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, out var t) != 0) CloseHandle(t);
+        _ = RevertToSelf(); // not impersonating: no-op
+    }
+
     public SecurityIdentifier? GetClientSid(NamedPipeServerStream pipe)
     {
-        SecurityIdentifier? sid = null;
+        var token = OpenClientToken(pipe);
+        if (token == IntPtr.Zero) return null;
         try
         {
-            pipe.RunAsClient(() =>
-            {
-                using var id = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-                sid = id.User;
-            });
+            return TokenUserSid(token);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
+        finally
         {
-            return null;
+            CloseHandle(token);
         }
-        return sid;
     }
+
+    /// <summary>The client's token (TOKEN_QUERY), or zero. Only native calls run while impersonating.</summary>
+    private static IntPtr OpenClientToken(NamedPipeServerStream pipe)
+    {
+        var handle = pipe.SafePipeHandle;
+        var added = false;
+        handle.DangerousAddRef(ref added);
+        try
+        {
+            var token = IntPtr.Zero;
+            if (ImpersonateNamedPipeClient(handle.DangerousGetHandle()) == 0) return IntPtr.Zero;
+            try
+            {
+                // OpenAsSelf: the access check uses the service's own token, not the Identification-level client token.
+                if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, out token) == 0) token = IntPtr.Zero;
+            }
+            finally
+            {
+                // Never keep running as the client.
+                if (RevertToSelf() == 0) Environment.FailFast("RevertToSelf failed after ImpersonateNamedPipeClient.");
+            }
+            return token;
+        }
+        finally
+        {
+            if (added) handle.DangerousRelease();
+        }
+    }
+
+    /// <summary>The token's user SID (TokenUser), or null.</summary>
+    public static SecurityIdentifier? TokenUserSid(IntPtr token)
+    {
+        GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out var size);
+        if (size == 0) return null;
+        var buffer = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            if (GetTokenInformation(token, TokenUser, buffer, size, out _) == 0) return null;
+            // TOKEN_USER { SID_AND_ATTRIBUTES User { PSID Sid; DWORD Attributes; } }
+            return new SecurityIdentifier(Marshal.ReadIntPtr(buffer));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    // Blittable signatures (int for BOOL, no SetLastError) so the calls need no marshalling.
+    [DllImport("advapi32.dll")]
+    private static extern int ImpersonateNamedPipeClient(IntPtr pipe);
+
+    [DllImport("advapi32.dll")]
+    private static extern int RevertToSelf();
+
+    [DllImport("advapi32.dll")]
+    private static extern int OpenThreadToken(IntPtr thread, uint desiredAccess, int openAsSelf, out IntPtr token);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+
+    [DllImport("kernel32.dll")]
+    private static extern int CloseHandle(IntPtr handle);
+
+    [DllImport("advapi32.dll")]
+    private static extern int GetTokenInformation(IntPtr token, int infoClass, IntPtr info, uint length, out uint returnLength);
 }
 
 /// <summary>

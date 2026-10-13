@@ -2010,6 +2010,12 @@ export interface components {
             capabilities: components["schemas"]["Capabilities"];
             /** @description Ranges and ids. */
             limits: components["schemas"]["Limits"];
+            /**
+             * @description Why capabilities.deviceRename is false (helper not installed, not reachable, not trusted, or it
+             *                 refused this account), from the last helper ping; null when it is true. Show it next to the disabled rename controls.
+             *                 Same as deviceNames.helperError.
+             */
+            deviceRenameError: string | null;
         };
         /** @description The virtual cable (driver line) behind a channel or mix. */
         VirtualDevice: {
