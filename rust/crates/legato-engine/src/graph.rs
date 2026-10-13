@@ -21,9 +21,13 @@ use crate::dsp::{CHANNELS, MAX_BLOCK};
 use legato_core::chain::Chain;
 use legato_core::model::ChannelId;
 use legato_platform::{GainTable, MeterSnapshot, MicMeters};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub const SOURCE_COUNT: usize = 5;
+/// A sample at or above this (-0.01 dBFS) counts as full scale for the pre-fader clip flag: a safety limiter holds peaks
+/// at its 0 dBFS ceiling, where float rounding can land a hair below 1.0.
+pub const CLIP_LEVEL: f32 = 0.999;
 pub const MIC: usize = 4;
 /// Ring capacity: 32768 frames (680 ms at 48 kHz, 170 ms at 192 kHz), well above the 80 ms the reader allows.
 pub const RING_FRAMES: usize = 32768;
@@ -99,6 +103,12 @@ pub struct Shared {
     pub output_meters: [PeakCell; 3],
     /// Effect chain meters of Game..Mic.
     pub chains: [Arc<ChainMeterCells>; SOURCE_COUNT],
+    /// Post-fader send peaks of Game..Mic into the monitoring (`[0]`) and streaming (`[1]`) mixes: after the effect chain
+    /// and the channel fader, before the master fader.
+    pub send_meters: [[PeakCell; SOURCE_COUNT]; 2],
+    /// Game..Mic reached full scale before the fader since the last take (the input or the chain's output at
+    /// [`CLIP_LEVEL`]).
+    pub clip: [AtomicBool; SOURCE_COUNT],
     /// Reader health per output (Monitor and Stream: Game..Mic; MicOut: the mic).
     pub reader_stats: [Vec<Arc<ReaderStats>>; 3],
 }
@@ -136,6 +146,11 @@ impl SourceProc {
         let buf = &mut self.buf[..n];
         buf.copy_from_slice(input);
         self.chain.process(buf, rate);
+        // Pre-fader clip (BEHAVIOUR.md 3): the input reached full scale, or the chain's output did (a safety limiter
+        // holding it at the ceiling, or a boost past it that the output clip will cut).
+        if input.iter().chain(buf.iter()).any(|s| s.abs() >= CLIP_LEVEL) {
+            self.shared.clip[self.index].store(true, Ordering::Relaxed);
+        }
         for p in &self.producers {
             p.set_rate(rate);
             p.write_at(buf, now_us);
@@ -192,6 +207,9 @@ impl OutputProc {
                 // Always read, even at zero gain, so the ring stays drained and in sync.
                 reader.read_at(tmp, rate, now_us);
                 let target = g.source(i, self.bus);
+                if let Some(cells) = self.shared.send_meters.get(self.bus.index()) {
+                    cells[i].push(peak_of(tmp) * self.prev_gain[i].max(target));
+                }
                 mix_ramp(tmp, buf, self.prev_gain[i], target);
                 self.prev_gain[i] = target;
             }
@@ -205,6 +223,11 @@ impl OutputProc {
     pub fn bus(&self) -> Bus {
         self.bus
     }
+}
+
+/// Largest absolute sample.
+fn peak_of(samples: &[f32]) -> f32 {
+    samples.iter().fold(0f32, |m, s| m.max(s.abs()))
 }
 
 /// The monitoring output plays on a hardware clock; the streaming mix and the mic cable render into virtual cables, whose
@@ -255,6 +278,8 @@ impl Graph {
             source_meters: Default::default(),
             output_meters: Default::default(),
             chains: [0, 1, 2, 3, 4].map(|i| controls[i].meters().clone()),
+            send_meters: Default::default(),
+            clip: Default::default(),
             reader_stats,
         });
         let sources = producers
@@ -325,6 +350,8 @@ impl Graph {
         let chains = [0, 1, 2, 3, 4].map(|i| s.chains[i].take());
         MeterSnapshot {
             sources: [0, 1, 2, 3, 4].map(|i| s.source_meters[i].take()),
+            sends: Some([0, 1].map(|b| [0, 1, 2, 3, 4].map(|i| s.send_meters[b][i].take()))),
+            clip: Some([0, 1, 2, 3, 4].map(|i| s.clip[i].swap(false, Ordering::Relaxed))),
             monitor: s.output_meters[0].take(),
             stream: s.output_meters[1].take(),
             mic_out: s.output_meters[2].take(),
@@ -350,17 +377,31 @@ impl Graph {
         })
     }
 
-    /// Per-source drift figures of an output for the log: (source index, ppm, underruns, dropped, fill ms, settled) of the
-    /// readers that play.
+    /// The largest current (adaptive) target fill in ms over the readers of an output that are playing; `None` when none is.
+    pub fn reader_target(&self, bus: Bus) -> Option<f64> {
+        self.shared.reader_stats[bus.index()].iter().filter(|r| !r.starved()).map(|r| r.target_ms()).reduce(f64::max)
+    }
+
+    /// (source index, underruns, dropped frames) of every reader of an output, playing or not (the glitch log diffs them).
+    pub fn reader_counters(&self, bus: Bus) -> Vec<(usize, i64, i64)> {
+        self.shared.reader_stats[bus.index()]
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (if bus == Bus::MicOut { MIC } else { i }, r.underruns(), r.dropped()))
+            .collect()
+    }
+
+    /// Per-source drift figures of an output for the log: (source index, ppm, underruns, dropped, fill ms, settled, target
+    /// ms) of the readers that play.
     #[allow(clippy::type_complexity)]
-    pub fn drift_report(&self, bus: Bus) -> Vec<(usize, f64, i64, i64, f64, bool)> {
+    pub fn drift_report(&self, bus: Bus) -> Vec<(usize, f64, i64, i64, f64, bool, f64)> {
         self.shared.reader_stats[bus.index()]
             .iter()
             .enumerate()
             .filter(|(_, r)| !r.starved())
             .map(|(i, r)| {
                 let source = if bus == Bus::MicOut { MIC } else { i };
-                (source, (r.correction() - 1.0) * 1e6, r.underruns(), r.dropped(), r.fill_ms(), r.settled())
+                (source, (r.correction() - 1.0) * 1e6, r.underruns(), r.dropped(), r.fill_ms(), r.settled(), r.target_ms())
             })
             .collect()
     }

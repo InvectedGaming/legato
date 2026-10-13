@@ -123,7 +123,7 @@ public static class ApiMapper
         var status = outputsRunning == 0 ? HealthStatus.Down
             : problems.Count > 0 || streams.Any(x => x.DeviceId is not null && x.State != StreamState.Running) ? HealthStatus.Degraded
             : HealthStatus.Ok;
-        return new EngineStatus(s.Backend, status, problems, streams);
+        return new EngineStatus(s.Backend, status, problems, streams, null);
     }
 
     private static EngineStream Stream(SlotStatus st)
@@ -145,14 +145,15 @@ public static class ApiMapper
             st.SampleRate > 0 ? st.SampleRate : null, st.Underruns, st.DroppedFrames,
             dir == StreamDirection.Render && st.SampleRate > 0 ? MeterScale.CorrectionToPpm(st.Correction) : null,
             dir == StreamDirection.Render && st.SampleRate > 0 && st.FillMs is { } f ? MeterScale.Round(f, 1) : null,
-            dir == StreamDirection.Render && st.SampleRate > 0 ? st.DriftSettled : null);
+            dir == StreamDirection.Render && st.SampleRate > 0 ? st.DriftSettled : null, null, null);
     }
 
     public static Meters Meters(MetersDto m)
     {
         double S(ChannelId c) => m.Sources.TryGetValue(c, out var v) ? MeterScale.ToLevel(v) : 0;
         return new Meters(S(ChannelId.Game), S(ChannelId.Chat), S(ChannelId.Media), S(ChannelId.Aux), S(ChannelId.Mic),
-            MeterScale.ToLevel(m.MicOut), MeterScale.ToLevel(m.Monitor), MeterScale.ToLevel(m.Stream), MicProcessingMapper.Meters(m.MicProcessing));
+            MeterScale.ToLevel(m.MicOut), MeterScale.ToLevel(m.Monitor), MeterScale.ToLevel(m.Stream), MicProcessingMapper.Meters(m.MicProcessing),
+            null, null);
     }
 
     /// <param name="meterRateHz">Meter rate.</param>

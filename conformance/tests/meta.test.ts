@@ -73,6 +73,21 @@ describe("health and engine", () => {
       expect(s.driftSettled).toBeNull();
     }
   });
+
+  test("[fixture] adaptive buffer target, device glitches and the recent-glitch log: null when not tracked", async () => {
+    const e = (await ctx.api.get("/api/v1/engine")).json;
+    const mon = e.streams.find((s: any) => s.target === "monitoring");
+    // The fixture engine reports a 20 ms target and no glitches; an implementation without them reports null.
+    expect([null, 20]).toContain(mon.targetMs);
+    for (const s of e.streams) {
+      if (s.direction === "capture") expect(s.targetMs).toBeNull();
+      expect([null, 0]).toContain(s.deviceGlitches);
+    }
+    if (e.recentGlitches !== null) {
+      expect(Array.isArray(e.recentGlitches)).toBe(true);
+      expect(e.recentGlitches.length).toBeLessThanOrEqual(32);
+    }
+  });
 });
 
 /**

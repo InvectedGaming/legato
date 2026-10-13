@@ -12,7 +12,7 @@ import { ChannelIcon } from "./ChannelIcon";
 import { Menu } from "./Menu";
 import { Meter } from "./Meter";
 
-type MeterKey = Exclude<keyof Meters, "micProcessing" | "stages">;
+type MeterKey = Exclude<keyof Meters, "micProcessing" | "stages" | "sends" | "clip">;
 const COL_HEAD = 30; // column labels above the canvas
 const reduceMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 

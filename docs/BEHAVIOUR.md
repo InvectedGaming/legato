@@ -110,6 +110,25 @@ names and names with control characters are rejected by the API (400 `validation
 - Measuring points: `game`, `chat`, `media`, `aux` = the captured input before EQ and faders; `mic` = the raw mic before
   processing; `monitoring`, `streaming` = the mix output after the master fader and the final clip; `micOut` = the Mic cable
   output after processing and the main fader. `micProcessing.input` = after the input gain stage, `output` = end of the chain.
+- **Sends** (`sends.<channel>.monitoring` / `.streaming`): what a channel contributes to each mix, after its processing
+  (its effect chain, section 17: the EQ with its safety limiter, the mic stages, anything added) and after the channel's own
+  fader (ChatMix included), before the master fader. The
+  peak is that of the source as the output reads it, times the larger of the old and new gain of the buffer's ramp. This is
+  the conventional channel-strip meter: it moves with the fader, so a quiet-looking strip means a quiet contribution.
+- **Clip** (`clip.<channel>`): true when, in the period, the channel reached full scale *before* its faders: an input
+  sample, or a sample at the end of its effect chain, at or above 0.999 (-0.01 dBFS; a safety limiter holds peaks at its
+  0 dBFS ceiling, where float rounding can land a hair below 1.0; with the limiter off the final output clip will cut
+  them). The frame reports the flag and clears it; a UI holds it lit.
+- `sends` and `clip` are null when an implementation does not measure them (the .NET engine). A UI then shows the input
+  level as before.
+- The UI's channel strip meter is the monitoring send (the input meter is gone from the strip; the input is still in the
+  frame and on the patch bay). A lit cap on top of the strip meter is the pre-fader clip, held for 1.5 s. The mic strip keeps
+  the raw mic level (its sends usually sit at 0, sidetone muted) with the clip cap, next to the `micOut` meter on its main
+  fader. The scale is the server's: 0..1 over -60..0 dBFS; the bar turns amber from 0.8 (-12 dBFS) and red from 0.93
+  (-4.2 dBFS), with a peak tick held 0.9 s.
+  (Before: the strip showed the pre-fader input only. Loud material, such as a YouTube video that peaks at -5 to -1 dBFS,
+  sat in the amber and red segments whatever the faders did, which read as "far too hot" although the monitoring mix was
+  15 dB lower.)
 - A slow WebSocket client misses meter frames (a client with 4 or more unsent frames gets none until it catches up); state
   events are never dropped (an overflow of 512 unsent frames closes the socket with 1013).
 
@@ -123,7 +142,8 @@ names and names with control characters are rejected by the API (400 `validation
   correction limited to +-0.5 % ([4.1](#41-drift-correction)). `driftPpm` reports that correction, `fillMs` the smoothed
   fill and `driftSettled` whether the controller has locked.
 - None of this is observable over HTTP with the fixture devices; it is SHOULD-level guidance for a second engine. The
-  observable contract is the state (gains, levels), not the sample-exact ramp.
+  observable contract is the state (gains, levels), not the sample-exact ramp. Sections 4.2 and 4.3 (glitch handling and
+  diagnostics) describe the Rust engine; the .NET engine reports null for their fields.
 
 ### 4.1 Drift correction
 
@@ -172,6 +192,61 @@ Rust engine's controller (`rust/crates/legato-engine/src/dsp/drift.rs`, tuned ag
 The .NET engine still uses the older loop (raw fill, a 0.98 one-pole smoother, fixed Kp 0.0026, Ki 8.8e-7): its loop
 time constant is about 15 s, it needs about 60 s to settle and it wanders with the packet phase. It reports `fillMs` and
 `driftSettled: null`.
+
+### 4.2 Glitches: adaptive target, concealment, crossfades (Rust engine)
+
+What a browser playing into a VAC line looks like from the capture side (`tests/data/vac_media_playing_capture.csv`, 90 s
+of VAC Line 3 while Edge plays YouTube, recorded next to a running mixer): packets of 10 ms, but delivery wanders in a
+sawtooth of about +-12 ms around the long-run rate (VAC's clock runs at one rate for 10 to 20 s, then corrects by 8 to 17
+ms within a second), wake-up gaps of up to 22.5 ms, and the long-run rate itself moved from -412 to +437 ppm between two
+recordings minutes apart. Windows also marks capture packets as discontinuities (audio lost before any client gets it)
+about once a minute on each line, at different times on different lines and identically for a 20 ms and a 100 ms client
+buffer, so they come from VAC / the audio engine, not from a late capture thread. Live, the 25 ms monitor target
+underran about once a minute on that source (23 underruns on Media into the headphones and 49 into the stream mix in 26
+minutes), and each one was audible as a pop (a hard cut to silence and a hard restart) plus a skip (the restart waited
+for a full cushion, then dropped what had piled up).
+
+- **Adaptive target.** Every reader (one per source and output) starts at its output's target (4) and raises it by
+  `ADAPT_GROW_MS` = 5 ms on each underrun, up to `ADAPT_MAX_MS` = 60 ms (or the `--buffer-ms` value if that is higher).
+  Every `ADAPT_CLEAN_S` = 120 s of playback without an underrun lowers it by 1 ms, back down to the configured target. The
+  drop threshold follows: `max(80 ms, target + 50 ms)`. The target is the latency that source adds on that output, so a
+  glitchy source buys itself a few ms of delay and earns them back after a quiet half hour; clean sources keep the
+  default. On the trace above, a fixed 25 ms target underruns once at 30 s (a 17 ms step); after that the reader runs at
+  30 ms with no further underrun. A fixed 40 ms would have avoided the first one too.
+- **Underrun concealment.** When the ring runs dry while playing, the reader plays what is left, then the last output
+  mirrored in time (so the waveform continues without a step) under a linear fade to silence over `FADE_MS` = 3 ms, then
+  silence until the target cushion is back. The restart after an underrun fades in over 3 ms. A first start from idle does
+  not fade (the source starts from silence anyway). The gap itself cannot be hidden: the audio did not arrive.
+- **Drop crossfade.** When the fill passes the drop threshold, the reader renders the next 3 ms at the old position,
+  discards down to the target, and crossfades from the old continuation to the new position over those 3 ms.
+- **Interpolation.** The resampler is a 4-point cubic Hermite (Catmull-Rom), exact at the nominal rate (a sample at
+  `t = 0` passes through unchanged) and for straight lines. Against linear interpolation it lowers the error of an 8 kHz
+  tone resampled 44.1 to 48 kHz from about -19 dB to about -31 dB, and much more at lower frequencies.
+- **Rate changes** stay bounded as in 4.1: the correction is limited to +-0.5 % and moves at most 2000 ppm/s.
+- **One loop per (source, output) pair.** Each reader follows its own output's device clock; readers share no state, so
+  the loops cannot interact. The monitor's readers already resample every source to the headphones' clock; the cable
+  outputs must follow their own clocks anyway, so a single master clock would not remove a loop.
+- **Not the cause: the audio threads.** The capture and render threads run under MMCSS "Pro Audio", wait on the device
+  event (200 ms timeout), and neither lock, allocate nor log on the audio path (gains are atomics, effect chains are
+  built off the audio thread and handed over lock-free, meters are atomic maxima; `tests/alloc.rs` checks the allocation side). A larger
+  capture buffer does not help: the discontinuities are upstream.
+- **Not the cause: the limiter.** Slammed 3.6 dB by Bass Boost on a full-scale 50 Hz tone (old preamp -2) it adds about
+  1.3 % distortion (-38 dB), and 0.2 % or less at 80 to 100 Hz; it pumps no faster than its 80 ms release. Bass Boost now
+  has a 4 dB preamp cut so it reaches the limiter only with full-scale sub-bass (6).
+
+### 4.3 Glitch diagnostics
+
+- `EngineStream.targetMs`: render streams, the largest current target among the sources that play (1 decimal), else null.
+- `EngineStream.deviceGlitches`: since the stream opened, capture packets Windows marked as a data discontinuity (the first
+  packet after a start is not counted), or render wake-ups that found the device buffer empty (the first 5 are not
+  counted).
+- `EngineStatus.recentGlitches`: the last 32 glitches, oldest first: `{ at, stream, kind, channel, count }` with `kind`
+  `underrun` / `drop` (a source on an output; `channel` names the source) or `captureDiscontinuity` / `deviceStarved` (a
+  device; `channel` null). The engine compares its counters every 250 ms, so `at` has that resolution and `count` says how
+  many happened in that moment (drops count events, not frames). A change of the log is an `engine.status` event like any
+  other engine change.
+- The engine log line every 60 s shows each reader's target: `Media:+412 ppm/u3/d0/fill 31.2 of 35 ms/locked`.
+- All three are null in the .NET engine.
 
 ## 5. EQ
 
@@ -250,7 +325,7 @@ this order, with exactly these values, followed by stored presets in creation or
 | id | name | category | channel hint | values (everything else flat) |
 |---|---|---|---|---|
 | `flat` | Flat | channel | any | |
-| `bass-boost` | Bass Boost | channel | any | bass +6, preamp -2 |
+| `bass-boost` | Bass Boost | channel | any | bass +6, preamp -4 |
 | `bright` | Bright | channel | any | treble +5, band 7 +2 |
 | `loudness` | Loudness | channel | any | bass +5, treble +4, preamp -3 |
 | `footsteps` | Footsteps | channel | game | bands 1 -4, 2 -3, 6 +3, 7 +5, 8 +2 |
@@ -562,6 +637,7 @@ Behaviour that was accidental and was changed so the spec could pick the right b
 | Built-in presets loaded from `spec/presets.builtin.json`. | One source of truth for the UI, the conformance suite and every engine. |
 | Request bodies are matched exactly: case-sensitive property names and enum values, no numbers in strings, no repeated properties. Before: ASP.NET's web defaults accepted `"Monitoring"`, `"Peaking"`, `"50"` and silently kept the last duplicate. | Typos must fail loudly (API.md promises it), and serde-style parsers reject these anyway. |
 | `PUT /settings` with `document` of a wrong JSON type is `bad_request` (was `validation_failed`); `GET /presets?channel=<unknown>` is `bad_request` (was `validation_failed`); a rename whose derived name is invalid, or a name the helper rejects, is `validation_failed` with `errors.name` (was `bad_request`). | One rule for the two 400 codes (section 13). |
+| Bass Boost's preamp is -4 dB (was -2). The low shelf adds up to +6 dB, so with -2 a loud bass line went 2 to 4 dB over full scale and rode the safety limiter; now a tone at -3 dBFS never reaches it, and only full-scale content below about 60 Hz does (4.2). A channel that had the old preset applied keeps its stored values and shows "modified" until the preset is applied again. | Boosts should not slam the limiter. |
 | Meter frames keep coming at 25 Hz during silence. Before: one all-zero frame, then none until audio returned (and none at all for a client that subscribed during silence). | The UI decays its bars and checks liveness on meter frames. |
 | Invalid `--port` / `--token` exit with code 2 and one line on stderr. Before: an unhandled exception and a crash code. The "already running" line no longer contains a mojibake character. | Exit codes were unspecified and the crash dumped a stack trace. |
 | The settings file is rewritten at start (when its normalised form differs). Before: only after the first change. | A migrated file is persisted in the current format at once. |

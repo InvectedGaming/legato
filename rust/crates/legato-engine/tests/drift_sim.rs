@@ -5,7 +5,7 @@
 //! scheduling jitter (gaussian plus occasional late wakes). The reader must find the true offset quickly, hold it without
 //! audible wow and never run the ring dry.
 
-use legato_engine::dsp::drift::{DriftReader, DriftTuning, TARGET_MS, VIRTUAL_TARGET_MS};
+use legato_engine::dsp::drift::{DriftReader, DriftTuning, MONITOR_TARGET_MS, TARGET_MS, VIRTUAL_TARGET_MS};
 use legato_engine::dsp::ring::ring;
 
 const RATE: u32 = 48_000;
@@ -273,19 +273,30 @@ fn search() {
 
 // ---------- replay of live timing traces ----------
 
-/// (absolute µs, frames) events of a trace in `tests/data` (stored as deltas).
+/// (absolute µs, frames) events of a trace in `tests/data` (stored as deltas). `name*N` plays the trace N times in a row
+/// (the 45 s render traces under the 90 s capture traces).
 fn load_trace(name: &str) -> Vec<(u64, usize)> {
+    let (name, times) = name.split_once('*').map_or((name, 1), |(n, k)| (n, k.parse().unwrap()));
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(format!("{name}.csv"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut t = 1_000_000u64; // start 1 s in, so stamps are never 0
-    text.lines()
+    let deltas: Vec<(u64, usize)> = text
+        .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|l| {
             let (d, n) = l.split_once(',').unwrap();
-            t += d.parse::<u64>().unwrap();
-            (t, n.parse().unwrap())
+            (d.parse::<u64>().unwrap(), n.parse().unwrap())
         })
-        .collect()
+        .collect();
+    let mut t = 1_000_000u64; // start 1 s in, so stamps are never 0
+    let mut out = Vec::new();
+    for k in 0..times {
+        for (i, &(d, n)) in deltas.iter().enumerate() {
+            // A repeat continues one period after the last event, not after the trace's start offset.
+            t += if k > 0 && i == 0 { deltas.get(1).map_or(d, |x| x.0) } else { d };
+            out.push((t, n));
+        }
+    }
+    out
 }
 
 /// Least-squares rate (frames per second) of a trace's cumulative frame count.
@@ -313,6 +324,8 @@ struct Replay {
     underruns: i64,
     dropped: i64,
     max_slew: f64,
+    /// Seconds (from the first read) of every underrun.
+    underrun_at: Vec<f64>,
 }
 
 /// Feeds a live capture trace (producer) and render trace (consumer) through a reader, in time order.
@@ -328,15 +341,20 @@ fn replay(producer: &str, consumer: &str, tuning: DriftTuning, target_ms: f64) -
     let (mut i, mut j) = (0, 0);
     let start = cons[0].0 as f64 * 1e-6;
     let (mut trace, mut prev, mut max_slew) = (Vec::new(), 1.0f64, 0f64);
+    let mut underrun_at = Vec::new();
     while j < cons.len() {
         if i < prod.len() && prod[i].0 <= cons[j].0 {
             tx.write_at(&packet[..prod[i].1 * 2], prod[i].0);
             i += 1;
         } else {
             let (t, n) = cons[j];
+            let before = reader.underruns();
             reader.read_at(&mut out[..n * 2], RATE, t);
             let c = reader.correction();
             let secs = t as f64 * 1e-6 - start;
+            if reader.underruns() > before {
+                underrun_at.push(secs);
+            }
             if j > 0 {
                 let dt = (t - cons[j - 1].0) as f64 * 1e-6;
                 let _ = dt;
@@ -347,7 +365,7 @@ fn replay(producer: &str, consumer: &str, tuning: DriftTuning, target_ms: f64) -
             j += 1;
         }
     }
-    Replay { truth, trace, underruns: reader.underruns(), dropped: reader.dropped_frames(), max_slew }
+    Replay { truth, trace, underruns: reader.underruns(), dropped: reader.dropped_frames(), max_slew, underrun_at }
 }
 
 struct ReplayStats {
@@ -414,6 +432,8 @@ fn replay_report() {
         ("usb_mic_capture", "realtek_render"),
         ("vac_game_capture", "vac_line6_render"),
         ("usb_mic_capture", "vac_line6_render"),
+        ("vac_media_playing_capture", "realtek_render*2"),
+        ("vac_game_idle_capture", "realtek_render*2"),
     ] {
         let virtual_out = c.starts_with("vac");
         let default_target = if virtual_out { VIRTUAL_TARGET_MS } else { TARGET_MS };
@@ -431,4 +451,19 @@ fn replay_report() {
             r.truth, after(5.0), after(10.0), after(30.0), median, p95, r.underruns, min_fill, max_fill
         );
     }
+}
+
+#[test]
+fn live_trace_media_while_playing_needs_the_adaptive_target() {
+    // VAC Line 3 while a browser plays into it (90 s): its delivery wanders in a sawtooth (about +-12 ms around the
+    // long-run rate, with steps of 15 ms or more within a second, and VAC's own discontinuities). At the 25 ms monitor
+    // target that underruns once (at 30 s, a 17 ms step); the reader then deepens its target by ADAPT_GROW_MS and plays
+    // the rest clean. A fixed 40 ms cushion would have been needed to ride it out from the start.
+    let r = replay("vac_media_playing_capture", "realtek_render*2", DriftTuning::DEFAULT, MONITOR_TARGET_MS);
+    assert_eq!(r.underruns, 1, "underruns at {:.2?}", r.underrun_at);
+    assert_eq!(r.dropped, 0);
+    let fixed = replay("vac_media_playing_capture", "realtek_render*2", DriftTuning::DEFAULT, 40.0);
+    assert_eq!(fixed.underruns, 0);
+    // The same line idle (recorded alongside) is calmer and never runs dry at the default target.
+    assert_eq!(replay("vac_game_idle_capture", "realtek_render*2", DriftTuning::DEFAULT, MONITOR_TARGET_MS).underruns, 0);
 }

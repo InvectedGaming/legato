@@ -1,7 +1,7 @@
 //! `--fixture-devices` (conformance/README.md "The device fixture"): fixed endpoints, two app sessions and a fake running
 //! engine, identical on every machine and never touching a real device.
 
-use crate::{AudioEngine, EndpointSource, MeterSnapshot, MicMeters, RawSession, SessionSource, Slot, SlotStatus, StreamState};
+use crate::{AudioEngine, EndpointSource, GainTable, MeterSnapshot, MicMeters, RawSession, SessionSource, Slot, SlotStatus, StreamState};
 use legato_core::devices::{EndpointInfo, Flow};
 
 pub const HEADPHONES: &str = "{0.0.0.00000000}.{fixture-headphones}";
@@ -121,10 +121,12 @@ impl SessionSource for FixtureSessions {
 }
 
 /// Every stream running at 48 kHz; Game pre-fader and the monitoring output at a steady linear peak of 0.5, or every level
-/// 0 with `silent` (`--fixture-silent`).
+/// 0 with `silent` (`--fixture-silent`). The post-fader sends are that 0.5 times the channel gains the server set, so a
+/// fader move shows on them; nothing clips.
 #[derive(Default)]
 pub struct FixtureEngine {
     pub silent: bool,
+    pub gains: std::sync::Mutex<GainTable>,
 }
 
 impl AudioEngine for FixtureEngine {
@@ -143,19 +145,29 @@ impl AudioEngine for FixtureEngine {
                 correction: if slot.is_render() { 1.00002 } else { 1.0 },
                 fill_ms: slot.is_render().then_some(20.0),
                 drift_settled: slot.is_render().then_some(true),
+                target_ms: slot.is_render().then_some(20.0),
+                device_glitches: Some(0),
             })
             .collect()
     }
 
     fn take_meters(&self) -> MeterSnapshot {
         let level = if self.silent { 0.0 } else { 0.5 };
+        let g = self.gains.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let send = |gain: f32| [level * gain, 0.0, 0.0, 0.0, 0.0];
         MeterSnapshot {
             sources: [level, 0.0, 0.0, 0.0, 0.0],
+            sends: Some([send(g.monitor[0]), send(g.stream[0])]),
+            clip: Some([false; 5]),
             monitor: level,
             stream: 0.0,
             mic_out: 0.0,
             mic: MicMeters::IDLE,
             chains: Default::default(),
         }
+    }
+
+    fn set_gains(&self, gains: &GainTable) {
+        *self.gains.lock().unwrap_or_else(|e| e.into_inner()) = gains.clone();
     }
 }

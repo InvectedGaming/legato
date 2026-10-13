@@ -181,6 +181,9 @@ pub struct EqProcessor {
     limiter_on: bool,
     env: f64,
     release: f64,
+    /// The last [`process`](Self::process) went over full scale before the limiter (the limiter acted, or, with the limiter
+    /// off, the output exceeds 0 dBFS and the output clip will cut it).
+    over: bool,
     /// Effect switch: false leaves the buffer untouched.
     pub enabled: bool,
 }
@@ -204,6 +207,7 @@ impl EqProcessor {
             limiter_on: false,
             env: 1.0,
             release: release_coefficient(48000),
+            over: false,
             enabled: true,
         }
     }
@@ -234,7 +238,13 @@ impl EqProcessor {
         self.env = 1.0;
     }
 
+    /// Whether the last [`process`](Self::process) went over 0 dBFS before the limiter (see `over`).
+    pub fn went_over(&self) -> bool {
+        self.over
+    }
+
     pub fn process(&mut self, buf: &mut [f32]) {
+        self.over = false;
         if !self.enabled || buf.len() < CHANNELS {
             return;
         }
@@ -280,6 +290,9 @@ impl EqProcessor {
 
     /// Peak limiter, instant attack, 80 ms exponential release: |out| never exceeds 0 dBFS.
     fn limit(&mut self, buf: &mut [f32], frames: usize) {
+        if !self.limiter_on {
+            self.over = buf.iter().any(|s| s.abs() > LIMITER_CEILING as f32);
+        }
         if !self.limiter_on && self.env >= 1.0 {
             return;
         }
@@ -290,6 +303,7 @@ impl EqProcessor {
                 let peak = f64::from(buf[i].abs()).max(f64::from(buf[i + 1].abs()));
                 if peak > LIMITER_CEILING {
                     target = LIMITER_CEILING / peak;
+                    self.over = true;
                 }
             }
             if target < self.env {

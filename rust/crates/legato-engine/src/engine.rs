@@ -6,7 +6,10 @@ use crate::graph::{Bus, Graph, MIC};
 use crate::wasapi::{self, State, Stream, StreamStatus, Work};
 use legato_core::chain::Chain;
 use legato_core::model::ChannelId;
-use legato_platform::{AudioEngine, EngineTargets, GainTable, MeterSnapshot, Slot, SlotStatus, StreamState};
+use legato_platform::{
+    AudioEngine, EngineTargets, GainTable, GlitchEvent, GlitchKind, MeterSnapshot, Slot, SlotStatus, StreamState, GLITCH_LOG_LEN,
+};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -15,6 +18,8 @@ use std::time::{Duration, Instant};
 const BACKOFF: Duration = Duration::from_secs(3);
 const DRIFT_LOG_FIRST: Duration = Duration::from_secs(30);
 const DRIFT_LOG_EVERY: Duration = Duration::from_secs(60);
+/// How often the supervisor wakes (stream reconciling and the glitch log's time resolution).
+const TICK: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 pub enum LogLevel {
@@ -45,6 +50,8 @@ struct Inner {
     /// notification, through `EndpointSource::generation`, and sends new targets).
     devices_changed: Arc<AtomicBool>,
     log: Logger,
+    /// The recent-glitch log, oldest first.
+    glitches: Mutex<VecDeque<GlitchEvent>>,
 }
 
 impl Inner {
@@ -73,6 +80,7 @@ impl WasapiEngine {
                 shutdown: AtomicBool::new(false),
                 devices_changed: Arc::new(AtomicBool::new(false)),
                 log,
+                glitches: Mutex::new(VecDeque::with_capacity(GLITCH_LOG_LEN)),
             }),
             supervisor: Mutex::new(None),
             watch: Mutex::new(None),
@@ -119,9 +127,77 @@ fn bus_for(slot: Slot) -> Option<Bus> {
     }
 }
 
+/// Counters the glitch log compares between ticks.
+#[derive(Default)]
+struct GlitchWatch {
+    /// Per output: (underruns, dropped) per reader.
+    readers: [Vec<(i64, i64)>; 3],
+    /// Per slot: the stream status it counted (a reopened stream starts again from 0) and its device glitches.
+    devices: Vec<(Option<Arc<StreamStatus>>, i64)>,
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Appends what changed since the last tick to the recent-glitch log (reader underruns and drops per source, device
+/// discontinuities and starvation per stream).
+fn watch_glitches(inner: &Inner, watch: &mut GlitchWatch, streams: &[Option<Stream>]) {
+    let at = unix_ms();
+    let mut events = Vec::new();
+    for (slot, bus) in [(Slot::OutputMonitor, Bus::Monitor), (Slot::OutputStream, Bus::Stream), (Slot::OutputMic, Bus::MicOut)] {
+        let now = inner.graph.reader_counters(bus);
+        let prev = &mut watch.readers[bus as usize];
+        prev.resize(now.len(), (0, 0));
+        for (k, &(source, u, d)) in now.iter().enumerate() {
+            let channel = ChannelId::EQ.get(source).copied();
+            if u > prev[k].0 {
+                events.push(GlitchEvent { at_unix_ms: at, slot, kind: GlitchKind::Underrun, channel, count: u - prev[k].0 });
+            }
+            if d > prev[k].1 {
+                // Drops count frames; the log counts events, one per tick.
+                events.push(GlitchEvent { at_unix_ms: at, slot, kind: GlitchKind::Drop, channel, count: 1 });
+            }
+            prev[k] = (u, d);
+        }
+    }
+    watch.devices.resize(Slot::ALL.len(), (None, 0));
+    for (i, &slot) in Slot::ALL.iter().enumerate() {
+        let status = streams[i].as_ref().map(|s| s.status.clone());
+        let (seen, last) = &mut watch.devices[i];
+        let same = match (seen.as_ref(), status.as_ref()) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same {
+            *seen = status.clone();
+            *last = 0;
+        }
+        if let Some(s) = status {
+            let g = s.glitches();
+            if g > *last {
+                let kind = if slot.is_render() { GlitchKind::DeviceStarved } else { GlitchKind::CaptureDiscontinuity };
+                events.push(GlitchEvent { at_unix_ms: at, slot, kind, channel: None, count: g - *last });
+                *last = g;
+            }
+        }
+    }
+    if events.is_empty() {
+        return;
+    }
+    let mut log = inner.glitches.lock().unwrap_or_else(|e| e.into_inner());
+    for e in events {
+        if log.len() == GLITCH_LOG_LEN {
+            log.pop_front();
+        }
+        log.push_back(e);
+    }
+}
+
 fn supervisor(inner: Arc<Inner>) {
     ensure_com();
     let mut streams: Vec<Option<Stream>> = (0..Slot::ALL.len()).map(|_| None).collect();
+    let mut watch = GlitchWatch::default();
     let mut next_drift_log = Instant::now() + DRIFT_LOG_FIRST;
     while !inner.shutdown.load(Ordering::SeqCst) {
         if inner.devices_changed.swap(false, Ordering::SeqCst) {
@@ -135,13 +211,14 @@ fn supervisor(inner: Arc<Inner>) {
             reconcile(&inner, slot, &mut streams[i], targets.for_slot(slot));
         }
         inner.graph.collect_garbage();
+        watch_glitches(&inner, &mut watch, &streams);
         if Instant::now() >= next_drift_log {
             next_drift_log = Instant::now() + DRIFT_LOG_EVERY;
             log_drift(&inner);
         }
         let mut woken = inner.wake.lock().unwrap_or_else(|e| e.into_inner());
         if !*woken {
-            woken = inner.wake_cv.wait_timeout(woken, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
+            woken = inner.wake_cv.wait_timeout(woken, TICK).unwrap_or_else(|e| e.into_inner()).0;
         }
         *woken = false;
     }
@@ -241,9 +318,9 @@ fn log_drift(inner: &Inner) {
             .graph
             .drift_report(bus)
             .into_iter()
-            .map(|(i, ppm, u, d, fill, settled)| {
+            .map(|(i, ppm, u, d, fill, settled, target)| {
                 let lock = if settled { "locked" } else { "acquiring" };
-                format!("{}:{:+.0} ppm/u{u}/d{d}/fill {fill:.1} ms/{lock}", ChannelId::EQ[i].name(), ppm)
+                format!("{}:{:+.0} ppm/u{u}/d{d}/fill {fill:.1} of {target:.0} ms/{lock}", ChannelId::EQ[i].name(), ppm)
             })
             .collect();
         if !parts.is_empty() {
@@ -290,6 +367,8 @@ impl AudioEngine for WasapiEngine {
                 };
                 let (underruns, dropped, correction) = bus_for(slot).map(|b| self.inner.graph.reader_stats(b)).unwrap_or((0, 0, 1.0));
                 let lock = bus_for(slot).and_then(|b| self.inner.graph.reader_lock(b));
+                let target_ms = bus_for(slot).and_then(|b| self.inner.graph.reader_target(b));
+                let device_glitches = Some(r.live.as_ref().map_or(0, |l| l.glitches()));
                 SlotStatus {
                     slot,
                     device_id: r.device_id.clone(),
@@ -302,6 +381,8 @@ impl AudioEngine for WasapiEngine {
                     correction,
                     fill_ms: lock.map(|l| l.0),
                     drift_settled: lock.map(|l| l.1),
+                    target_ms,
+                    device_glitches,
                 }
             })
             .collect()
@@ -321,6 +402,10 @@ impl AudioEngine for WasapiEngine {
 
     fn set_chain(&self, channel: ChannelId, chain: &Chain) {
         self.inner.graph.set_chain(channel, chain);
+    }
+
+    fn recent_glitches(&self) -> Vec<GlitchEvent> {
+        self.inner.glitches.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
     }
 
     fn poke(&self) {

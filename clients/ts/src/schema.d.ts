@@ -654,6 +654,19 @@ export interface components {
             /** @description The cable behind the channel. */
             virtualDevice: components["schemas"]["VirtualDevice"];
         };
+        /** @description Per channel: true when the signal reached full scale before the fader in the period (the input, or the output of the channel's processing, at -0.01 dBFS or above; a safety limiter holds peaks there). */
+        ChannelClip: {
+            /** @description Game. */
+            game: boolean;
+            /** @description Chat. */
+            chat: boolean;
+            /** @description Media. */
+            media: boolean;
+            /** @description Aux. */
+            aux: boolean;
+            /** @description Mic (raw input). */
+            mic: boolean;
+        };
         /**
          * @description EQ of one channel. On game, chat, media and aux it is applied before the monitoring/streaming split, so both mixes hear
          *                 it. On the mic it is the eq stage of the mic processing chain (after the gate, before the compressor).
@@ -680,6 +693,19 @@ export interface components {
          * @enum {string}
          */
         ChannelKind: "playback" | "microphone";
+        /** @description Post-fader send levels per channel. */
+        ChannelSends: {
+            /** @description Game. */
+            game: components["schemas"]["SendLevels"];
+            /** @description Chat. */
+            chat: components["schemas"]["SendLevels"];
+            /** @description Media. */
+            media: components["schemas"]["SendLevels"];
+            /** @description Aux. */
+            aux: components["schemas"]["SendLevels"];
+            /** @description Mic (after processing). */
+            mic: components["schemas"]["SendLevels"];
+        };
         /** @description Partial channel update (PATCH). Omitted properties are unchanged; all changes apply atomically. */
         ChannelUpdate: {
             /** @description New display name; "" resets it to the default name. Max limits.nameMaxLength characters after trimming. */
@@ -907,6 +933,8 @@ export interface components {
             problems: string[];
             /** @description All engine streams. */
             streams: components["schemas"]["EngineStream"][];
+            /** @description The most recent glitches (at most 32), oldest first; null when the engine does not log them. */
+            recentGlitches: components["schemas"]["GlitchEvent"][] | null;
         };
         /** @description Engine/stream status changed. Replace engine. */
         EngineStatusEvent: {
@@ -965,6 +993,16 @@ export interface components {
             fillMs: number | null;
             /** @description Whether the drift controllers of every source a render stream plays have locked; null for capture streams, when nothing plays, or when the engine does not track it. */
             driftSettled: boolean | null;
+            /**
+             * Format: double
+             * @description Largest current target fill in ms among the sources a render stream plays (adaptive: it grows after an underrun and shrinks after a clean stretch), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.
+             */
+            targetMs: number | null;
+            /**
+             * Format: int64
+             * @description Glitches Windows reported at the device since the stream opened: capture packets marked as a data discontinuity (audio lost before the mixer got it), or render wake-ups that found the device buffer empty; null when the engine does not count them.
+             */
+            deviceGlitches: number | null;
         };
         /** @description One parametric EQ band. */
         EqBand: {
@@ -1227,6 +1265,30 @@ export interface components {
             /** @description New mute state. Omit to keep. */
             muted?: boolean | null;
         };
+        /** @description One entry of the recent-glitch log. */
+        GlitchEvent: {
+            /**
+             * Format: date-time
+             * @description When it was seen (UTC, ISO 8601, about 250 ms resolution).
+             */
+            at: string;
+            /** @description The engine stream id (captureMedia, outputMonitor, ...). */
+            stream: string;
+            /** @description What went wrong. */
+            kind: components["schemas"]["GlitchKind"];
+            /** @description The source channel, for underruns and drops; else null. */
+            channel: components["schemas"]["ChannelId"] | null;
+            /**
+             * Format: int64
+             * @description How many of them in that moment.
+             */
+            count: number;
+        };
+        /**
+         * @description What went wrong in a glitch.
+         * @enum {string}
+         */
+        GlitchKind: "underrun" | "drop" | "captureDiscontinuity" | "deviceStarved";
         /** @description Liveness/health summary. */
         Health: {
             /** @description Overall health. */
@@ -1407,6 +1469,10 @@ export interface components {
             streaming: number;
             /** @description Mic processing chain meters (levels, gate state, gain reduction). */
             micProcessing: components["schemas"]["MicMeters"];
+            /** @description Post-fader send levels per channel (what a channel strip's meter shows); null when the engine does not measure them. */
+            sends: components["schemas"]["ChannelSends"] | null;
+            /** @description Pre-fader clip indication per channel; null when the engine does not measure it. */
+            clip: components["schemas"]["ChannelClip"] | null;
             /** @description Effect chains: per channel id (game..mic), per stage id, the stage meters. Every stage of every chain is listed. Only with capabilities.effectChains. */
             stages?: {
                 [key: string]: {
@@ -1955,6 +2021,19 @@ export interface components {
         RouteUpdate: {
             /** @description A routable channel id (limits.routableChannelIds). */
             channel: components["schemas"]["ChannelId"];
+        };
+        /** @description A channel's post-fader send levels, 0..1 on the meter scale. */
+        SendLevels: {
+            /**
+             * Format: double
+             * @description Into the monitoring mix: after the channel's processing (its effect chain, or EQ and safety limiter) and its monitoring fader (ChatMix included), before the master fader.
+             */
+            monitoring: number;
+            /**
+             * Format: double
+             * @description Into the streaming mix, likewise.
+             */
+            streaming: number;
         };
         /** @description Any message sent on the /api/v1/events WebSocket. */
         ServerEvent: components["schemas"]["SnapshotEvent"] | components["schemas"]["ChannelUpdatedEvent"] | components["schemas"]["MasterUpdatedEvent"] | components["schemas"]["ChatMixUpdatedEvent"] | components["schemas"]["DevicesChangedEvent"] | components["schemas"]["SessionsChangedEvent"] | components["schemas"]["EngineStatusEvent"] | components["schemas"]["MicProcessingUpdatedEvent"] | components["schemas"]["DevicesRenamedEvent"] | components["schemas"]["MetersEvent"] | components["schemas"]["EqUpdatedEvent"] | components["schemas"]["PresetsChangedEvent"] | components["schemas"]["ChainUpdatedEvent"];

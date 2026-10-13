@@ -38,7 +38,7 @@
       "channel": null,
       "eq": {
         "enabled": true,
-        "preamp": -2,
+        "preamp": -4,
         "bassBoost": 6,
         "trebleBoost": 0,
         "voiceClarity": 0,

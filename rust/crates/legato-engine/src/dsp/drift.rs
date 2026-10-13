@@ -25,6 +25,10 @@
 //! - The monitor target is [`MONITOR_TARGET_MS`] (25 ms); `--buffer-ms` overrides every output ([`set_buffer_override_ms`]).
 //! - The integral term is the drift estimate; it survives a re-prime after an idle source (the clocks did not change) and
 //!   is cleared only by [`DriftReader::reset`] (a stream restart, possibly on another device).
+//! - **Glitches** (BEHAVIOUR.md 4.2): each underrun raises this reader's target by [`ADAPT_GROW_MS`] (up to
+//!   [`ADAPT_MAX_MS`]) and every [`ADAPT_CLEAN_S`] of clean playback lowers it by [`ADAPT_SHRINK_MS`]. An underrun fades out
+//!   over [`FADE_MS`] by playing the last output mirrored in time, the restart fades in, and a drop crossfades from the old
+//!   position to the new one, so no glitch is a hard step. Interpolation is 4-point cubic Hermite.
 
 use super::cells::AtomicF64;
 use super::ring::{clock_us, Consumer};
@@ -47,6 +51,18 @@ const SETTLED_FILL: f64 = 0.25;
 const EXTRAPOLATE_PACKETS: f64 = 1.5;
 /// Interpolation work buffer (frames). Large enough for 512 output frames at a 24x rate ratio (192 kHz into 8 kHz).
 const WORK_FRAMES: usize = 12_800;
+/// Length of every splice fade (underrun fade-out, restart fade-in, drop crossfade), BEHAVIOUR.md 4.2.
+pub const FADE_MS: f64 = 3.0;
+/// Fade buffers hold FADE_MS at up to 192 kHz.
+const FADE_MAX_FRAMES: usize = 576;
+/// Adaptive target (BEHAVIOUR.md 4.2): each underrun raises the reader's target by this much, up to ADAPT_MAX_MS ...
+pub const ADAPT_GROW_MS: f64 = 5.0;
+pub const ADAPT_MAX_MS: f64 = 60.0;
+/// ... and every ADAPT_CLEAN_S seconds of playback without one lower it by ADAPT_SHRINK_MS, back to the base target.
+pub const ADAPT_CLEAN_S: f64 = 120.0;
+pub const ADAPT_SHRINK_MS: f64 = 1.0;
+/// The drop threshold stays at least this far above the (adaptive) target.
+const MAX_ABOVE_TARGET_MS: f64 = 50.0;
 
 /// Controller constants (see the module docs); [`DriftTuning::DEFAULT`] is what the engine uses, the offline clock
 /// simulation (`tests/drift_sim.rs`) searches around it.
@@ -127,6 +143,7 @@ pub struct ReaderStats {
     starved: AtomicBool,
     fill_ms: AtomicF64,
     settled: AtomicBool,
+    target_ms: AtomicF64,
 }
 
 impl Default for ReaderStats {
@@ -138,6 +155,7 @@ impl Default for ReaderStats {
             starved: AtomicBool::new(true),
             fill_ms: AtomicF64::new(0.0),
             settled: AtomicBool::new(false),
+            target_ms: AtomicF64::new(0.0),
         }
     }
 }
@@ -171,6 +189,11 @@ impl ReaderStats {
     pub fn settled(&self) -> bool {
         self.settled.load(Ordering::Relaxed)
     }
+
+    /// The current (adaptive) target fill in ms: the latency this source adds on its output.
+    pub fn target_ms(&self) -> f64 {
+        self.target_ms.load()
+    }
 }
 
 pub struct DriftReader {
@@ -195,10 +218,29 @@ pub struct DriftReader {
     settled: bool,
     starved: bool,
     correction: f64,
+    /// The configured target; the adaptive target `target_ms` never goes below it.
+    base_target_ms: f64,
     target_ms: f64,
+    /// Seconds of playback since the last underrun or the last step down of the target.
+    clean_s: f64,
     max_ms: f64,
     tuning: DriftTuning,
     stats: Arc<ReaderStats>,
+    /// The frame before `work[0]` (cubic interpolation looks one frame back); `None` right after a splice.
+    prev: Option<[f32; 2]>,
+    /// The last FADE_MAX_FRAMES output frames (oldest first), for the underrun concealment.
+    hist: Box<[f32]>,
+    /// Underrun concealment: frames of the mirrored fade-out already played (`fade` = done).
+    conceal_at: usize,
+    /// Fade-in frames left (of `fade_in_len`) after a restart that followed an underrun.
+    fade_in_left: usize,
+    fade_in_len: usize,
+    /// Drop crossfade: the old stream's continuation (`xfade_len` frames) and how much of it has been mixed in.
+    xfade: Box<[f32]>,
+    xfade_len: usize,
+    xfade_at: usize,
+    /// The reader ran dry while playing; the restart fades in.
+    underran: bool,
 }
 
 impl DriftReader {
@@ -222,10 +264,25 @@ impl DriftReader {
             settled: false,
             starved: true,
             correction: 1.0,
+            base_target_ms: target_ms,
             target_ms,
+            clean_s: 0.0,
             max_ms,
             tuning: DriftTuning::DEFAULT,
-            stats: Arc::new(ReaderStats::default()),
+            stats: {
+                let s = ReaderStats::default();
+                s.target_ms.store(target_ms);
+                Arc::new(s)
+            },
+            prev: None,
+            hist: vec![0.0; FADE_MAX_FRAMES * CHANNELS].into_boxed_slice(),
+            conceal_at: usize::MAX,
+            fade_in_left: 0,
+            fade_in_len: 0,
+            xfade: vec![0.0; FADE_MAX_FRAMES * CHANNELS].into_boxed_slice(),
+            xfade_len: 0,
+            xfade_at: 0,
+            underran: false,
         }
     }
 
@@ -270,8 +327,17 @@ impl DriftReader {
         self.settled = false;
         self.correction = 1.0;
         self.starved = true;
+        self.target_ms = self.base_target_ms;
+        self.clean_s = 0.0;
+        self.prev = None;
+        self.hist.fill(0.0);
+        self.conceal_at = usize::MAX;
+        self.fade_in_left = 0;
+        self.xfade_len = 0;
+        self.underran = false;
         self.ring.clear();
         self.stats.correction.store(1.0);
+        self.stats.target_ms.store(self.target_ms);
         self.stats.starved.store(true, Ordering::Relaxed);
         self.stats.settled.store(false, Ordering::Relaxed);
         self.stats.fill_ms.store(0.0);
@@ -303,6 +369,7 @@ impl DriftReader {
         self.stats.correction.store(self.correction);
         self.stats.starved.store(self.starved, Ordering::Relaxed);
         self.stats.settled.store(self.settled, Ordering::Relaxed);
+        self.stats.target_ms.store(self.target_ms);
         let rate = f64::from(self.in_rate(out_rate));
         let target = rate * self.target_ms / 1000.0;
         self.stats.fill_ms.store((target + self.fill_err.unwrap_or(0.0)) / rate * 1000.0);
@@ -322,9 +389,11 @@ impl DriftReader {
         }
         let out_rate = out_rate.max(1);
         let in_rate = self.in_rate(out_rate);
+        let fade = ((f64::from(out_rate) * FADE_MS / 1000.0) as usize).clamp(1, FADE_MAX_FRAMES);
         let mut available = self.ring.available();
         let target_frames = ((f64::from(in_rate) * self.target_ms / 1000.0) as usize).max(1);
-        let max_frames = (f64::from(in_rate) * self.max_ms / 1000.0) as usize;
+        let max_ms = self.max_ms.max(self.target_ms + MAX_ABOVE_TARGET_MS);
+        let max_frames = (f64::from(in_rate) * max_ms / 1000.0) as usize;
         let nominal = f64::from(in_rate) / f64::from(out_rate);
         let read_frames = frames as f64 * nominal;
 
@@ -345,19 +414,35 @@ impl DriftReader {
         let keep = start_fill.saturating_sub(ahead as usize).max(read_frames.ceil() as usize + 1);
 
         if self.starved {
-            // Wait for a cushion before (re)starting, so a dry source does not underrun every buffer.
+            // Wait for a cushion before (re)starting, so a dry source does not underrun every buffer. Meanwhile the
+            // concealment of the last underrun finishes its fade-out.
             if available < start_fill {
-                dest.fill(0.0);
+                self.conceal(dest, fade);
                 return;
             }
             self.starved = false;
             self.acquire();
             // Start exactly at the target latency; audio queued while idle is not counted as a drop.
             available -= self.ring.trim_to(keep);
+            self.work_frames = 0;
+            self.frac = 0.0;
+            self.prev = None;
+            self.conceal_at = usize::MAX;
+            // After an underrun the restart fades in (the concealment faded out); a first start from idle does not.
+            self.fade_in_len = fade;
+            self.fade_in_left = if self.underran { fade } else { 0 };
+            self.underran = false;
         } else if available > max_frames {
+            // Crossfade across the discard: keep the old stream's next few ms, jump, and fade the new position in.
+            let ratio = nominal * self.correction;
+            self.xfade_len = if self.render_ahead(fade, ratio) { fade } else { 0 };
+            self.xfade_at = 0;
             let dropped = self.ring.trim_to(keep);
             self.stats.dropped.fetch_add(dropped as i64, Ordering::Relaxed);
             available = self.ring.available();
+            self.work_frames = 0;
+            self.frac = 0.0;
+            self.prev = None;
             self.acquire();
         }
 
@@ -405,30 +490,39 @@ impl DriftReader {
         self.settled = self.since_acquire >= SETTLED_AFTER && filtered.abs() < SETTLED_FILL * target_frames as f64;
         let ratio = nominal * self.correction;
 
-        // `work` must hold every frame an interpolation point touches.
+        // `work` must hold every frame an interpolation point touches (the cubic reads idx - 1 ..= idx + 2).
         let last_pos = self.frac + (frames - 1) as f64 * ratio;
-        let need = (last_pos.floor() as usize + 2).min(WORK_FRAMES);
+        let need = (last_pos.floor() as usize + 3).min(WORK_FRAMES);
         if self.work_frames < need {
             let got = self.ring.read(&mut self.work[self.work_frames * CHANNELS..need * CHANNELS]);
             self.work_frames += got;
         }
 
         if self.work_frames < need {
+            // Ran dry while playing: play what is there, then conceal (a mirrored fade-out, no step to silence), and wait
+            // for a new cushion at a deeper target.
             self.stats.underruns.fetch_add(1, Ordering::Relaxed);
             let mut usable = 0;
             for i in 0..frames {
                 let p = self.frac + i as f64 * ratio;
                 let idx = p as usize;
-                if idx + 1 >= self.work_frames {
+                if idx + 2 >= self.work_frames {
                     break;
                 }
                 self.interp(dest, i, idx, p - idx as f64);
                 usable += 1;
             }
-            dest[usable * CHANNELS..].fill(0.0);
+            self.splice_fades(&mut dest[..usable * CHANNELS]);
+            self.remember(usable * CHANNELS, dest);
+            self.conceal_at = 0;
+            self.conceal(&mut dest[usable * CHANNELS..], fade);
             self.work_frames = 0;
             self.frac = 0.0;
+            self.prev = None;
             self.starved = true;
+            self.underran = true;
+            self.target_ms = (self.target_ms + ADAPT_GROW_MS).min(ADAPT_MAX_MS.max(self.base_target_ms));
+            self.clean_s = 0.0;
             return;
         }
 
@@ -437,15 +531,102 @@ impl DriftReader {
             let idx = p as usize;
             self.interp(dest, i, idx, p - idx as f64);
         }
+        self.splice_fades(dest);
+        self.remember(dest.len(), dest);
 
         let end = self.frac + frames as f64 * ratio;
         let consumed = end.floor() as usize;
         self.frac = end - consumed as f64;
+        if consumed > 0 {
+            let c = (consumed - 1).min(self.work_frames.saturating_sub(1)) * CHANNELS;
+            self.prev = Some([self.work[c], self.work[c + 1]]);
+        }
         let keep = self.work_frames.saturating_sub(consumed);
         if keep > 0 && consumed > 0 {
             self.work.copy_within(consumed * CHANNELS..self.work_frames * CHANNELS, 0);
         }
         self.work_frames = keep;
+
+        // A long clean stretch earns back a millisecond of latency.
+        self.clean_s += dt;
+        if self.clean_s >= ADAPT_CLEAN_S {
+            self.clean_s = 0.0;
+            self.target_ms = (self.target_ms - ADAPT_SHRINK_MS).max(self.base_target_ms);
+        }
+    }
+
+    /// Interpolates `n` frames ahead of the current position into `xfade` without consuming them (the drop crossfade
+    /// throws the position away right after). False when the ring cannot supply them.
+    fn render_ahead(&mut self, n: usize, ratio: f64) -> bool {
+        let need = ((self.frac + (n - 1) as f64 * ratio).floor() as usize + 3).min(WORK_FRAMES);
+        if self.work_frames < need {
+            let got = self.ring.read(&mut self.work[self.work_frames * CHANNELS..need * CHANNELS]);
+            self.work_frames += got;
+        }
+        if self.work_frames < need {
+            return false;
+        }
+        let mut tail = std::mem::take(&mut self.xfade);
+        for i in 0..n {
+            let p = self.frac + i as f64 * ratio;
+            let idx = p as usize;
+            self.interp(&mut tail, i, idx, p - idx as f64);
+        }
+        self.xfade = tail;
+        true
+    }
+
+    /// Applies the pending restart fade-in and drop crossfade to freshly interpolated output.
+    fn splice_fades(&mut self, out: &mut [f32]) {
+        let frames = out.len() / CHANNELS;
+        let total = self.fade_in_len.max(1);
+        let mut i = 0;
+        while i < frames && self.fade_in_left > 0 {
+            // Linear ramp: the first frame after the restart gets the smallest gain.
+            let g = (total - self.fade_in_left + 1) as f32 / (total + 1) as f32;
+            out[i * CHANNELS] *= g;
+            out[i * CHANNELS + 1] *= g;
+            self.fade_in_left -= 1;
+            i += 1;
+        }
+        let mut i = 0;
+        while i < frames && self.xfade_at < self.xfade_len {
+            let g = (self.xfade_at + 1) as f32 / (self.xfade_len + 1) as f32;
+            for c in 0..CHANNELS {
+                let old = self.xfade[self.xfade_at * CHANNELS + c];
+                out[i * CHANNELS + c] = old + (out[i * CHANNELS + c] - old) * g;
+            }
+            self.xfade_at += 1;
+            i += 1;
+        }
+    }
+
+    /// Keeps the last FADE_MAX_FRAMES output frames (`out[..len]`) for the concealment.
+    fn remember(&mut self, len: usize, out: &[f32]) {
+        let n = len.min(self.hist.len());
+        let h = self.hist.len();
+        self.hist.copy_within(n.., 0);
+        self.hist[h - n..].copy_from_slice(&out[len - n..len]);
+    }
+
+    /// Underrun concealment: plays the last output backwards (a mirror image, so the waveform continues without a step)
+    /// under a linear fade to silence over `fade` frames, then silence.
+    fn conceal(&mut self, dest: &mut [f32], fade: usize) {
+        let frames = dest.len() / CHANNELS;
+        let h = self.hist.len() / CHANNELS;
+        for i in 0..frames {
+            let k = self.conceal_at;
+            if k >= fade || k >= h {
+                dest[i * CHANNELS..].fill(0.0);
+                self.conceal_at = usize::MAX;
+                return;
+            }
+            let src = (h - 1 - k) * CHANNELS;
+            let g = 1.0 - (k + 1) as f32 / (fade + 1) as f32;
+            dest[i * CHANNELS] = self.hist[src] * g;
+            dest[i * CHANNELS + 1] = self.hist[src + 1] * g;
+            self.conceal_at += 1;
+        }
     }
 
     /// (Re)enters acquisition after priming or a drop. The drift estimate (the integral) is kept: the clocks did not change.
@@ -456,13 +637,22 @@ impl DriftReader {
         self.recent_at = 0;
     }
 
+    /// 4-point cubic Hermite (Catmull-Rom) between `work[idx]` and `work[idx + 1]` at `t`. Exact at t = 0, so a reader at
+    /// exactly the nominal rate passes samples through unchanged, and exact for straight lines.
     #[inline]
     fn interp(&self, dest: &mut [f32], i: usize, idx: usize, t: f64) {
-        let a = idx * CHANNELS;
-        let b = a + CHANNELS;
-        let tf = t as f32;
         let w = &self.work;
-        dest[i * CHANNELS] = w[a] + (w[b] - w[a]) * tf;
-        dest[i * CHANNELS + 1] = w[a + 1] + (w[b + 1] - w[a + 1]) * tf;
+        let b = idx * CHANNELS;
+        let tf = t as f32;
+        for c in 0..CHANNELS {
+            let p1 = w[b + c];
+            let p2 = w[b + CHANNELS + c];
+            let p0 = if idx > 0 { w[b - CHANNELS + c] } else { self.prev.map_or(p1, |p| p[c]) };
+            let p3 = if idx + 2 < self.work_frames { w[b + 2 * CHANNELS + c] } else { p2 };
+            let c1 = 0.5 * (p2 - p0);
+            let c2 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+            let c3 = 0.5 * (p3 - p0) + 1.5 * (p1 - p2);
+            dest[i * CHANNELS + c] = ((c3 * tf + c2) * tf + c1) * tf + p1;
+        }
     }
 }

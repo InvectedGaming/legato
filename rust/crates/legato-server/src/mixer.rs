@@ -12,7 +12,7 @@ use legato_core::model::{Category, ChannelId};
 use legato_core::num as n;
 use legato_core::presets::{self, Preset, PresetStore, Source};
 use legato_core::settings::{self, Fader, Settings};
-use legato_platform::{EngineTargets, GainTable, HelperError, HelperInfo, Platform, Slot, SlotStatus, StreamState};
+use legato_platform::{EngineTargets, GainTable, GlitchEvent, HelperError, HelperInfo, Platform, Slot, SlotStatus, StreamState};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -730,6 +730,15 @@ impl Mixer {
             "driftPpm": if render && st.sample_rate > 0 { Some(n::correction_to_ppm(st.correction)) } else { None },
             "fillMs": if render && st.sample_rate > 0 { st.fill_ms.map(|f| n::round(f, 1)) } else { None },
             "driftSettled": if render && st.sample_rate > 0 { st.drift_settled } else { None },
+            "targetMs": if render && st.sample_rate > 0 { st.target_ms.map(|t| n::round(t, 1)) } else { None },
+            "deviceGlitches": st.device_glitches,
+        })
+    }
+
+    fn glitch_json(g: &GlitchEvent) -> Value {
+        json!({
+            "at": iso_utc(g.at_unix_ms), "stream": camel(g.slot.name()), "kind": g.kind.wire(),
+            "channel": g.channel.map(|c| c.wire()), "count": g.count,
         })
     }
 
@@ -751,6 +760,7 @@ impl Mixer {
         json!({
             "backend": self.map.backend, "status": health, "problems": problems,
             "streams": status.iter().map(Self::stream_json).collect::<Vec<_>>(),
+            "recentGlitches": self.platform.engine.recent_glitches().iter().map(Self::glitch_json).collect::<Vec<_>>(),
         })
     }
 
@@ -1070,6 +1080,14 @@ impl Mixer {
             "game": n::meter_level(m.sources[0]), "chat": n::meter_level(m.sources[1]), "media": n::meter_level(m.sources[2]),
             "aux": n::meter_level(m.sources[3]), "mic": n::meter_level(m.sources[4]), "micOut": n::meter_level(m.mic_out),
             "monitoring": n::meter_level(m.monitor), "streaming": n::meter_level(m.stream),
+            "sends": m.sends.map(|s| {
+                let mut o = serde_json::Map::new();
+                for (i, id) in ["game", "chat", "media", "aux", "mic"].into_iter().enumerate() {
+                    o.insert(id.into(), json!({ "monitoring": n::meter_level(s[0][i]), "streaming": n::meter_level(s[1][i]) }));
+                }
+                Value::Object(o)
+            }),
+            "clip": m.clip.map(|c| json!({ "game": c[0], "chat": c[1], "media": c[2], "aux": c[3], "mic": c[4] })),
             "micProcessing": {
                 "active": mp.active, "input": n::meter_level(mp.input), "output": n::meter_level(mp.output), "gateOpen": mp.gate_open,
                 "gateReductionDb": db(mp.gate_reduction_db), "compressorReductionDb": db(mp.compressor_reduction_db),
@@ -1145,6 +1163,23 @@ fn check_category(p: &Preset, c: ChannelId) -> ApiResult<()> {
     } else {
         format!("'{}' is a channel preset; the mic takes mic presets only.", p.name)
     }))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ` for a Unix time in milliseconds (UTC; civil-from-days, H. Hinnant).
+fn iso_utc(unix_ms: u64) -> String {
+    let secs = unix_ms / 1000;
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", rem / 3600, (rem / 60) % 60, rem % 60, unix_ms % 1000)
 }
 
 #[cfg(test)]
@@ -1223,7 +1258,7 @@ mod platform_change_tests {
         let platform = Platform {
             endpoints: Box::new(FixtureEndpoints),
             sessions: Box::new(FixtureSessions),
-            engine: Box::new(FixtureEngine { silent: true }),
+            engine: Box::new(FixtureEngine { silent: true, ..Default::default() }),
             routing: Box::new(SimulatedRouting::default()),
             helper: Box::new(DisabledHelper::new("--no-rename-helper")),
         };
@@ -1246,5 +1281,15 @@ mod platform_change_tests {
         assert!(events_only.try_recv().is_err(), "?meters=false gets none");
         m.unsubscribe(id);
         assert!(!m.pump_meters(), "stops once the last meter subscriber leaves");
+    }
+}
+
+#[cfg(test)]
+mod iso_tests {
+    #[test]
+    fn iso_utc_formats_unix_milliseconds() {
+        assert_eq!(super::iso_utc(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(super::iso_utc(951_782_400_123), "2000-02-29T00:00:00.123Z");
+        assert_eq!(super::iso_utc(1_791_984_494_007), "2026-10-14T13:28:14.007Z");
     }
 }

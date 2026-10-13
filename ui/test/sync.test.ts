@@ -18,7 +18,7 @@ function state(version = 10): State {
     chatMix: { balance: 0, left: "game", right: "chat", leftLevel: 100, rightLevel: 100, gameLevel: 100, chatLevel: 100 },
     devices: { outputs: [], inputs: [], selectedOutputId: null, selectedInputId: null },
     sessions: [],
-    engine: { backend: "vac", status: "ok", problems: [], streams: [] },
+    engine: { backend: "vac", status: "ok", problems: [], streams: [], recentGlitches: [] },
     eq: [],
     presets: [],
     micProcessing: {} as State["micProcessing"],
