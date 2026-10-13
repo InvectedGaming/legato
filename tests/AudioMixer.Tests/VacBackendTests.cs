@@ -1,4 +1,4 @@
-using AudioMixer.Engine.Backends;
+﻿using AudioMixer.Engine.Backends;
 using AudioMixer.Engine.Devices;
 using AudioMixer.Engine.Model;
 
@@ -164,4 +164,27 @@ public class VacBackendTests
         var wrongSide = new EndpointInfo("{0.0.0.00000000}.{x}", "Game (Virtual Audio Cable)", "Game", "Virtual Audio Cable", $"{{2}}.{VacPath[..^4]}wave1_c_rt", EndpointFlow.Render, true);
         Assert.Null(VacBackend.LineNumber(wrongSide));
     }
-}
+
+    [Theory]
+    [InlineData("Line \u0663")]       // Arabic-Indic 3
+    [InlineData("Line \u0969")]       // Devanagari 3
+    [InlineData("Line \uFF13")]       // fullwidth 3
+    [InlineData("Line 99999999999")]  // overflow
+    public void Non_ascii_digits_are_not_a_line_number_and_never_throw(string desc)
+    {
+        var e = new EndpointInfo("{0.0.0.00000000}.{x}", desc + " (Virtual Audio Cable)", desc, "Virtual Audio Cable", null, EndpointFlow.Render, true);
+        Assert.Null(VacBackend.LineNumber(e));
+        var noDesc = e with { DeviceDescription = "", FriendlyName = desc + " (Virtual Audio Cable)" };
+        Assert.Null(VacBackend.LineNumber(noDesc));
+        Assert.Null(VacBackend.LineNumber(e with { DeviceDescription = null! }));
+        Assert.Equal(3, VacBackend.LineNumber(new EndpointInfo("{0.0.0.00000000}.{x}", "Line 3 (Virtual Audio Cable)", "Line 3", "Virtual Audio Cable", null, EndpointFlow.Render, true)));
+    }
+
+    [Fact]
+    public void Non_ascii_digit_description_falls_back_to_the_device_path()
+    {
+        var path = $"{{2}}.{VacPath[..^4]}wave2_r_rt";
+        var e = new EndpointInfo("{0.0.0.00000000}.{x}", "Line \u0663 (Virtual Audio Cable)", "Line \u0663", "Virtual Audio Cable", path, EndpointFlow.Render, true);
+        Assert.Equal(2, VacBackend.LineNumber(e));
+    }}
+

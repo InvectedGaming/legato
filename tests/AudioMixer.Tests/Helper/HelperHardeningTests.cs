@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -317,6 +317,11 @@ public class HelperHardeningTests
     [InlineData("Line O")]                 // letter O for 0
     [InlineData("Line l")]                 // letter l for 1
     [InlineData("LINE3")]
+    [InlineData("Line \u0663")]            // Arabic-Indic 3
+    [InlineData("Line \u0969")]            // Devanagari 3
+    [InlineData("Mic \u0661\u0662")]       // Arabic-Indic 12
+    [InlineData("S/PDIF \u09E7")]          // Bengali 1
+    [InlineData("Line \uFF11\uFF12")]      // fullwidth 12
     public void Driver_label_lookalikes_are_reserved(string name)
     {
         Assert.True(NameRules.IsDriverLabel(name), NameRules.Skeleton(name));
@@ -327,7 +332,6 @@ public class HelperHardeningTests
     [InlineData("Game")]
     [InlineData("Linear 3")]
     [InlineData("Mic Check")]
-    [InlineData("Line \u0663")] // Arabic-Indic 3 is not an ASCII digit and does not look like one
     public void Ordinary_names_are_not_reserved(string name) => Assert.False(NameRules.IsDriverLabel(name));
 
     [Fact]
@@ -544,3 +548,4 @@ public class HelperHardeningTests
         }
     }
 }
+
