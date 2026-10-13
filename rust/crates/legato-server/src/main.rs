@@ -91,6 +91,21 @@ fn check_single_instance(port: u16) -> Startup {
     }
 }
 
+/// The WASAPI engine, logging through the server log.
+#[cfg(windows)]
+fn real_engine() -> Box<dyn legato_platform::AudioEngine> {
+    use legato_engine::LogLevel;
+    Box::new(legato_engine::WasapiEngine::new(std::sync::Arc::new(|level, msg: &str| match level {
+        LogLevel::Info => log::info(msg),
+        LogLevel::Warn => log::warn(msg),
+    })))
+}
+
+#[cfg(not(windows))]
+fn real_engine() -> Box<dyn legato_platform::AudioEngine> {
+    Box::new(NullEngine)
+}
+
 fn open_browser(url: &str) {
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/c", "start", "", url]);
@@ -122,7 +137,6 @@ fn build_platform(opts: &options::Options) -> Platform {
         Some(why) => Box::new(DisabledHelper::new(why)),
         None => real_helper(),
     };
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut platform = Platform {
         endpoints: Box::new(NoDevices),
         sessions: Box::new(NoDevices),
@@ -130,6 +144,9 @@ fn build_platform(opts: &options::Options) -> Platform {
         routing: Box::new(SimulatedRouting::default()),
         helper,
     };
+    if opts.audio {
+        platform.engine = real_engine(); // the WASAPI engine (stage 2b-B); --no-audio keeps the null engine
+    }
     #[cfg(windows)]
     match legato_win::WinAudio::start() {
         Ok(audio) => {
@@ -202,9 +219,7 @@ fn main() -> ExitCode {
     let preset_store = PresetStore::load(presets::path_for(&settings_path));
 
     let fixture = opts.fixture_devices;
-    if !fixture && opts.audio {
-        log::warn("This build has no Windows audio engine yet (stage 2b): no streams are opened.");
-    }
+    let real_audio = !fixture && opts.audio;
     let helper_reason = opts.rename_helper_disabled_reason();
     let platform = build_platform(&opts);
     let routing_simulated = platform.routing.simulated();
@@ -241,7 +256,13 @@ fn main() -> ExitCode {
         };
         log::info(&format!(
             "UI at {url}, API at {url}api/v1{}",
-            if fixture { " (fixture devices)" } else { " (no-audio mode: no streams are opened)" }
+            if fixture {
+                " (fixture devices)"
+            } else if real_audio {
+                " (WASAPI engine)"
+            } else {
+                " (no-audio mode: no streams are opened)"
+            }
         ));
         if routing_simulated {
             let why = if app.opts.fake_routing {

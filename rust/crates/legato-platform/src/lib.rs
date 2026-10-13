@@ -2,7 +2,8 @@
 //! run against the fixture (`--fixture-devices`) without a device, and the Windows implementations slot in (endpoints,
 //! sessions, IAudioPolicyConfig routing and the rename helper pipe are in the `legato-win` crate).
 //!
-//! Besides `legato-win`, this is the only crate allowed to use `unsafe` (the Win32 named mutex in [`single_instance`]).
+//! Besides `legato-win` and `legato-engine` (WASAPI streams), this is the only crate allowed to use `unsafe` (the Win32 named
+//! mutex in [`single_instance`]).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -203,6 +204,36 @@ pub struct GainTable {
     pub mic_out: f32,
 }
 
+/// Which endpoint each engine stream should be open on (`None` = stream not wanted). Computed by the server from the VAC
+/// line map and the device selection (BEHAVIOUR.md 11).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EngineTargets {
+    /// Game, Chat, Media, Aux (VAC Lines 1-4 capture) and Mic (the selected real mic).
+    pub captures: [Option<String>; 5],
+    /// The real monitoring output (headphones).
+    pub monitor: Option<String>,
+    /// VAC Line 6 render (the streaming mix).
+    pub stream: Option<String>,
+    /// VAC Line 5 render (the processed mic).
+    pub mic_out: Option<String>,
+}
+
+impl EngineTargets {
+    /// The endpoint wanted for a slot.
+    pub fn for_slot(&self, slot: Slot) -> Option<&str> {
+        match slot {
+            Slot::CaptureGame => self.captures[0].as_deref(),
+            Slot::CaptureChat => self.captures[1].as_deref(),
+            Slot::CaptureMedia => self.captures[2].as_deref(),
+            Slot::CaptureAux => self.captures[3].as_deref(),
+            Slot::CaptureMic => self.captures[4].as_deref(),
+            Slot::OutputMonitor => self.monitor.as_deref(),
+            Slot::OutputStream => self.stream.as_deref(),
+            Slot::OutputMic => self.mic_out.as_deref(),
+        }
+    }
+}
+
 /// The audio engine as the server sees it. Stage 2a has the fixture and the null engine; stage 2b adds WASAPI.
 pub trait AudioEngine: Send + Sync {
     fn start(&self) {}
@@ -217,6 +248,8 @@ pub trait AudioEngine: Send + Sync {
     fn set_mic_processing(&self, _processing: &MicProcessing, _mic_eq: &EqValues) {}
     /// Re-read the targets (devices changed or a new selection).
     fn poke(&self) {}
+    /// The endpoints the streams should run on; the engine (re)opens streams to match.
+    fn set_targets(&self, _targets: &EngineTargets) {}
 }
 
 /// Opens nothing; every stream stopped (`--no-audio`).
