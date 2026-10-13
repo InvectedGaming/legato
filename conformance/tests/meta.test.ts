@@ -60,12 +60,18 @@ describe("health and engine", () => {
     expect(h.backend).toBe(e.backend);
   });
 
-  test("[fixture] engine streams: captures have no drift, render streams report driftPpm", async () => {
+  test("[fixture] engine streams: captures have no drift, render streams report driftPpm, fillMs and driftSettled", async () => {
     const e = (await ctx.api.get("/api/v1/engine")).json;
     const mon = e.streams.find((s: any) => s.target === "monitoring");
     expect(mon.direction).toBe("render");
     expect(typeof mon.driftPpm).toBe("number");
-    for (const s of e.streams.filter((x: any) => x.direction === "capture")) expect(s.driftPpm).toBeNull();
+    expect(mon.fillMs).toBe(20);
+    expect(mon.driftSettled).toBe(true);
+    for (const s of e.streams.filter((x: any) => x.direction === "capture")) {
+      expect(s.driftPpm).toBeNull();
+      expect(s.fillMs).toBeNull();
+      expect(s.driftSettled).toBeNull();
+    }
   });
 });
 

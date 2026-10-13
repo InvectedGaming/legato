@@ -36,16 +36,14 @@ public sealed class MixerHost : BackgroundService
             Loop(TimeSpan.FromMilliseconds(1000.0 / MeterRateHz), PumpMeters, ct),
             Loop(TimeSpan.FromSeconds(1), () => _tracker.Publish(), ct));
 
-    private bool _lastSilent;
-
+    /// <summary>
+    /// One meter tick (BEHAVIOUR.md 3): while any client wants meters, a frame goes out, silence included (the UI decays
+    /// its bars and checks liveness on it).
+    /// </summary>
     private void PumpMeters()
     {
         if (!_tracker.HasMeterSubscribers) return;
-        var m = ApiMapper.Meters(_service.GetMeters());
-        var silent = m is { Game: 0, Chat: 0, Media: 0, Aux: 0, Mic: 0, MicOut: 0, Monitoring: 0, Streaming: 0 };
-        if (silent && _lastSilent) return; // one all-zero frame marks the drop to silence, then nothing until audio returns
-        _lastSilent = silent;
-        _tracker.BroadcastMeters(m);
+        _tracker.BroadcastMeters(ApiMapper.Meters(_service.GetMeters()));
     }
 
     private async Task Loop(TimeSpan period, Action tick, CancellationToken ct)

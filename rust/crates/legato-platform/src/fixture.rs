@@ -120,8 +120,12 @@ impl SessionSource for FixtureSessions {
     }
 }
 
-/// Every stream running at 48 kHz; Game pre-fader and the monitoring output at a steady linear peak of 0.5.
-pub struct FixtureEngine;
+/// Every stream running at 48 kHz; Game pre-fader and the monitoring output at a steady linear peak of 0.5, or every level
+/// 0 with `silent` (`--fixture-silent`).
+#[derive(Default)]
+pub struct FixtureEngine {
+    pub silent: bool,
+}
 
 impl AudioEngine for FixtureEngine {
     fn status(&self) -> Vec<SlotStatus> {
@@ -137,11 +141,14 @@ impl AudioEngine for FixtureEngine {
                 underruns: 0,
                 dropped_frames: 0,
                 correction: if slot.is_render() { 1.00002 } else { 1.0 },
+                fill_ms: slot.is_render().then_some(20.0),
+                drift_settled: slot.is_render().then_some(true),
             })
             .collect()
     }
 
     fn take_meters(&self) -> MeterSnapshot {
-        MeterSnapshot { sources: [0.5, 0.0, 0.0, 0.0, 0.0], monitor: 0.5, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE }
+        let level = if self.silent { 0.0 } else { 0.5 };
+        MeterSnapshot { sources: [level, 0.0, 0.0, 0.0, 0.0], monitor: level, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE }
     }
 }

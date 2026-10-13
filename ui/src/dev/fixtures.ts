@@ -118,6 +118,8 @@ function worst(s: State): State {
         underruns: i * 1287,
         droppedFrames: i * 48211,
         driftPpm: x.direction === "render" ? 4870 - i * 10 : null,
+        fillMs: x.direction === "render" ? 19.4 : null,
+        driftSettled: x.direction === "render" ? i % 2 === 0 : null,
         sampleRate: 44100,
       })),
     },

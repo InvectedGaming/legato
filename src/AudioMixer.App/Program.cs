@@ -56,7 +56,7 @@ builder.Services.AddSingleton(sp =>
         // Simulated routing (--fake-routing, implied by --no-audio) never touches the real, persistent Windows per-app setting.
         o.CreateRoutingStore(),
         logger,
-        fixture ? (_, _) => new AudioMixer.App.Fixtures.FixtureEngine() : o.Audio ? null : (_, _) => new NullAudioEngine())
+        fixture ? (_, _) => new AudioMixer.App.Fixtures.FixtureEngine(o.FixtureSilent) : o.Audio ? null : (_, _) => new NullAudioEngine())
     {
         // --sonar-db (dev/test only) points the Sonar import at another database file, e.g. the conformance fixture.
         // In fixture mode without it, a path that does not exist (import answers 404), never the real Sonar database.

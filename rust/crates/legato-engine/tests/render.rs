@@ -11,6 +11,11 @@ use legato_platform::GainTable;
 
 const BLOCK: usize = 480;
 
+/// Virtual capture/render time of frame `frames` (the graph runs on this clock, not the wall clock).
+fn us(frames: usize) -> u64 {
+    (frames as u64) * 1_000_000 / u64::from(RATE)
+}
+
 /// Amplitude of the `freq` component of a mono signal (Goertzel over whole cycles).
 fn amplitude(x: &[f32], freq: f64) -> f64 {
     2.0 * power(x, RATE, freq).sqrt() / x.len() as f64
@@ -43,12 +48,13 @@ impl Rig {
     fn period(&mut self) -> [Vec<f32>; 3] {
         for i in 0..5 {
             let s = sine(self.freqs[i], self.amps[i], BLOCK, self.t);
-            self.graph.source(i).on_captured(&s, RATE);
+            self.graph.source(i).on_captured_at(&s, RATE, us(self.t));
         }
+        let now = us(self.t);
         self.t += BLOCK;
         Bus::ALL.map(|b| {
             let mut out = vec![0f32; BLOCK * 2];
-            self.graph.output(b).fill(&mut out, RATE);
+            self.graph.output(b).fill_at(&mut out, RATE, now);
             out
         })
     }
@@ -128,9 +134,11 @@ fn gain_changes_ramp_linearly_across_one_buffer_and_the_output_is_clipped() {
     graph.set_gains(&g);
     let dc = vec![0.5f32; BLOCK * 2];
     let mut out = vec![0f32; BLOCK * 2];
-    let period = |graph: &Graph, out: &mut Vec<f32>| {
-        graph.source(0).on_captured(&dc, RATE);
-        graph.output(Bus::Monitor).fill(out, RATE);
+    let mut k = 0;
+    let mut period = |graph: &Graph, out: &mut Vec<f32>| {
+        graph.source(0).on_captured_at(&dc, RATE, us(k * BLOCK));
+        graph.output(Bus::Monitor).fill_at(out, RATE, us(k * BLOCK));
+        k += 1;
     };
     for _ in 0..20 {
         period(&graph, &mut out);
@@ -148,11 +156,11 @@ fn gain_changes_ramp_linearly_across_one_buffer_and_the_output_is_clipped() {
     // Three sources at 0.5 sum to 1.5: hard-clipped to 1.
     g.monitor = [1.0, 1.0, 1.0, 0.0, 0.0];
     graph.set_gains(&g);
-    for _ in 0..30 {
+    for k in 100..130 {
         for i in 0..3 {
-            graph.source(i).on_captured(&dc, RATE);
+            graph.source(i).on_captured_at(&dc, RATE, us(k * BLOCK));
         }
-        graph.output(Bus::Monitor).fill(&mut out, RATE);
+        graph.output(Bus::Monitor).fill_at(&mut out, RATE, us(k * BLOCK));
     }
     assert!(out.iter().all(|&v| v == 1.0), "clipped");
 }
@@ -203,21 +211,28 @@ fn a_drifting_source_is_tracked_without_underruns_and_drift_stays_bounded() {
     graph.set_gains(&g);
     let mut out = vec![0f32; BLOCK * 2];
     let (mut acc, mut produced) = (0f64, 0usize);
-    for _ in 0..6000 {
+    let mut tail = Vec::new();
+    for k in 0..6000 {
         acc += BLOCK as f64 * 1.0004;
         let n = acc as usize - produced;
-        graph.source(0).on_captured(&sine(440.0, 0.3, n, produced), RATE);
+        graph.source(0).on_captured_at(&sine(440.0, 0.3, n, produced), RATE, us(k * BLOCK));
         produced += n;
-        graph.output(Bus::Monitor).fill(&mut out, RATE);
+        graph.output(Bus::Monitor).fill_at(&mut out, RATE, us(k * BLOCK));
+        if k >= 5900 {
+            tail.extend(left(&out));
+        }
     }
     let (u, d, c) = graph.reader_stats(Bus::Monitor);
     assert_eq!(u, 0);
     assert_eq!(d, 0);
     let ppm = legato_core::num::correction_to_ppm(c);
     assert!((250..=550).contains(&ppm), "driftPpm {ppm}");
-    // The tone is intact after resampling.
-    let f = dominant_frequency(&left(&out), RATE, 400.0, 480.0, 1.0);
-    assert!((f - 440.0 * 1.0).abs() < 2.0, "{f}");
+    // The tone is intact after resampling: the right pitch over the last second (440 Hz played 0.04 % fast) and no
+    // discontinuity (a 0.3 sine at 440 Hz moves at most 0.0173 per sample).
+    let f = dominant_frequency(&tail, RATE, 430.0, 450.0, 0.05);
+    assert!((f - 440.0 * 1.0004).abs() < 0.1, "{f}");
+    let jump = tail.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    assert!(jump < 0.018, "discontinuity {jump}");
 }
 
 #[test]
@@ -228,8 +243,8 @@ fn outputs_at_other_rates_resample_their_sources() {
     let mut out = vec![0f32; 441 * 2];
     let mut collected = Vec::new();
     for k in 0..300 {
-        graph.source(0).on_captured(&sine(1000.0, 0.3, BLOCK, k * BLOCK), RATE);
-        graph.output(Bus::Monitor).fill(&mut out, 44100);
+        graph.source(0).on_captured_at(&sine(1000.0, 0.3, BLOCK, k * BLOCK), RATE, us(k * BLOCK));
+        graph.output(Bus::Monitor).fill_at(&mut out, 44100, us(k * BLOCK));
         if k > 100 {
             collected.extend_from_slice(&left(&out));
         }

@@ -388,7 +388,7 @@ Errors:
 
 `GET /health` always returns HTTP 200 with a body, also when the status is `down`. A UI needs that body to show what is wrong, and a load balancer style check that wants a failing code can test `status` itself. It needs no token. Only an unreachable server gives a non-200 result.
 
-`EngineStream.driftPpm` is the clock-drift correction of a render stream, in parts per million.
+`EngineStream.driftPpm` is the clock-drift correction of a render stream, in parts per million. `fillMs` is the lowest smoothed buffer fill among the sources the stream plays (the target is 20 ms; a value near 0 means underruns are close) and `driftSettled` says whether every playing source's drift controller has locked (see BEHAVIOUR.md 4.1). All three are `null` for capture streams; `fillMs` and `driftSettled` are also `null` while no source plays or when the engine does not track them.
 
 ## Events (WebSocket)
 
@@ -418,7 +418,7 @@ Rules:
 1. The first frame is always `snapshot`. The snapshot and the events after it never have a gap between them.
 2. Each delta replaces one whole section. The server never sends a field-level patch. One change can cause several deltas. For example, moving ChatMix sends `channel.updated` for Game and/or Chat, then `chatmix.updated`, and each delta adds 1 to the version.
 3. If a delta's `version` is not your last version + 1, you missed something. Reconnect, which gives you a new snapshot, or call `GET /state`.
-4. Meter values are 0..1 on a dB scale from `limits.meterFloorDb` (-60 dBFS) to 0 dBFS. The server sends at most `limits.meterRateHz` (25) frames per second. It sends one all-zero frame when audio stops, then no frames until audio returns. Channel meters show the pre-fader input level (`mic` is the raw mic, before processing). `monitoring`, `streaming` and `micOut` show the post-fader output level. `micProcessing` holds the mic chain meters:
+4. Meter values are 0..1 on a dB scale from `limits.meterFloorDb` (-60 dBFS) to 0 dBFS. The server sends `limits.meterRateHz` (25) frames per second while you are subscribed, also during silence (all levels 0), so bars can decay to zero and a missing frame means the connection or the server is stuck. Channel meters show the pre-fader input level (`mic` is the raw mic, before processing). `monitoring`, `streaming` and `micOut` show the post-fader output level. `micProcessing` holds the mic chain meters:
    - `active`: the chain processed audio in this period.
    - `input`, `output`: levels after the input gain and at the end of the chain (0..1, same scale).
    - `gateOpen`: the gate state (true when the gate or the chain is off).

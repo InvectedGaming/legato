@@ -153,6 +153,10 @@ pub struct SlotStatus {
     pub dropped_frames: i64,
     /// Drift-correcting reader rate (1.0 = none).
     pub correction: f64,
+    /// Render streams: the lowest smoothed ring fill (ms) among the sources that are playing, `None` when none is.
+    pub fill_ms: Option<f64>,
+    /// Render streams: every playing source's drift controller has locked, `None` when none is playing.
+    pub drift_settled: Option<bool>,
 }
 
 /// Mic chain meters of one period (linear levels, reductions in dB).
@@ -269,6 +273,8 @@ impl AudioEngine for NullEngine {
                 underruns: 0,
                 dropped_frames: 0,
                 correction: 1.0,
+                fill_ms: None,
+                drift_settled: None,
             })
             .collect()
     }

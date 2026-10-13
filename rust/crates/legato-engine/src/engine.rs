@@ -241,7 +241,10 @@ fn log_drift(inner: &Inner) {
             .graph
             .drift_report(bus)
             .into_iter()
-            .map(|(i, ppm, u, d)| format!("{}:{:+.0} ppm/u{u}/d{d}", ChannelId::EQ[i].name(), ppm))
+            .map(|(i, ppm, u, d, fill, settled)| {
+                let lock = if settled { "locked" } else { "acquiring" };
+                format!("{}:{:+.0} ppm/u{u}/d{d}/fill {fill:.1} ms/{lock}", ChannelId::EQ[i].name(), ppm)
+            })
             .collect();
         if !parts.is_empty() {
             (inner.log)(LogLevel::Info, &format!("Drift {}: {}", slot.name(), parts.join(" ")));
@@ -286,6 +289,7 @@ impl AudioEngine for WasapiEngine {
                     None => (StreamState::Stopped, None, 0),
                 };
                 let (underruns, dropped, correction) = bus_for(slot).map(|b| self.inner.graph.reader_stats(b)).unwrap_or((0, 0, 1.0));
+                let lock = bus_for(slot).and_then(|b| self.inner.graph.reader_lock(b));
                 SlotStatus {
                     slot,
                     device_id: r.device_id.clone(),
@@ -296,6 +300,8 @@ impl AudioEngine for WasapiEngine {
                     underruns,
                     dropped_frames: dropped,
                     correction,
+                    fill_ms: lock.map(|l| l.0),
+                    drift_settled: lock.map(|l| l.1),
                 }
             })
             .collect()

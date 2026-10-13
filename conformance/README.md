@@ -67,6 +67,7 @@ are dev/test-only and are not part of the HTTP contract, but a conforming implem
 | Flag | Environment | Meaning |
 |---|---|---|
 | `--fixture-devices` | `AUDIOMIXER_FIXTURE_DEVICES=1` | Use the fixed device fixture below instead of Windows: endpoints, app sessions and a fake running engine. No audio device is opened or read. Implies `--no-rename-helper`. |
+| `--fixture-silent` | `AUDIOMIXER_FIXTURE_SILENT=1` | With `--fixture-devices`: the fake engine reports silence (every meter level 0) instead of the steady Game/monitoring signal. Only the meters-in-silence test passes it. |
 | `--no-rename-helper` | `AUDIOMIXER_NO_RENAME_HELPER=1` | Never contact the rename helper service: `capabilities.deviceRename` is false, rename calls answer 503 `helper_unavailable`, and `deviceRenameError` says why. A test instance can then never rename a real Windows endpoint, even when the helper is installed. `--no-audio` and `--fake-routing` imply it too (an implementation may also offer `--allow-rename-helper` to opt back in, which the harness never passes), so `deviceRename` is false under the harness flags even without it. |
 | `--sonar-db <path>` | `AUDIOMIXER_SONAR_DB` | Read the Sonar import from this SQLite file instead of SteelSeries' own. A missing file answers 404, an unreadable one 409. In fixture mode without it, the import never reads the real Sonar database (it answers 404). |
 
@@ -88,9 +89,9 @@ Tests that depend on these exact values have `[fixture]` in their names.
   "Fixture Browser", inactive, playing on Line 3 render (so `playingOn` is `[{ name: "Media", channel: "media" }]`).
   The list never changes.
 - **Engine.** Every stream (five captures, three renders) reports `running` at 48000 Hz; render streams report a drift
-  correction (any number), captures `null`. Health is therefore `ok`. Meters: Game's pre-fader level and the monitoring
-  output are a steady linear peak of 0.5 (-6.02 dBFS, meter value 0.8997); everything else is 0, so meter frames flow
-  continuously. Mic processing meters are idle. The RNNoise denoiser counts as available and the mic runs at 48 kHz.
+  correction (any number), `fillMs` 20 and `driftSettled` true, captures `null` for all three. Health is therefore
+  `ok`. Meters: Game's pre-fader level and the monitoring output are a steady linear peak of 0.5 (-6.02 dBFS, meter value
+  0.8997); everything else is 0 (with `--fixture-silent` every level is 0). Mic processing meters are idle. The RNNoise denoiser counts as available and the mic runs at 48 kHz.
 - **Sonar fixture.** `src/sonar-fixture.ts` builds `database.db` (table `configs (id, name, vad, data, is_preset)`) from
   [`fixtures/sonar-configs.json`](fixtures/sonar-configs.json): user configs for game, chat and mic, one shipped preset
   (media), one unknown role and one row with broken JSON.

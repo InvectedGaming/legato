@@ -143,7 +143,9 @@ public static class ApiMapper
         var state = Enum.TryParse<StreamState>(st.State, true, out var parsed) ? parsed : StreamState.Stopped;
         return new EngineStream(WireName(st.Slot), dir, target, state, st.DeviceId, st.DeviceName, st.Error,
             st.SampleRate > 0 ? st.SampleRate : null, st.Underruns, st.DroppedFrames,
-            dir == StreamDirection.Render && st.SampleRate > 0 ? MeterScale.CorrectionToPpm(st.Correction) : null);
+            dir == StreamDirection.Render && st.SampleRate > 0 ? MeterScale.CorrectionToPpm(st.Correction) : null,
+            dir == StreamDirection.Render && st.SampleRate > 0 && st.FillMs is { } f ? MeterScale.Round(f, 1) : null,
+            dir == StreamDirection.Render && st.SampleRate > 0 ? st.DriftSettled : null);
     }
 
     public static Meters Meters(MetersDto m)

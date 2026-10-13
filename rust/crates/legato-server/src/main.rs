@@ -128,7 +128,7 @@ fn build_platform(opts: &options::Options) -> Platform {
         return Platform {
             endpoints: Box::new(FixtureEndpoints),
             sessions: Box::new(FixtureSessions),
-            engine: Box::new(FixtureEngine),
+            engine: Box::new(FixtureEngine { silent: opts.fixture_silent }),
             routing: Box::new(SimulatedRouting::default()),
             helper: Box::new(DisabledHelper::new(helper_reason.unwrap_or("--fixture-devices"))),
         };
@@ -317,22 +317,9 @@ fn spawn_pumps(app: Arc<App>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(1000 / u64::from(METER_RATE_HZ)));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut last_silent = false;
         loop {
             tick.tick().await;
-            let mut m = a.lock();
-            if !m.has_meter_subscribers() {
-                continue;
-            }
-            let meters = m.take_meters();
-            let silent = ["game", "chat", "media", "aux", "mic", "micOut", "monitoring", "streaming"]
-                .iter()
-                .all(|k| meters[*k].as_f64() == Some(0.0));
-            if silent && last_silent {
-                continue;
-            }
-            last_silent = silent;
-            m.broadcast_meters(&meters);
+            a.lock().pump_meters();
         }
     });
     let a = app.clone();

@@ -35,6 +35,8 @@ public sealed class MixerHostOptions
     /// Windows (<see cref="Fixtures.FixtureEndpoints"/>). Used by the conformance suite. Implies <see cref="NoRenameHelper"/>.
     /// </summary>
     public bool FixtureDevices { get; set; }
+    /// <summary>Dev/test only (--fixture-silent / AUDIOMIXER_FIXTURE_SILENT), with <see cref="FixtureDevices"/>: the fake engine reports silence (every meter level 0).</summary>
+    public bool FixtureSilent { get; set; }
     /// <summary>Dev/test only (--no-rename-helper / AUDIOMIXER_NO_RENAME_HELPER): never contact the rename helper service.</summary>
     public bool NoRenameHelper { get; set; }
     /// <summary>
@@ -96,6 +98,7 @@ public sealed class MixerHostOptions
             "--no-audio" => "--AudioMixer:Audio=false",
             "--fake-routing" => "--AudioMixer:FakeRouting=true",
             "--fixture-devices" => "--AudioMixer:FixtureDevices=true",
+            "--fixture-silent" => "--AudioMixer:FixtureSilent=true",
             "--no-rename-helper" => "--AudioMixer:NoRenameHelper=true",
             "--allow-rename-helper" => "--AudioMixer:AllowRenameHelper=true",
             _ => a,
@@ -111,6 +114,7 @@ public sealed class MixerHostOptions
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_AUDIO") is { Length: > 0 } na && na != "0") d["AudioMixer:Audio"] = "false";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_FAKE_ROUTING") is { Length: > 0 } fr && fr != "0") d["AudioMixer:FakeRouting"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_FIXTURE_DEVICES") is { Length: > 0 } fx && fx != "0") d["AudioMixer:FixtureDevices"] = "true";
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_FIXTURE_SILENT") is { Length: > 0 } fs && fs != "0") d["AudioMixer:FixtureSilent"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_RENAME_HELPER") is { Length: > 0 } nh && nh != "0") d["AudioMixer:NoRenameHelper"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_ALLOW_RENAME_HELPER") is { Length: > 0 } ah && ah != "0") d["AudioMixer:AllowRenameHelper"] = "true";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_SONAR_DB") is { Length: > 0 } sd) d["AudioMixer:SonarDbPath"] = sd;

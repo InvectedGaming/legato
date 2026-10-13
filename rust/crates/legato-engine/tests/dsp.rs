@@ -180,14 +180,15 @@ fn drift_reader_outputs_silence_when_starved_and_counts_one_underrun() {
 fn drift_reader_drops_when_way_over_max() {
     let (tx, rx) = ring(48000);
     let mut reader = DriftReader::with_limits(rx, 10.0, 50.0);
-    tx.write(&ramp(20000, 0)); // stale audio queued while idle: trimmed at start, not counted
-    reader.read(&mut [0f32; 960], 48000);
+    // Same instant for the write and the read, so the reader extrapolates nothing past the producer's last write.
+    tx.write_at(&ramp(20000, 0), 1_000); // stale audio queued while idle: trimmed at start, not counted
+    reader.read_at(&mut [0f32; 960], 48000, 1_000);
     assert_eq!(reader.dropped_frames(), 0);
     let fill = reader.ring().available();
     assert!((470..=490).contains(&fill), "fill {fill}");
 
-    tx.write(&ramp(10000, 20000)); // consumer stalled while playing: counted
-    reader.read(&mut [0f32; 960], 48000);
+    tx.write_at(&ramp(10000, 20000), 2_000); // consumer stalled while playing: counted
+    reader.read_at(&mut [0f32; 960], 48000, 2_000);
     assert!(reader.dropped_frames() > 9000);
 }
 
