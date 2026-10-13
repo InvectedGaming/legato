@@ -1,0 +1,94 @@
+[
+  {
+    "id": "11111111-0000-0000-0000-000000000001",
+    "name": "Custom",
+    "role": 1,
+    "isPreset": false,
+    "data": {
+      "bassBoostState": { "enabled": true, "value": 2.8 },
+      "trebleBoostState": { "enabled": false, "value": 5 },
+      "voiceClarityState": { "enabled": true, "value": 0 },
+      "smartVolume": { "enabled": false, "volumeLevel": 0, "loudness": "balanced" },
+      "generalGain": -3,
+      "parametricEQ": {
+        "enabled": true,
+        "filter1": { "enabled": true, "qFactor": 0.7071, "frequency": 80, "gain": 0, "type": "highPass" },
+        "filter2": { "enabled": true, "qFactor": 0.7071, "frequency": 120, "gain": 4, "type": "lowShelving" },
+        "filter3": { "enabled": true, "qFactor": 1.5, "frequency": 1000, "gain": -2.5, "type": "peakingEQ" },
+        "filter4": { "enabled": true, "qFactor": 0.7071, "frequency": 6000, "gain": 3, "type": "highShelving" },
+        "filter5": { "enabled": true, "qFactor": 8, "frequency": 50, "gain": 0, "type": "notchFilter" },
+        "filter6": { "enabled": false, "qFactor": 0.7071, "frequency": 18000, "gain": 0, "type": "lowPass" },
+        "filter7": { "enabled": true, "qFactor": 0.7071, "frequency": 2000, "gain": 20, "type": "peakingEQ" },
+        "filter8": { "enabled": true, "qFactor": 0.7071, "frequency": 4000, "gain": 1, "type": "bandPass" },
+        "filter9": { "enabled": true, "qFactor": 0.7071, "frequency": 8000, "gain": 0, "type": "peakingEQ", "slope": 12 },
+        "filter10": { "enabled": true, "qFactor": 0.7071, "frequency": 16000, "gain": 0, "type": "peakingEQ" }
+      },
+      "virtualSurroundState": false,
+      "virtualSurroundChannels": { "frontLeft": { "position": 30, "gain": 0 } },
+      "reverbGainDB": -6,
+      "formFactor": "headphones",
+      "globalEnableState": true
+    }
+  },
+  {
+    "id": "11111111-0000-0000-0000-000000000002",
+    "name": "Custom",
+    "role": 2,
+    "isPreset": false,
+    "data": {
+      "noiseReductionState": { "enabled": false, "value": 0 },
+      "volumeStabilizerState": { "enabled": true, "value": 0.55 },
+      "noiseGateState": { "enabled": true, "value": -42.6 },
+      "parametricEQ": {
+        "enabled": false,
+        "filter1": { "enabled": true, "qFactor": 0.7071, "frequency": 31, "gain": 6, "type": "lowShelving" }
+      },
+      "globalEnableState": false
+    }
+  },
+  {
+    "id": "11111111-0000-0000-0000-000000000003",
+    "name": "Custom",
+    "role": 3,
+    "isPreset": false,
+    "data": {
+      "noiseReductionState": { "enabled": false, "value": 0.0 },
+      "volumeStabilizerState": { "enabled": true, "value": 0.4 },
+      "noiseGateState": { "enabled": true, "value": -48.0 },
+      "automaticNoiseGateState": { "enabled": false, "value": 0.0 },
+      "parametricEQ": {
+        "enabled": true,
+        "filter1": { "enabled": true, "qFactor": 0.7071, "frequency": 90.0, "gain": 0.0, "type": "highPass" },
+        "filter2": { "enabled": true, "qFactor": 0.7071, "frequency": 200.0, "gain": 2.5, "type": "lowShelving" },
+        "filter4": { "enabled": true, "qFactor": 1.2, "frequency": 350.0, "gain": -3.0, "type": "peakingEQ" },
+        "filter8": { "enabled": true, "qFactor": 1.0, "frequency": 4000.0, "gain": 3.0, "type": "peakingEQ" },
+        "filter10": { "enabled": false, "qFactor": 0.7071, "frequency": 16000.0, "gain": 14.0, "type": "highShelving" }
+      },
+      "impactNoiseReductionState": { "enabled": false, "value": 0.0 },
+      "noiseCancelingState": { "enabled": true, "value": 0.9 },
+      "acousticEchoCancelingState": false,
+      "globalEnableState": true
+    }
+  },
+  {
+    "id": "11111111-0000-0000-0000-000000000004",
+    "name": "Music: Deep Bass",
+    "role": 4,
+    "isPreset": true,
+    "data": { "bassBoostState": { "enabled": true, "value": 6 }, "parametricEQ": { "enabled": true } }
+  },
+  {
+    "id": "11111111-0000-0000-0000-000000000005",
+    "name": "Mystery",
+    "role": 9,
+    "isPreset": false,
+    "data": { "parametricEQ": { "enabled": true } }
+  },
+  {
+    "id": "11111111-0000-0000-0000-000000000006",
+    "name": "Broken",
+    "role": 5,
+    "isPreset": false,
+    "data": "this is not json"
+  }
+]

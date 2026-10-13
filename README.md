@@ -8,6 +8,7 @@ A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) line
 - **Contract** (`api/`): `openapi.json` (OpenAPI 3) and `events.schema.json` (WebSocket messages). Both are generated from the code. Tests fail if the committed copies differ from the generated ones.
 - **Helper** (`src/AudioMixer.Helper`, `src/AudioMixer.Helper.Protocol`): optional Windows service (SYSTEM) that renames the VAC endpoints in Windows for the app. See "Windows device names" below.
 - **TypeScript client** (`clients/ts`): types generated from the spec, plus a typed WebSocket wrapper.
+- **Conformance suite** (`conformance/`): black-box HTTP + WebSocket tests of the v1 contract that run against any implementation. See "Conformance suite" below.
 - **Tests** (`tests/AudioMixer.Tests`): xUnit tests:
   - engine: gain and ChatMix math, VAC mapping from fake endpoints, settings round-trip and migration, DSP, mic processing (gate, EQ placement, compressor, limiter, RNNoise framing, resampling at 44.1/96 kHz, bypass, no allocations), preset categories, Sonar import from a fixture, and routing against a fake policy store;
   - API contract: every endpoint, the validation errors, the WebSocket events checked against the schema, and spec drift. These tests use a fake engine, fake devices and a fake routing store.
@@ -33,6 +34,11 @@ Options (command line, environment variable, or the `AudioMixer` section in `app
 | `--no-audio` | `AUDIOMIXER_NO_AUDIO=1` | Open no audio streams. Devices and sessions are still read. Use this for UI work next to a running mixer. Implies `--fake-routing`. |
 | `--fake-routing` | `AUDIOMIXER_FAKE_ROUTING=1` | Simulate app routing: routes are kept in memory for this launch and shown in sessions and the UI, but Windows per-app devices ("App volume and device preferences") are never read or changed, and routes are not saved. The log says so at startup and `GET /api/v1/version` reports `routingSimulated: true`. Always on with `--no-audio`, so a dev instance cannot move your real browser or game. |
 | `--token T` | `AUDIOMIXER_TOKEN` | Use `T` as the API token instead of a random one (16-200 characters from `A-Z a-z 0-9 - _`). For tools and dev. The log shows only its first 4 characters. |
+| `--no-rename-helper` | `AUDIOMIXER_NO_RENAME_HELPER=1` | Dev/test: never contact the rename helper service, so this instance cannot rename the Windows cables, even when the helper is installed. |
+| `--fixture-devices` | `AUDIOMIXER_FIXTURE_DEVICES=1` | Dev/test: fixed fake devices, app sessions and a fake running engine instead of Windows (the conformance suite's fixture, see [conformance/README.md](conformance/README.md)). Implies `--no-rename-helper`. |
+| `--sonar-db path` | `AUDIOMIXER_SONAR_DB` | Dev/test: read "Import from Sonar" from this SQLite file instead of SteelSeries Sonar's database. |
+
+One instance per port: a second launch on a port where audiomixer already runs opens that one in the browser (unless `--no-browser`) and exits with code 0. If another program holds the port, it exits with code 1 and says so.
 
 Settings are saved in `%APPDATA%\audiomixer\settings.json`, EQ presets in `presets.json` in the same folder.
 
@@ -43,6 +49,17 @@ dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser 
 ```
 
 Run the tests with `dotnet test`. If the app is running, its DLLs in `bin` are locked. Build into another folder with `dotnet test --artifacts-path $env:TEMP\audiomixer-build`.
+
+## Conformance suite
+
+`conformance/` is a black-box test suite for the v1 API (TypeScript + vitest). It starts an implementation as a subprocess (its own port, a temp settings file, no audio, simulated routing, no rename helper, fake devices), drives it only over HTTP and WebSocket, and validates every response and event against `api/openapi.json` and `api/events.schema.json`. It runs against the .NET app now and against any other backend (the planned Rust engine) later:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl dotnet
+powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl rust -Exe path\to\audiomixer.exe
+```
+
+It is safe next to a running mixer. How it works, the flags an implementation must support, and how to add tests: [conformance/README.md](conformance/README.md).
 
 ## Web UI
 

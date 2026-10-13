@@ -536,4 +536,4 @@ These features do not exist yet. Their capability flags are `false`, and they ha
 
 1. Change the types in `src/AudioMixer.App/Api/Contracts.cs` and the routes in `Api/ApiEndpoints.cs`. Event types live in `Api/ApiEvents.cs`.
 2. Run `powershell -ExecutionPolicy Bypass -File scripts\regen-api.ps1`. It regenerates `api/openapi.json`, `api/events.schema.json` and `clients/ts/src/schema.d.ts`, then type-checks the TypeScript client.
-3. Update this document and add contract tests (`tests/AudioMixer.Tests/Api`). Commit the regenerated files together with the code.
+3. Update this document and add contract tests (`tests/AudioMixer.Tests/Api`) and black-box conformance tests (`conformance/`, see its README; a full run fails while an operation has no test). Commit the regenerated files together with the code.
