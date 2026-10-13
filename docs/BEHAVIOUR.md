@@ -425,7 +425,8 @@ The full list of codes is in [API.md "Errors"](API.md#errors).
 
 Options (precedence low to high: `appsettings.json`, `AUDIOMIXER_*` environment variables, command line): `--port`
 (default 47800), `--settings`, `--token`, `--no-browser`, `--no-audio`, `--fake-routing`, and the dev/test flags
-`--fixture-devices`, `--no-rename-helper`, `--sonar-db` (conformance/README.md). Environment booleans are on for any
+`--fixture-devices`, `--no-rename-helper`, `--sonar-db` (conformance/README.md) and `--allow-rename-helper` (lets a `--no-audio`
+or `--fake-routing` instance use the rename helper, which those flags otherwise disable). Environment booleans are on for any
 non-empty value except `0`.
 
 **Order at start**: (1) validate options; (2) the single-instance check; (3) start the engine and the server.
