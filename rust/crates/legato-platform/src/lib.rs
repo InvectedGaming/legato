@@ -1,8 +1,8 @@
 //! Legato platform layer: everything that talks to Windows sits behind these traits, so the server and the conformance suite
-//! run against the fixture (`--fixture-devices`) without a device, and the Windows implementations (WASAPI capture/render,
-//! IAudioPolicyConfig routing, the rename helper pipe) slot in for stage 2b.
+//! run against the fixture (`--fixture-devices`) without a device, and the Windows implementations slot in (endpoints,
+//! sessions, IAudioPolicyConfig routing and the rename helper pipe are in the `legato-win` crate).
 //!
-//! This is the only crate allowed to use `unsafe` (the Win32 named mutex in [`single_instance`]).
+//! Besides `legato-win`, this is the only crate allowed to use `unsafe` (the Win32 named mutex in [`single_instance`]).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -16,11 +16,31 @@ use legato_core::model::ChannelId;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+/// Shared-mode engine format of an endpoint (what Windows mixes at).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndpointFormat {
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// Container bits per sample.
+    pub bits_per_sample: u16,
+    /// IEEE float samples (else integer PCM).
+    pub float: bool,
+}
+
 /// Audio endpoints (both flows, active or not) and the Windows defaults.
 pub trait EndpointSource: Send + Sync {
     fn endpoints(&self) -> Vec<EndpointInfo>;
     /// Windows default endpoint id for the console role.
     fn default_endpoint(&self, flow: Flow) -> Option<String>;
+    /// Counter that moves whenever Windows reports an endpoint change (added, removed, state, default, name). The server
+    /// re-reads [`endpoints`](Self::endpoints) when it differs from the last value it saw. Static sources stay at 0.
+    fn generation(&self) -> u64 {
+        0
+    }
+    /// The endpoint's shared-mode format, when known.
+    fn format(&self, _endpoint_id: &str) -> Option<EndpointFormat> {
+        None
+    }
 }
 
 /// An app with audio sessions.
@@ -36,6 +56,10 @@ pub struct RawSession {
 
 pub trait SessionSource: Send + Sync {
     fn sessions(&self) -> Vec<RawSession>;
+    /// Counter that moves when Windows reports a new audio session. Static sources stay at 0.
+    fn generation(&self) -> u64 {
+        0
+    }
 }
 
 /// Engine streams, in API order.
@@ -288,7 +312,7 @@ pub enum HelperError {
     Rejected { code: String, message: String },
 }
 
-/// The optional rename helper service (stage 2b: the named-pipe client).
+/// The optional rename helper service (on Windows: the named-pipe client in `legato-win`).
 pub trait RenameHelper: Send + Sync {
     fn ping(&self) -> Result<HelperInfo, HelperError>;
     fn rename(&self, endpoint_id: &str, name: &str) -> Result<Vec<HelperChange>, HelperError>;
@@ -326,7 +350,7 @@ impl RenameHelper for DisabledHelper {
     }
 }
 
-/// No endpoints and no sessions: the stand-in for Windows enumeration until stage 2b.
+/// No endpoints and no sessions: the stand-in when Windows enumeration is unavailable.
 pub struct NoDevices;
 
 impl EndpointSource for NoDevices {

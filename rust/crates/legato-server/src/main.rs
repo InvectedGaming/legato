@@ -104,6 +104,56 @@ fn open_browser(url: &str) {
     }
 }
 
+/// The platform for this launch: the device fixture, or the real Windows endpoints and sessions. Routing is the real
+/// Windows per-app setting only when it is not simulated (--fake-routing, implied by --no-audio; always simulated with the
+/// fixture, whose pids are not real). The rename helper is contacted only when no dev flag disables it.
+fn build_platform(opts: &options::Options) -> Platform {
+    let helper_reason = opts.rename_helper_disabled_reason();
+    if opts.fixture_devices {
+        return Platform {
+            endpoints: Box::new(FixtureEndpoints),
+            sessions: Box::new(FixtureSessions),
+            engine: Box::new(FixtureEngine),
+            routing: Box::new(SimulatedRouting::default()),
+            helper: Box::new(DisabledHelper::new(helper_reason.unwrap_or("--fixture-devices"))),
+        };
+    }
+    let helper: Box<dyn legato_platform::RenameHelper> = match helper_reason {
+        Some(why) => Box::new(DisabledHelper::new(why)),
+        None => real_helper(),
+    };
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut platform = Platform {
+        endpoints: Box::new(NoDevices),
+        sessions: Box::new(NoDevices),
+        engine: Box::new(NullEngine),
+        routing: Box::new(SimulatedRouting::default()),
+        helper,
+    };
+    #[cfg(windows)]
+    match legato_win::WinAudio::start() {
+        Ok(audio) => {
+            platform.endpoints = Box::new(audio.endpoints());
+            platform.sessions = Box::new(audio.sessions());
+            if !opts.routing_simulated() {
+                platform.routing = Box::new(audio.routing());
+            }
+        }
+        Err(e) => log::warn(&format!("Windows audio devices cannot be read ({e}): running without devices, routing simulated.")),
+    }
+    platform
+}
+
+#[cfg(windows)]
+fn real_helper() -> Box<dyn legato_platform::RenameHelper> {
+    Box::new(legato_win::PipeHelper::new())
+}
+
+#[cfg(not(windows))]
+fn real_helper() -> Box<dyn legato_platform::RenameHelper> {
+    Box::new(DisabledHelper::unavailable("The rename helper exists only on Windows."))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let opts = match options::parse(&args) {
@@ -151,20 +201,13 @@ fn main() -> ExitCode {
     }
     let preset_store = PresetStore::load(presets::path_for(&settings_path));
 
-    // Stage 2a: the Windows engine, routing and helper client come in stage 2b. Without the device fixture this build runs as
-    // --no-audio: no devices, simulated routing, the helper never contacted.
     let fixture = opts.fixture_devices;
     if !fixture && opts.audio {
-        log::warn("This build has no Windows audio engine yet (stage 2b): running as --no-audio.");
+        log::warn("This build has no Windows audio engine yet (stage 2b): no streams are opened.");
     }
-    let helper_reason = opts.rename_helper_disabled_reason().unwrap_or("--no-audio");
-    let platform = Platform {
-        endpoints: if fixture { Box::new(FixtureEndpoints) } else { Box::new(NoDevices) },
-        sessions: if fixture { Box::new(FixtureSessions) } else { Box::new(NoDevices) },
-        engine: if fixture { Box::new(FixtureEngine) } else { Box::new(NullEngine) },
-        routing: Box::new(SimulatedRouting::default()),
-        helper: Box::new(DisabledHelper::new(helper_reason)),
-    };
+    let helper_reason = opts.rename_helper_disabled_reason();
+    let platform = build_platform(&opts);
+    let routing_simulated = platform.routing.simulated();
     let sonar_db = match &opts.sonar_db {
         Some(p) => std::path::absolute(p).unwrap_or_else(|_| p.clone()),
         None if fixture => std::env::temp_dir().join("audiomixer-fixture-no-sonar").join("database.db"),
@@ -200,10 +243,27 @@ fn main() -> ExitCode {
             "UI at {url}, API at {url}api/v1{}",
             if fixture { " (fixture devices)" } else { " (no-audio mode: no streams are opened)" }
         ));
-        log::warn("App routing is SIMULATED: routes are kept in memory for this launch only; Windows per-app devices are never changed.");
-        log::warn(&format!(
-            "Rename helper DISABLED ({helper_reason}): this instance will not contact it and cannot rename Windows devices."
-        ));
+        if routing_simulated {
+            let why = if app.opts.fake_routing {
+                "--fake-routing"
+            } else if !app.opts.audio {
+                "implied by --no-audio"
+            } else {
+                "--fixture-devices"
+            };
+            log::warn(&format!(
+                "App routing is SIMULATED ({why}): routes are kept in memory for this launch only; Windows per-app devices are never changed."
+            ));
+        }
+        match helper_reason {
+            Some(why) => log::warn(&format!(
+                "Rename helper DISABLED ({why}): this instance will not contact it and cannot rename Windows devices."
+            )),
+            None if app.opts.allow_rename_helper && (!app.opts.audio || app.opts.fake_routing) => {
+                log::warn("Rename helper ENABLED by --allow-rename-helper on a dev instance: renames affect REAL Windows devices.")
+            }
+            None => log::info("Rename helper enabled: device renames reach the Windows helper service."),
+        }
         let masked = format!("{}... ({} chars)", &token[..4], token.len());
         log::info(&format!(
             "API token {masked} ({}). The UI gets it automatically; other clients need --token or AUDIOMIXER_TOKEN to know it.",
@@ -259,7 +319,9 @@ fn spawn_pumps(app: Arc<App>) {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
-            a.lock().publish();
+            let mut m = a.lock();
+            m.apply_platform_changes();
+            m.publish();
         }
     });
     let a = app.clone();

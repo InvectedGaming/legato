@@ -25,10 +25,17 @@
 .PARAMETER Filter
   Only run test files whose path contains this text (passed to vitest), e.g. -Filter eq.
 
+.PARAMETER RealDevices
+  Also run the real-enumeration smoke group (tests/real-devices.test.ts): one instance WITHOUT --fixture-devices that reads
+  this machine's Windows devices and sessions (still --no-audio --fake-routing --no-rename-helper, read-only). Expects
+  Virtual Audio Cable lines 1-6. Combine with -Filter real-devices to run only that group.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl dotnet
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl rust -Exe target\release\audiomixer.exe
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl rust -Exe rust\target\release\legato.exe -RealDevices -Filter real-devices
 #>
 param(
     [ValidateSet("dotnet", "exe", "rust")]
@@ -37,7 +44,8 @@ param(
     [string[]]$ImplArgs = @(),
     [string]$ArtifactsPath = (Join-Path $env:TEMP "am-conf-build"),
     [string]$Filter,
-    [switch]$SkipInstall
+    [switch]$SkipInstall,
+    [switch]$RealDevices
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,11 +84,13 @@ Push-Location $suite
 try {
     $vitestArgs = @("vitest", "run")
     if ($Filter) { $vitestArgs += $Filter; $env:AM_CHECK_COVERAGE = "0" } else { $env:AM_CHECK_COVERAGE = "1" }
+    if ($RealDevices) { $env:AM_REAL_DEVICES = "1" } else { Remove-Item Env:AM_REAL_DEVICES -ErrorAction SilentlyContinue }
     & npx @vitestArgs
     $code = $LASTEXITCODE
 } finally {
     Pop-Location
     Remove-Item Env:AM_IMPL_CMD -ErrorAction SilentlyContinue
     Remove-Item Env:AM_CHECK_COVERAGE -ErrorAction SilentlyContinue
+    Remove-Item Env:AM_REAL_DEVICES -ErrorAction SilentlyContinue
 }
 exit $code

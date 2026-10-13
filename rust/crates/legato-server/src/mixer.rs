@@ -105,6 +105,9 @@ pub struct Mixer {
     /// Set after every settings change; the saver writes the file 0.5 s after the last one.
     pub dirty: bool,
     pushed_eq: [Option<EqValues>; 5],
+    /// Platform change counters last acted on (EndpointSource/SessionSource::generation).
+    seen_device_gen: u64,
+    seen_session_gen: u64,
 }
 
 fn fader_json(f: &Fader) -> Value {
@@ -150,6 +153,8 @@ impl Mixer {
             started: Instant::now(),
             dirty: false,
             pushed_eq: Default::default(),
+            seen_device_gen: 0,
+            seen_session_gen: 0,
         };
         m.push_engine();
         m
@@ -162,6 +167,7 @@ impl Mixer {
     // ---------- devices ----------
 
     pub fn refresh_devices(&mut self) {
+        self.seen_device_gen = self.platform.endpoints.generation();
         let all = self.platform.endpoints.endpoints();
         let map = devices::map_vac(&all);
         self.outputs = devices::real_devices(&all, Flow::Render, &map);
@@ -172,6 +178,20 @@ impl Mixer {
         self.map = map;
         self.resolve_devices();
         self.platform.engine.poke();
+    }
+
+    /// Acts on Windows change notifications: re-reads the endpoints when they changed, and the app sessions when a session
+    /// appeared or the endpoints changed while a client is subscribed (sessions are only read while someone listens).
+    pub fn apply_platform_changes(&mut self) {
+        if self.platform.endpoints.generation() != self.seen_device_gen {
+            self.refresh_devices();
+            if !self.subscribers.is_empty() {
+                self.refresh_sessions();
+            }
+        }
+        if !self.subscribers.is_empty() && self.platform.sessions.generation() != self.seen_session_gen {
+            self.refresh_sessions();
+        }
     }
 
     fn real_or_none(&self, id: &Option<String>) -> Option<String> {
@@ -282,6 +302,7 @@ impl Mixer {
 
     /// Re-reads the app sessions (slow on Windows).
     pub fn refresh_sessions(&mut self) {
+        self.seen_session_gen = self.platform.sessions.generation();
         let sessions = self.platform.sessions.sessions();
         let names = |id: &str| -> String {
             self.all_endpoints
@@ -495,7 +516,13 @@ impl Mixer {
                 available: false,
                 version: None,
                 method: None,
-                error: Some(format!("The helper answered with an error ({code}): {message}")),
+                error: Some(if code == "forbidden" {
+                    format!(
+                        "The helper refused this account ({code}): {message} Reinstall it from this Windows account, or see Event Viewer > Application, source \"audiomixer helper\"."
+                    )
+                } else {
+                    format!("The helper answered with an error ({code}): {message}")
+                }),
             },
         };
         let changed = next != self.helper;
@@ -939,4 +966,74 @@ fn check_category(p: &Preset, c: ChannelId) -> ApiResult<()> {
     } else {
         format!("'{}' is a channel preset; the mic takes mic presets only.", p.name)
     }))
+}
+
+#[cfg(test)]
+mod platform_change_tests {
+    use super::*;
+    use legato_core::devices::EndpointInfo;
+    use legato_platform::fixture::{FixtureEndpoints, FixtureEngine, FixtureSessions};
+    use legato_platform::{DisabledHelper, EndpointSource, RawSession, SessionSource, SimulatedRouting};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct Counters {
+        device_gen: AtomicU64,
+        session_gen: AtomicU64,
+        endpoint_reads: AtomicUsize,
+        session_reads: AtomicUsize,
+    }
+
+    struct Endpoints(Arc<Counters>);
+    impl EndpointSource for Endpoints {
+        fn endpoints(&self) -> Vec<EndpointInfo> {
+            self.0.endpoint_reads.fetch_add(1, Ordering::SeqCst);
+            FixtureEndpoints.endpoints()
+        }
+        fn default_endpoint(&self, flow: Flow) -> Option<String> {
+            FixtureEndpoints.default_endpoint(flow)
+        }
+        fn generation(&self) -> u64 {
+            self.0.device_gen.load(Ordering::SeqCst)
+        }
+    }
+
+    struct Sessions(Arc<Counters>);
+    impl SessionSource for Sessions {
+        fn sessions(&self) -> Vec<RawSession> {
+            self.0.session_reads.fetch_add(1, Ordering::SeqCst);
+            FixtureSessions.sessions()
+        }
+        fn generation(&self) -> u64 {
+            self.0.session_gen.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn notifications_trigger_rereads_and_sessions_only_while_subscribed() {
+        let c = Arc::new(Counters::default());
+        let dir = std::env::temp_dir().join(format!("legato-platform-change-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let platform = Platform {
+            endpoints: Box::new(Endpoints(c.clone())),
+            sessions: Box::new(Sessions(c.clone())),
+            engine: Box::new(FixtureEngine),
+            routing: Box::new(SimulatedRouting::default()),
+            helper: Box::new(DisabledHelper::new("--no-rename-helper")),
+        };
+        let presets = legato_core::presets::PresetStore::load(legato_core::presets::path_for(&path));
+        let mut m = Mixer::new(Settings::default(), path, presets, platform, dir.join("none.db"));
+        m.refresh_devices();
+        let reads = |c: &Counters| (c.endpoint_reads.load(Ordering::SeqCst), c.session_reads.load(Ordering::SeqCst));
+        let base = reads(&c);
+        m.apply_platform_changes();
+        assert_eq!(reads(&c), base, "nothing changed, nothing re-read");
+        c.device_gen.fetch_add(1, Ordering::SeqCst);
+        c.session_gen.fetch_add(1, Ordering::SeqCst);
+        m.apply_platform_changes();
+        assert_eq!(reads(&c), (base.0 + 1, base.1), "endpoints re-read; sessions not without a subscriber");
+        m.apply_platform_changes();
+        assert_eq!(reads(&c), (base.0 + 1, base.1), "a change is acted on once");
+    }
 }
