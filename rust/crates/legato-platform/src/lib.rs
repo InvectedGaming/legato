@@ -1,0 +1,355 @@
+//! Legato platform layer: everything that talks to Windows sits behind these traits, so the server and the conformance suite
+//! run against the fixture (`--fixture-devices`) without a device, and the Windows implementations (WASAPI capture/render,
+//! IAudioPolicyConfig routing, the rename helper pipe) slot in for stage 2b.
+//!
+//! This is the only crate allowed to use `unsafe` (the Win32 named mutex in [`single_instance`]).
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod fixture;
+pub mod single_instance;
+
+use legato_core::devices::{EndpointInfo, Flow};
+use legato_core::eq::EqValues;
+use legato_core::mic::MicProcessing;
+use legato_core::model::ChannelId;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// Audio endpoints (both flows, active or not) and the Windows defaults.
+pub trait EndpointSource: Send + Sync {
+    fn endpoints(&self) -> Vec<EndpointInfo>;
+    /// Windows default endpoint id for the console role.
+    fn default_endpoint(&self, flow: Flow) -> Option<String>;
+}
+
+/// An app with audio sessions.
+#[derive(Clone, Debug)]
+pub struct RawSession {
+    pub pid: u32,
+    pub process_name: String,
+    pub display_name: String,
+    pub active: bool,
+    /// Render endpoints the app has sessions on now.
+    pub device_ids: Vec<String>,
+}
+
+pub trait SessionSource: Send + Sync {
+    fn sessions(&self) -> Vec<RawSession>;
+}
+
+/// Engine streams, in API order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    CaptureGame,
+    CaptureChat,
+    CaptureMedia,
+    CaptureAux,
+    CaptureMic,
+    OutputMonitor,
+    OutputStream,
+    OutputMic,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 8] = [
+        Self::CaptureGame,
+        Self::CaptureChat,
+        Self::CaptureMedia,
+        Self::CaptureAux,
+        Self::CaptureMic,
+        Self::OutputMonitor,
+        Self::OutputStream,
+        Self::OutputMic,
+    ];
+
+    /// Declared name ("CaptureGame").
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CaptureGame => "CaptureGame",
+            Self::CaptureChat => "CaptureChat",
+            Self::CaptureMedia => "CaptureMedia",
+            Self::CaptureAux => "CaptureAux",
+            Self::CaptureMic => "CaptureMic",
+            Self::OutputMonitor => "OutputMonitor",
+            Self::OutputStream => "OutputStream",
+            Self::OutputMic => "OutputMic",
+        }
+    }
+
+    pub fn is_render(self) -> bool {
+        matches!(self, Self::OutputMonitor | Self::OutputStream | Self::OutputMic)
+    }
+
+    /// What the stream carries: a channel id, monitoring, streaming or micOut.
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::CaptureGame => "game",
+            Self::CaptureChat => "chat",
+            Self::CaptureMedia => "media",
+            Self::CaptureAux => "aux",
+            Self::CaptureMic => "mic",
+            Self::OutputMonitor => "monitoring",
+            Self::OutputStream => "streaming",
+            Self::OutputMic => "micOut",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamState {
+    Stopped,
+    Starting,
+    Running,
+    Failed,
+}
+
+impl StreamState {
+    pub fn wire(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SlotStatus {
+    pub slot: Slot,
+    pub device_id: Option<String>,
+    pub device_name: Option<String>,
+    pub state: StreamState,
+    pub error: Option<String>,
+    /// 0 when not open.
+    pub sample_rate: u32,
+    pub underruns: i64,
+    pub dropped_frames: i64,
+    /// Drift-correcting reader rate (1.0 = none).
+    pub correction: f64,
+}
+
+/// Mic chain meters of one period (linear levels, reductions in dB).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MicMeters {
+    pub active: bool,
+    pub input: f32,
+    pub output: f32,
+    pub gate_open: bool,
+    pub gate_reduction_db: f32,
+    pub compressor_reduction_db: f32,
+    pub limiter_reduction_db: f32,
+    pub voice_probability: Option<f32>,
+}
+
+impl MicMeters {
+    pub const IDLE: MicMeters = MicMeters {
+        active: false,
+        input: 0.0,
+        output: 0.0,
+        gate_open: true,
+        gate_reduction_db: 0.0,
+        compressor_reduction_db: 0.0,
+        limiter_reduction_db: 0.0,
+        voice_probability: None,
+    };
+}
+
+/// Peak levels since the last take: sources are pre-fader (Game..Mic), outputs post-fader.
+#[derive(Clone, Copy, Debug)]
+pub struct MeterSnapshot {
+    pub sources: [f32; 5],
+    pub monitor: f32,
+    pub stream: f32,
+    pub mic_out: f32,
+    pub mic: MicMeters,
+}
+
+/// Linear gains for the audio thread (binary32 in the engine; computed by the server from the settings).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GainTable {
+    /// Per source (Game..Mic) into the monitoring mix, ChatMix included.
+    pub monitor: [f32; 5],
+    /// Per source into the streaming mix.
+    pub stream: [f32; 5],
+    pub master_monitor: f32,
+    pub master_stream: f32,
+    /// Mic main fader (what the Mic cable gets).
+    pub mic_out: f32,
+}
+
+/// The audio engine as the server sees it. Stage 2a has the fixture and the null engine; stage 2b adds WASAPI.
+pub trait AudioEngine: Send + Sync {
+    fn start(&self) {}
+    fn status(&self) -> Vec<SlotStatus>;
+    fn take_meters(&self) -> MeterSnapshot;
+    /// Why the noise suppressor cannot run at all, else `None`.
+    fn noise_suppressor_error(&self) -> Option<String> {
+        None
+    }
+    fn set_gains(&self, _gains: &GainTable) {}
+    fn set_channel_eq(&self, _channel: ChannelId, _values: &EqValues) {}
+    fn set_mic_processing(&self, _processing: &MicProcessing, _mic_eq: &EqValues) {}
+    /// Re-read the targets (devices changed or a new selection).
+    fn poke(&self) {}
+}
+
+/// Opens nothing; every stream stopped (`--no-audio`).
+pub struct NullEngine;
+
+impl AudioEngine for NullEngine {
+    fn status(&self) -> Vec<SlotStatus> {
+        Slot::ALL
+            .iter()
+            .map(|&slot| SlotStatus {
+                slot,
+                device_id: None,
+                device_name: None,
+                state: StreamState::Stopped,
+                error: None,
+                sample_rate: 0,
+                underruns: 0,
+                dropped_frames: 0,
+                correction: 1.0,
+            })
+            .collect()
+    }
+
+    fn take_meters(&self) -> MeterSnapshot {
+        MeterSnapshot { sources: [0.0; 5], monitor: 0.0, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE }
+    }
+}
+
+/// Per-app default render endpoint (Windows IAudioPolicyConfig, persistent per executable), or its in-memory stand-in.
+pub trait RoutingStore: Send + Sync {
+    /// True when routes live in memory only and Windows is never touched.
+    fn simulated(&self) -> bool;
+    /// Pins the app's console and multimedia output to the endpoint (None = back to the Windows default).
+    fn set(&self, pid: u32, endpoint_id: Option<&str>) -> Result<(), String>;
+    fn get(&self, pid: u32) -> Option<String>;
+    fn clear_all(&self) -> Result<(), String>;
+}
+
+/// In-memory routes for `--fake-routing` (and `--no-audio`): never reads or writes the Windows preferences.
+#[derive(Default)]
+pub struct SimulatedRouting {
+    routes: Mutex<HashMap<u32, String>>,
+}
+
+impl RoutingStore for SimulatedRouting {
+    fn simulated(&self) -> bool {
+        true
+    }
+
+    fn set(&self, pid: u32, endpoint_id: Option<&str>) -> Result<(), String> {
+        let mut r = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        match endpoint_id {
+            Some(id) if !id.is_empty() => {
+                r.insert(pid, id.to_string());
+            }
+            _ => {
+                r.remove(&pid);
+            }
+        }
+        Ok(())
+    }
+
+    fn get(&self, pid: u32) -> Option<String> {
+        self.routes.lock().unwrap_or_else(|e| e.into_inner()).get(&pid).cloned()
+    }
+
+    fn clear_all(&self) -> Result<(), String> {
+        self.routes.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        Ok(())
+    }
+}
+
+/// What the rename helper reports when it answers a ping.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HelperInfo {
+    pub version: Option<String>,
+    pub method: Option<String>,
+}
+
+/// One endpoint the helper renamed.
+#[derive(Clone, Debug)]
+pub struct HelperChange {
+    pub endpoint_id: String,
+    pub previous_name: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum HelperError {
+    /// Not installed, not running or disabled for this instance (503 helper_unavailable).
+    Unavailable(String),
+    /// The helper answered with an error code (rate_limited, invalid_name, failed, not_renamed, ...).
+    Rejected { code: String, message: String },
+}
+
+/// The optional rename helper service (stage 2b: the named-pipe client).
+pub trait RenameHelper: Send + Sync {
+    fn ping(&self) -> Result<HelperInfo, HelperError>;
+    fn rename(&self, endpoint_id: &str, name: &str) -> Result<Vec<HelperChange>, HelperError>;
+    fn restore(&self, endpoint_id: &str) -> Result<Vec<HelperChange>, HelperError>;
+}
+
+/// Never contacts the helper (dev and test instances), so no Windows endpoint can be renamed.
+pub struct DisabledHelper {
+    reason: String,
+}
+
+impl DisabledHelper {
+    /// `flag` is the option that disabled it, e.g. "--no-audio".
+    pub fn new(flag: &str) -> Self {
+        DisabledHelper { reason: format!("disabled for dev instance ({flag}); pass --allow-rename-helper to use the real helper") }
+    }
+
+    /// A helper that is unavailable for another reason.
+    pub fn unavailable(reason: impl Into<String>) -> Self {
+        DisabledHelper { reason: reason.into() }
+    }
+}
+
+impl RenameHelper for DisabledHelper {
+    fn ping(&self) -> Result<HelperInfo, HelperError> {
+        Err(HelperError::Unavailable(self.reason.clone()))
+    }
+
+    fn rename(&self, _endpoint_id: &str, _name: &str) -> Result<Vec<HelperChange>, HelperError> {
+        Err(HelperError::Unavailable(self.reason.clone()))
+    }
+
+    fn restore(&self, _endpoint_id: &str) -> Result<Vec<HelperChange>, HelperError> {
+        Err(HelperError::Unavailable(self.reason.clone()))
+    }
+}
+
+/// No endpoints and no sessions: the stand-in for Windows enumeration until stage 2b.
+pub struct NoDevices;
+
+impl EndpointSource for NoDevices {
+    fn endpoints(&self) -> Vec<EndpointInfo> {
+        Vec::new()
+    }
+
+    fn default_endpoint(&self, _flow: Flow) -> Option<String> {
+        None
+    }
+}
+
+impl SessionSource for NoDevices {
+    fn sessions(&self) -> Vec<RawSession> {
+        Vec::new()
+    }
+}
+
+/// Everything the server needs from the platform.
+pub struct Platform {
+    pub endpoints: Box<dyn EndpointSource>,
+    pub sessions: Box<dyn SessionSource>,
+    pub engine: Box<dyn AudioEngine>,
+    pub routing: Box<dyn RoutingStore>,
+    pub helper: Box<dyn RenameHelper>,
+}

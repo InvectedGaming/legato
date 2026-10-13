@@ -4,6 +4,7 @@ using AudioMixer.Engine.Dsp.Mic;
 namespace AudioMixer.Tests;
 
 /// <summary>The windowed-sinc resampler and the resampled noise-suppression path (44.1 kHz and 96 kHz synthetic input).</summary>
+[Collection(AllocationCollection.Name)]
 public class ResamplerTests
 {
     private static float[] Tone(double freq, double amplitude, int rate, int samples)
@@ -139,15 +140,17 @@ public class ResamplerTests
         var r = new SincResampler(1024);
         var input = Tone(440, 0.3, 44100, 1024);
         var output = new float[r.MaxOutput(1024) * 4];
-        r.Configure(44100, 48000);
-        r.Process(input, output);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 200; i++)
+        void Sequence()
         {
-            if (i == 100) r.Configure(96000, 48000);
-            r.Process(input.AsSpan(0, 1 + i % 1000), output);
+            r.Configure(44100, 48000);
+            r.Process(input, output);
+            for (var i = 0; i < 200; i++)
+            {
+                if (i == 100) r.Configure(96000, 48000);
+                r.Process(input.AsSpan(0, 1 + i % 1000), output);
+            }
         }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocation.Measure(Sequence));
     }
 
     // ---------- noise suppression around the resampler ----------
@@ -228,10 +231,9 @@ public class ResamplerTests
         var buf = Stereo(Tone(440, 0.3, 44100, 441));
         // GetAllocatedBytesForCurrentThread also counts one-time runtime work done on this thread: interning the string literals
         // of a method the first time it is compiled with them (e.g. SincResampler.Configure's exception message), class
-        // initialisation, and tiered-compilation transitions (OSR). Whether that work fell inside the measured window used to
-        // depend on timing and on which other tests had already run in the process, so the test failed now and then. So the
-        // warm-up now runs exactly the measured sequence once (both rates, the rate change included), and the test project
-        // runs with tiered compilation off (AudioMixer.Tests.csproj), so no method is recompiled while it is being measured.
+        // initialisation, and tiered-compilation transitions (OSR). Allocation.Measure runs the exact sequence once to warm up
+        // and once measured, both on one dedicated thread, in the non-parallel allocation collection; the test project also runs
+        // with tiered compilation off (AudioMixer.Tests.csproj), so no method is recompiled while it is being measured.
         void Run()
         {
             ns.Prepare(44100, 2);
@@ -241,12 +243,7 @@ public class ResamplerTests
                 ns.Process(buf);
             }
         }
-        Run();
-        ns.Prepare(44100, 2);
-        for (var i = 0; i < 20; i++) ns.Process(buf);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        Run();
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocation.Measure(Run));
     }
 
     [Fact]

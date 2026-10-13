@@ -44,6 +44,42 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Migrating_an_older_file_keeps_a_one_time_backup_of_the_original()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "audiomixer-tests-" + Guid.NewGuid());
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "settings.json");
+            var v1 = "{ \"version\": 1, \"chatMix\": -0.25, \"eq\": null }";
+            File.WriteAllText(path, v1);
+            var store = new SettingsStore(path);
+            var s = store.Load();
+            Assert.Equal(-0.25, s.ChatMix, 6);
+            Assert.Equal(v1, File.ReadAllText(store.BackupPath(1))); // the original bytes, before the rewrite
+            store.Save(s);
+            Assert.Contains("\"version\": 4", File.ReadAllText(path));
+
+            // Another version-1 file later: the first backup is kept, never overwritten.
+            File.WriteAllText(path, "{ \"version\": 1, \"chatMix\": 0.5 }");
+            store.Load();
+            Assert.Equal(v1, File.ReadAllText(store.BackupPath(1)));
+
+            // A current file, a missing file and an unreadable one make no backup.
+            File.Delete(store.BackupPath(1));
+            store.Save(new MixerSettings());
+            store.Load();
+            File.WriteAllText(path, "{ \"chatMix\": ");
+            store.Load();
+            Assert.Empty(Directory.GetFiles(dir, "settings.json.bak-v*"));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void Enums_are_written_as_names()
     {
         var s = new MixerSettings();

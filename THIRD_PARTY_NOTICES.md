@@ -166,3 +166,99 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Rust server (`rust/`, the `legato` executable)
+
+The Rust implementation of the API (stage 2a, fixture mode) links the crates below from crates.io. Every one is under MIT,
+Apache-2.0 or a BSD licence (where a crate offers a choice, the MIT or Apache-2.0 option applies; `memchr` is used under MIT,
+`tinyvec` under MIT or Apache-2.0, `zerocopy` under BSD-2-Clause, MIT or Apache-2.0). `serde_json` is pinned to 1.0.151
+because later versions add `foldhash` (Zlib only) to the `preserve_order` feature. Generated with
+`cargo tree -p legato-server -e normal` and `cargo metadata` for `x86_64-pc-windows-msvc`.
+
+| Crate | Version | Licence |
+|---|---|---|
+| ahash | 0.8.12 | MIT OR Apache-2.0 |
+| atomic-waker | 1.1.2 | Apache-2.0 OR MIT |
+| axum | 0.8.9 | MIT |
+| axum-core | 0.5.6 | MIT |
+| base64 | 0.22.1 | MIT OR Apache-2.0 |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| block-buffer | 0.10.4 | MIT OR Apache-2.0 |
+| bytes | 1.12.1 | MIT |
+| cfg-if | 1.0.5 | MIT OR Apache-2.0 |
+| cpufeatures | 0.2.17 | MIT OR Apache-2.0 |
+| crypto-common | 0.1.7 | MIT OR Apache-2.0 |
+| data-encoding | 2.11.1 | MIT |
+| digest | 0.10.7 | MIT OR Apache-2.0 |
+| equivalent | 1.0.2 | Apache-2.0 OR MIT |
+| fallible-iterator | 0.3.0 | MIT/Apache-2.0 |
+| fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 |
+| futures-core | 0.3.34 | MIT OR Apache-2.0 |
+| futures-sink | 0.3.34 | MIT OR Apache-2.0 |
+| futures-task | 0.3.34 | MIT OR Apache-2.0 |
+| futures-util | 0.3.34 | MIT OR Apache-2.0 |
+| generic-array | 0.14.7 | MIT |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 |
+| hashbrown | 0.14.5 | MIT OR Apache-2.0 |
+| hashbrown | 0.17.1 | MIT OR Apache-2.0 |
+| hashlink | 0.9.1 | MIT OR Apache-2.0 |
+| http | 1.5.0 | MIT OR Apache-2.0 |
+| http-body | 1.1.0 | MIT |
+| http-body-util | 0.1.5 | MIT |
+| httparse | 1.10.1 | MIT OR Apache-2.0 |
+| httpdate | 1.0.3 | MIT OR Apache-2.0 |
+| hyper | 1.12.0 | MIT |
+| hyper-util | 0.1.21 | MIT |
+| include_dir | 0.7.4 | MIT |
+| indexmap | 2.14.2 | Apache-2.0 OR MIT |
+| itoa | 1.0.18 | MIT OR Apache-2.0 |
+| libsqlite3-sys | 0.30.1 | MIT |
+| log | 0.4.34 | MIT OR Apache-2.0 |
+| matchit | 0.8.4 | MIT AND BSD-3-Clause |
+| memchr | 2.8.3 | Unlicense OR MIT |
+| mime | 0.3.17 | MIT OR Apache-2.0 |
+| mio | 1.2.4 | MIT |
+| once_cell | 1.21.4 | MIT OR Apache-2.0 |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
+| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT |
+| ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 |
+| rand | 0.9.5 | MIT OR Apache-2.0 |
+| rand_chacha | 0.9.0 | MIT OR Apache-2.0 |
+| rand_core | 0.9.5 | MIT OR Apache-2.0 |
+| rusqlite | 0.32.1 | MIT |
+| serde | 1.0.229 | MIT OR Apache-2.0 |
+| serde_core | 1.0.229 | MIT OR Apache-2.0 |
+| serde_json | 1.0.151 | MIT OR Apache-2.0 |
+| sha1 | 0.10.7 | MIT OR Apache-2.0 |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 |
+| slab | 0.4.12 | MIT |
+| smallvec | 1.16.3 | MIT OR Apache-2.0 |
+| socket2 | 0.6.5 | MIT OR Apache-2.0 |
+| sync_wrapper | 1.0.2 | Apache-2.0 |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 |
+| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT |
+| tokio | 1.53.2 | MIT |
+| tokio-tungstenite | 0.29.0 | MIT |
+| tower | 0.5.3 | MIT |
+| tower-layer | 0.3.3 | MIT |
+| tower-service | 0.3.3 | MIT |
+| tungstenite | 0.29.0 | MIT OR Apache-2.0 |
+| typenum | 1.20.1 | MIT OR Apache-2.0 |
+| unicode-general-category | 1.1.0 | Apache-2.0 |
+| unicode-normalization | 0.1.25 | MIT OR Apache-2.0 |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 |
+| windows-sys | 0.59.0 | MIT OR Apache-2.0 |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 |
+| windows-targets | 0.52.6 | MIT OR Apache-2.0 |
+| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 |
+| zerocopy | 0.8.62 | BSD-2-Clause OR Apache-2.0 OR MIT |
+| zmij | 1.0.23 | MIT |
+
+Build-time only (procedural macros, not part of the executable): `proc-macro2`, `quote`, `syn` (MIT OR Apache-2.0) and
+`unicode-ident` ((MIT OR Apache-2.0) AND Unicode-3.0).
+
+**SQLite**, compiled into the executable by `libsqlite3-sys` (`bundled` feature) for the read-only Sonar import, is in the
+public domain (https://sqlite.org/copyright.html). The .NET build ships the same library through Microsoft.Data.Sqlite.
+
+The UI files under `src/AudioMixer.App/wwwroot` are embedded into the executable; their notices are in the section above.

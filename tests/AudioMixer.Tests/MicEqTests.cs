@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace AudioMixer.Tests;
 
 /// <summary>The mic EQ stage (placement in the chain), mic/channel preset categories and the Sonar mic import.</summary>
+[Collection(AllocationCollection.Name)]
 public class MicEqTests : IDisposable
 {
     private const int Rate = 48000;
@@ -192,10 +193,9 @@ public class MicEqTests : IDisposable
                 }
             }
         }
-        Sequence(); // warm up: JIT and first-time paths (crossfades) run once
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        Sequence(); // off -> on again, then two more changes
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        // Warm-up run (JIT and first-time paths such as the crossfades), then the measured run (off -> on again, then two more
+        // changes), both on one dedicated thread.
+        Assert.Equal(0, Allocation.Measure(Sequence));
         // A 1 kHz sine at <= 0.71 peak moves at most ~0.093 per sample at 48 kHz; a click would be a much larger jump.
         Assert.True(maxStep < 0.12f, $"max step {maxStep}");
     }

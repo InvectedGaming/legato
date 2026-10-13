@@ -24,16 +24,25 @@ public sealed class SettingsStore
     public static string DefaultPath =>
         System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "audiomixer", "settings.json");
 
+    /// <summary>
+    /// Path of the one-time backup kept when a file written by an older version is migrated: <c>settings.json.bak-v&lt;old&gt;</c>
+    /// (docs/BEHAVIOUR.md "Settings file").
+    /// </summary>
+    public string BackupPath(int oldVersion) => Path + ".bak-v" + oldVersion;
+
     public MixerSettings Load()
     {
         try
         {
             if (File.Exists(Path))
             {
-                var s = JsonSerializer.Deserialize<MixerSettings>(File.ReadAllText(Path), JsonOptions);
+                var bytes = File.ReadAllBytes(Path);
+                var s = JsonSerializer.Deserialize<MixerSettings>(new System.Text.UTF8Encoding(false).GetString(StripBom(bytes)), JsonOptions);
                 if (s is not null)
                 {
+                    var fileVersion = s.Version; // what the file says; Normalize sets the current version
                     s.Normalize();
+                    if (fileVersion < MixerSettings.CurrentVersion) KeepBackup(fileVersion, bytes);
                     return s;
                 }
             }
@@ -46,6 +55,22 @@ public sealed class SettingsStore
         var fresh = new MixerSettings();
         fresh.Normalize();
         return fresh;
+    }
+
+    private static ReadOnlySpan<byte> StripBom(byte[] b) =>
+        b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? b.AsSpan(3) : b;
+
+    /// <summary>Copies the original bytes of an older file to <see cref="BackupPath"/> before it is rewritten as version 4.
+    /// An existing backup is never overwritten, so it keeps the first migrated original.</summary>
+    private void KeepBackup(int fileVersion, byte[] bytes)
+    {
+        try
+        {
+            using var f = new FileStream(BackupPath(fileVersion), FileMode.CreateNew, FileAccess.Write);
+            f.Write(bytes);
+        }
+        catch (IOException) { } // already there (or not writable): the migration goes ahead without a new backup
+        catch (UnauthorizedAccessException) { }
     }
 
     public void Save(MixerSettings settings)
