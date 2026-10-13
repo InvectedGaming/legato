@@ -1,11 +1,12 @@
 // Live mixer state. One WebSocket (/api/v1/events) keeps `mixer` current: snapshot, versioned deltas, gap -> resync.
 // Each top-level section is exposed as its own computed signal; applyEvent keeps untouched sections by reference,
 // so a sessions update does not re-render the EQ, and an engine tick does not re-render the faders.
-import { computed, signal } from "@preact/signals";
+import { computed, effect, signal } from "@preact/signals";
 import { WS_TOKEN_PROTOCOL, type ChannelId, type State, type VersionInfo } from "@client";
 import { api, token } from "./api";
 import { ingest } from "./sync";
 import { pushMeters, resetMeters } from "./meters";
+import { renameStatus } from "./rename";
 
 export type LinkStatus =
   | "starting" // nothing loaded yet
@@ -33,8 +34,13 @@ export const eqs = computed(() => mixer.value?.eq ?? []);
 export const presets = computed(() => mixer.value?.presets ?? []);
 export const micProcessing = computed(() => mixer.value?.micProcessing ?? null);
 export const deviceNames = computed(() => mixer.value?.deviceNames ?? null);
-/** Live helper status: capabilities.deviceRename only says what was true when /version was read. */
-export const canRenameDevices = computed(() => mixer.value?.deviceNames.helperAvailable ?? caps.value?.deviceRename ?? false);
+/** Rename in Windows: gated by capabilities.deviceRename, with the reason from deviceRenameError (see lib/rename.ts). */
+export const renameState = computed(() =>
+  renameStatus({ capability: caps.value?.deviceRename, versionError: info.value?.deviceRenameError, names: mixer.value?.deviceNames }),
+);
+export const canRenameDevices = computed(() => renameState.value.can);
+/** App routing changes nothing in Windows (--fake-routing, or --no-audio). */
+export const routingSimulated = computed(() => info.value?.routingSimulated ?? false);
 export const interactive = computed(() => link.value === "live");
 
 export function channelName(id: ChannelId | string | null | undefined): string {
@@ -147,6 +153,16 @@ export async function start(): Promise<void> {
     }
   }
   boot();
+  // The helper came up or went away since /version was read: re-read it, so capabilities.deviceRename and
+  // deviceRenameError follow the live status (the gate uses the capability).
+  let asked: boolean | undefined;
+  effect(() => {
+    const live = mixer.value?.deviceNames.helperAvailable;
+    const cap = caps.peek()?.deviceRename;
+    if (live === undefined || cap === undefined || live === cap || live === asked) return;
+    asked = live; // once per change of the live status, so a lagging /version cannot cause a request per delta
+    void loadInfo();
+  });
   document.addEventListener("visibilitychange", () => {
     // Coming back to a tab whose socket died while hidden: retry now instead of waiting out the backoff.
     if (document.visibilityState === "visible" && !ws && link.value !== "unauthorized") schedule(0, boot);

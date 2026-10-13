@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import type { ChannelId } from "@client";
 import { IconArrowBackUp, IconRefresh, IconSearch } from "@tabler/icons-preact";
 import * as cmd from "../lib/commands";
-import { caps, channelName, interactive, limits, refreshSessions, sessions } from "../lib/store";
+import { caps, channelName, interactive, limits, refreshSessions, routingSimulated, sessions } from "../lib/store";
 import { inkOf } from "./Apps";
 import { Dialog } from "./Dialog";
 
@@ -35,9 +35,16 @@ export function AppsPanel() {
           Reset all apps
         </button>
       </div>
-      <p class="field-hint apps-note">
-        Routing sets the app's output device in Windows, which keeps it after the mixer closes. Some apps switch only after they restart playback.
-      </p>
+      {routingSimulated.value ? (
+        <p class="field-hint apps-note">
+          <b>Routing is simulated.</b> This mixer was started with --no-audio or --fake-routing: routes stay in this mixer until it stops, and Windows
+          keeps every app on its current device.
+        </p>
+      ) : (
+        <p class="field-hint apps-note">
+          Routing sets the app's output device in Windows, which keeps it after the mixer closes. Some apps switch only after they restart playback.
+        </p>
+      )}
 
       {all.length === 0 ? (
         <div class="empty">

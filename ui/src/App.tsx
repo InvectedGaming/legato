@@ -1,4 +1,4 @@
-import { IconAlertTriangle, IconPlugConnectedX, IconReload, IconX } from "@tabler/icons-preact";
+import { IconAlertTriangle, IconPlugConnectedX, IconReload, IconTestPipe, IconX } from "@tabler/icons-preact";
 import type { ComponentChildren } from "preact";
 import { AppChip, dropTarget } from "./components/Apps";
 import { AppsPanel } from "./components/AppsPanel";
@@ -8,7 +8,7 @@ import { MicPanel } from "./components/MicPanel";
 import { ChannelStrip, MasterStrip } from "./components/Strip";
 import { SystemPanel } from "./components/SystemPanel";
 import { dismiss, notices } from "./lib/notices";
-import { appAlive, caps, channels, deviceNames, engine, info, link, master, mixer, sessions } from "./lib/store";
+import { appAlive, caps, channels, deviceNames, engine, info, link, master, mixer, routingSimulated, sessions } from "./lib/store";
 import { draggingPid, openPanel, panelTab, type PanelTab } from "./lib/view";
 
 function StatusChips() {
@@ -30,6 +30,17 @@ function StatusChips() {
           <span class="status-light" aria-hidden="true" />
           {label}
           {e.status === "ok" && <span class="status-sub num">{drift} ppm</span>}
+        </button>
+      )}
+      {routingSimulated.value && (
+        <button
+          type="button"
+          class="status-chip is-simulated"
+          onClick={() => openPanel("apps")}
+          title="Started with --no-audio or --fake-routing: routes stay in this mixer and Windows keeps every app on its current device. Open Apps."
+        >
+          <IconTestPipe size={14} stroke={2} aria-hidden="true" />
+          Routing simulated
         </button>
       )}
       <span class={`status-chip is-link-${l}`} role="status">

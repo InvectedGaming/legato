@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { IconAlertTriangle, IconCircleCheck, IconDownload, IconRefresh, IconUpload } from "@tabler/icons-preact";
 import * as cmd from "../lib/commands";
 import { notify } from "../lib/notices";
-import { canRenameDevices, caps, channelName, deviceNames, engine, info, interactive, settingsPath } from "../lib/store";
+import { caps, channelName, deviceNames, engine, info, interactive, renameState, settingsPath } from "../lib/store";
 import { inkOf } from "./Apps";
 import { Switch } from "./Controls";
 import { Dialog } from "./Dialog";
@@ -89,25 +89,26 @@ function DeviceNames() {
   const d = deviceNames.value;
   const live = interactive.value;
   if (!d) return null;
-  const can = canRenameDevices.value && live;
+  const status = renameState.value;
+  const can = status.can && live;
   return (
     <section class="sys-block" aria-labelledby="sys-names">
       <div class="sys-head">
         <h3 id="sys-names">Windows device names</h3>
-        <span class={`badge ${d.helperAvailable ? "badge-ok" : ""}`}>
-          {d.helperAvailable ? `Helper ${d.helperVersion ?? ""}`.trim() : "Helper not installed"}
+        <span class={`badge ${status.can ? "badge-ok" : status.helperMissing ? "" : "badge-warn"}`}>
+          {status.can ? `Helper ${d.helperVersion ?? ""}`.trim() : status.helperMissing ? "Helper not installed" : "Renaming unavailable"}
         </span>
         <button type="button" class="btn btn-quiet btn-sm" disabled={!live} onClick={() => cmd.checkHelper()}>
           <IconRefresh size={14} stroke={1.75} aria-hidden="true" />
           Check again
         </button>
       </div>
-      {d.helperAvailable ? (
+      {status.can ? (
         <div class="sys-row">
           <Switch label="Re-apply names when the mixer starts" checked={d.reapplyOnStart} disabled={!live} onChange={(v) => cmd.setReapply(v)} />
         </div>
-      ) : (
-        <div class="callout">
+      ) : status.helperMissing ? (
+        <div class="callout" role="status">
           <p>
             Windows, Discord and OBS show the cables as <b>Line 1</b> to <b>Line 6</b>. The optional helper service renames them to your
             channel names. It runs as SYSTEM, so install it only if you want this. From the repo folder:
@@ -116,7 +117,14 @@ function DeviceNames() {
             <li>Normal PowerShell: <code>powershell -ExecutionPolicy Bypass -File scripts\publish-helper.ps1</code></li>
             <li>PowerShell as administrator: <code>scripts\install-helper.ps1 -ManifestSha256 &lt;hash from step 1&gt;</code></li>
           </ol>
-          {d.helperError && <p class="field-hint">Helper status: {d.helperError}</p>}
+          <p class="field-hint">Why renaming is off: {status.reason}</p>
+        </div>
+      ) : (
+        <div class="callout" role="status">
+          <p>
+            <b>Can't rename in Windows right now.</b> The helper is installed but this mixer can't use it, so Rename and Restore are off.
+          </p>
+          <p class="field-hint">Why: {status.reason}</p>
         </div>
       )}
       <div class="table-wrap">

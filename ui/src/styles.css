@@ -504,6 +504,12 @@ button {
 button.status-chip {
   cursor: pointer;
 }
+/* Simulated routing: told by a dashed outline, an icon and words, never by hue alone. */
+.status-chip.is-simulated {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  color: var(--text);
+}
 .status-sub {
   color: var(--text-3);
   font-weight: 400;

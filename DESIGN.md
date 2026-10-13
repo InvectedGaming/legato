@@ -47,13 +47,16 @@ Raises taken from the challengers the direction was weighed against (impeccable 
 ## Layout
 
 - **Top bar**: wordmark, engine status chip (healthy / degraded / down, plus the largest drift correction; opens the
-  System tab), connection chip (Connected / Reconnecting / Offline / No access; not "Live", which reads as "mic live").
+  System tab), connection chip (Connected / Reconnecting / Offline / No access; not "Live", which reads as "mic live"),
+  and a dashed "Routing simulated" chip when `/version` says `routingSimulated` (a `--no-audio` or `--fake-routing` dev
+  instance; opens Apps, whose note says Windows is not changed).
 - **Banner** under the bar only when something is wrong: socket lost (controls pause and dim, last state stays
   visible), engine degraded or down (first problem, "Details" opens System).
 - **Mixer**: tray, then Master, Game, Chat, Media, Aux, a wider gap, Mic. ChatMix spans the four app channels under
   them. Strip names are 17 px semibold, readable across a desk.
   Each strip: colour cap, name (double-click, Enter or F2 to rename; empty resets), dots menu (rename, reset name,
-  rename in Windows or the helper hint), a fixed-height block (cable line, routed apps or device pickers), then the
+  rename in Windows and restore, gated by `capabilities.deviceRename`; without it, the reason from `deviceRenameError`
+  and a link to System, which shows the two-step install when the helper is missing), a fixed-height block (cable line, routed apps or device pickers), then the
   faders. Strips line up: faders, values, mutes and footers sit at the same height in every strip.
 - **Fader column**: label, vertical fader with the meter beside it, the fader's dB, the channel's total gain into that
   mix (only when it differs), mute. Channel strips also show the pre-fader input meter on the left; Master shows each

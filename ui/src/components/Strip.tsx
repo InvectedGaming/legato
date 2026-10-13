@@ -3,7 +3,8 @@ import type { Channel, MasterMix } from "@client";
 import { IconAdjustmentsHorizontal, IconAlertTriangle, IconDots, IconRefresh, IconWaveSine } from "@tabler/icons-preact";
 import * as cmd from "../lib/commands";
 import { db } from "../lib/format";
-import { canRenameDevices, caps, deviceNames, engine, eqs, interactive, limits, micProcessing, sessions } from "../lib/store";
+import { caps, renameState, deviceNames, engine, eqs, interactive, limits, micProcessing, sessions } from "../lib/store";
+import { windowsNameEntries } from "../lib/rename";
 import { openPanel } from "../lib/view";
 import { AppChip, dropTarget, routableIds } from "./Apps";
 import { InlineName, useRenameTrigger } from "./Controls";
@@ -16,30 +17,16 @@ import { Meter } from "./Meter";
 function windowsNameItems(target: string, displayName: string): MenuItem[] {
   const line = deviceNames.value?.lines.find((l) => l.target === target);
   if (!line) return [];
-  if (!canRenameDevices.value) {
-    return [
-      { kind: "separator" },
-      {
-        kind: "note",
-        text: "Windows shows this cable as “Line " + line.line + "”. Renaming it in Windows needs the optional helper service.",
-      },
-      { label: "How to install the helper", onSelect: () => openPanel("system") },
-    ];
-  }
+  const run = {
+    rename: () => cmd.renameDevice(target, {}),
+    restore: () => cmd.renameDevice(target, { restore: true }),
+    "open-system": () => openPanel("system"),
+  };
   return [
     { kind: "separator" },
-    {
-      label: "Rename in Windows",
-      hint: line.appliedName === displayName && line.upToDate ? "done" : `as ${displayName}`,
-      disabled: line.appliedName === displayName && line.upToDate,
-      onSelect: () => cmd.renameDevice(target, {}),
-    },
-    {
-      label: "Restore Windows name",
-      hint: `Line ${line.line}`,
-      disabled: !line.appliedName,
-      onSelect: () => cmd.renameDevice(target, { restore: true }),
-    },
+    ...windowsNameEntries(renameState.value, line, displayName).map((e): MenuItem =>
+      e.kind === "note" ? e : { label: e.label, hint: e.hint, disabled: e.disabled, onSelect: run[e.action] },
+    ),
   ];
 }
 
