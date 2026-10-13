@@ -131,7 +131,7 @@ public static class ApiEndpoints
             .WithName("listSessions").WithTags("Sessions").WithSummary("Apps with audio sessions (re-enumerated on each call)");
         api.MapGet("/sessions/{pid}", (uint pid, StateTracker t) => TypedResults.Ok(FindSession(t.RefreshSessions(), pid)))
             .WithName("getSession").WithTags("Sessions").WithSummary("One app session")
-            .ProducesProblem(404);
+            .ProducesProblem(400).ProducesProblem(404);
         api.MapPut("/sessions/{pid}/route", (uint pid, RouteUpdate body, MixerService svc, StateTracker t) =>
             {
                 var v = new Validator();
@@ -149,7 +149,7 @@ public static class ApiEndpoints
                 return TypedResults.Ok(FindSession(t.RefreshSessions(), pid));
             })
             .WithName("resetSessionRoute").WithTags("Sessions").WithSummary("Put an app back on the Windows default output")
-            .ProducesProblem(404).ProducesProblem(503);
+            .ProducesProblem(400).ProducesProblem(404).ProducesProblem(503);
         api.MapPost("/sessions/reset-routes", (MixerService svc, StateTracker t) =>
             {
                 svc.ResetAllApps();

@@ -203,7 +203,7 @@ public class EqSettingsTests : IDisposable
         var chat = FixtureSonarSource.Rows().Single(r => r.Role == 2);
         var m = SonarImport.Map(chat.Data);
         Assert.False(m.Values.Enabled); // globalEnableState false
-        Assert.False(m.Values.Bands[0].Enabled); // parametricEQ.enabled false
+        Assert.All(m.Values.Bands, b => Assert.False(b.Enabled)); // parametricEQ.enabled false: every band, listed or not
         Assert.Contains("noiseReductionState", m.IgnoredFields);
         Assert.Contains("noiseGateState", m.IgnoredFields);
     }

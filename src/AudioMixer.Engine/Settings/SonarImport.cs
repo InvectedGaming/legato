@@ -174,6 +174,9 @@ public static class SonarImport
                     warnings.Add($"{path}: unknown filter type '{typeName}', band disabled.");
                 }
             }
+            // parametricEQ.enabled false switches the whole parametric EQ off: every band, also those the config does not list.
+            if (!eqOn)
+                foreach (var b in v.Bands) b.Enabled = false;
         }
         v.Normalize(category);
         return new SonarMapped(v, ignored, warnings);

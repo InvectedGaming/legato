@@ -191,11 +191,13 @@ public class RestContractTests
         var m = await Read<Master>(await c.GetAsync("/api/v1/master"));
         Assert.Equal(FakeEndpoints.Headphones, m.Monitoring.OutputDevice!.Id);
         Assert.False(m.Monitoring.Renameable);
+        Assert.Equal(m.Streaming.DefaultName, m.Streaming.Name); // a fresh streaming name is its default
         var r = await Patch(c, "/api/v1/master", """{"monitoring":{"volume":50},"streaming":{"name":"OBS","muted":true}}""");
         var updated = await Read<Master>(r);
         Assert.Equal(50, updated.Monitoring.Fader.Volume);
         Assert.Equal("OBS", updated.Streaming.Name);
         Assert.True(updated.Streaming.Fader.Muted);
+        Assert.Equal(m.Streaming.DefaultName, (await Read<Master>(await Patch(c, "/api/v1/master", """{"streaming":{"name":""}}"""))).Streaming.Name);
         // Master monitor at 50 = -12 dB lands in every channel's effective monitoring gain.
         var game = await Read<Channel>(await c.GetAsync("/api/v1/channels/game"));
         Assert.Equal(-12, game.Effective.MonitoringDb);

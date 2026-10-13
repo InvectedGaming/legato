@@ -48,7 +48,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 - **Unknown request properties are rejected** with 400. This catches typos such as `volum`.
 - `GET` reads data. `PATCH` updates part of a resource: properties you leave out (or set to `null`) do not change, and all changes in one request apply together. `PUT` replaces one value or selection. `POST` runs an action. `DELETE` removes a route.
 - Every successful mutation returns the updated resource with status **200**.
-- Every `/api/v1` response has the header `X-State-Version` with the state version after the request.
+- Every successful (2xx) `/api/v1` response has the header `X-State-Version` with the state version after the request. Error responses may omit it.
 - Request bodies need `Content-Type: application/json`. Any other content type returns 415.
 - Ids in the path: an unknown id returns **404** (for example `/channels/stream` or `/sessions/999`). A value with the wrong format returns **400** (for example `/sessions/abc`).
 - Ids in the body: an unknown device id returns **404**. Other bad values (out of range, wrong type, an unknown enum string) return **400**.
@@ -111,7 +111,7 @@ Authorization: Bearer <token>
 | GET | `/sessions` | | `AppSession[]` (reads Windows sessions again) | |
 | GET | `/sessions/{pid}` | | `AppSession` | 400, 404 |
 | PUT | `/sessions/{pid}/route` | `{ "channel": "game" }` | `AppSession` | 400, 404, 409, 503 |
-| DELETE | `/sessions/{pid}/route` | | `AppSession` | 404, 503 |
+| DELETE | `/sessions/{pid}/route` | | `AppSession` | 400, 404, 503 |
 | POST | `/sessions/reset-routes` | | `AppSession[]` | 503 |
 | GET | `/eq` | | `ChannelEq[]` (game, chat, media, aux, mic) | |
 | GET | `/channels/{channelId}/eq` | | `ChannelEq` (also `mic`) | 404 |
@@ -200,6 +200,7 @@ returns the whole chain:
 - The ranges are in `limits.micProcessing` from `GET /version`. A value outside its range returns 400 `validation_failed` with the field path (for example `gate.thresholdDb`). An empty body returns 400 too.
 - `noiseSuppression.available` is false if the RNNoise library could not be loaded. `active` is true only when the denoiser runs now (chain and stage on, library loaded, the mic running at 8000..192000 Hz). Otherwise `status` gives the reason as display text. `resampled` is true when the mic does not run at 48 kHz.
 - `latencyMs` is the delay the chain adds right now.
+- Defaults (a new settings file, and what `reset` restores): chain off; `inputGain` 0 dB; `highPass` 80 Hz; `noiseSuppression` strength 100; `gate` threshold -50 dB, hysteresis 6 dB, attack 1 ms, hold 100 ms, release 150 ms, range -60 dB; `compressor` simple, amount 50 (manual values: threshold -18 dB, ratio 3, attack 5 ms, release 120 ms, knee 6 dB, makeup 0 dB); `limiter` ceiling -1 dBFS, release 50 ms. Every stage switch is on. `compressor.effective` for a simple `amount` is computed by the server and is not specified further.
 - The settings are saved with the other settings (`mic.processing` in the settings document; the mic EQ in `eq.Mic`). Settings files from before this feature get the defaults with processing **off**, so the mic sounds the same until the user turns it on.
 - `POST /channels/mic/processing/reset` also puts the mic EQ back to the mic Flat preset (on). It emits `eq.updated` and `mic.processing.updated` (two versions).
 - Live values (input and output level, gate open or closed, gain reduction) are in the `meters` event, under `micProcessing`.
@@ -211,7 +212,7 @@ PATCH /api/v1/master
 { "monitoring": { "volume": 80 }, "streaming": { "name": "OBS", "muted": false } }
 ```
 
-Renaming `monitoring` returns 400.
+Renaming `monitoring` returns 400. `streaming.name: ""` resets the name to `streaming.defaultName` (`Stream`); names follow the channel name rules (trimmed, at most `limits.nameMaxLength`).
 
 ### ChatMix
 
@@ -288,7 +289,7 @@ returns the `ChannelEq`:
 
 - `bands` in a PATCH lists only the bands to change, each with its `index` (0..9, at most once per request). Out-of-range values return 400 `validation_failed` with field paths such as `bands[0].frequency`. Values are never clamped silently.
 - `presetId` is the preset last applied. `modified` is true when the values differ from that preset (Sonar's "modified" marker). `PUT /channels/{id}/eq/preset` copies a preset's values into the channel and clears `modified`; sending the same preset again reverts edits.
-- `GET /channels/{id}/eq/response?points=N` (2..`limits.eq.responsePointsMax`, default 128) returns the magnitude curve, log-spaced from 20 Hz to 20 kHz, computed at 48 kHz: `{ channel, enabled, sampleRate, points: [ { frequency, gainDb } ] }`. It shows the configured values even when `enabled` is false. Draw it as-is; a UI needs no DSP code.
+- `GET /channels/{id}/eq/response?points=N` (2..`limits.eq.responsePointsMax`, default 128) returns the magnitude curve, log-spaced from 20 Hz to 20 kHz, computed at 48 kHz: `{ channel, enabled, sampleRate, points: [ { frequency, gainDb } ] }`. It shows the configured values even when `enabled` is false. `frequency` is rounded to 0.01 Hz and `gainDb` to 0.001 dB. Draw it as-is; a UI needs no DSP code.
 - EQ values are stored in the settings document (`GET /settings`), so a settings backup includes them.
 
 ### Mic EQ
@@ -330,7 +331,7 @@ A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel
 - By default only your own configs (`is_preset = 0`, Sonar's "Custom" per channel) are imported. `{ "includeBuiltIn": true }` also imports the presets SteelSeries ships (several hundred, mostly per game). `builtInSkipped` counts the ones not requested.
 - Roles (`configs.vad`): 1 game, 2 chat, 3 mic, 4 media, 5 aux. Mic configs become **mic presets** (`category: "mic"`, named "Sonar Mic: ..."). These values come from the database contents. They are not the VAD driver role ids, which number the roles differently (Chat 0x1, Game 0x2, ChatCapture 0x3, Stream 0x4, Media 0x5, Aux 0x6).
 - Mic configs carry only `parametricEQ` and `globalEnableState` of what we import. Their mic-only processing (`noiseReductionState`, `noiseCancelingState`, `noiseGateState`, `automaticNoiseGateState`, `volumeStabilizerState`, `impactNoiseReductionState`, `acousticEchoCancelingState`) is not imported and is listed in `ignoredFields`. Set the mixer's own [mic processing](#mic-processing) instead.
-- Mapping: `parametricEQ.filter1..10` become bands 0..9 (`peakingEQ` peaking, `lowShelving` lowShelf, `highShelving` highShelf, `lowPass`, `highPass`, `notchFilter` notch; `qFactor` becomes `q`). `bassBoostState`, `trebleBoostState` and `voiceClarityState` values (when enabled) become the dB tone controls, `generalGain` the preamp, `globalEnableState` the global switch. `parametricEQ.enabled: false` disables every band.
+- Mapping: `parametricEQ.filter1..10` become bands 0..9 (`peakingEQ` peaking, `lowShelving` lowShelf, `highShelving` highShelf, `lowPass`, `highPass`, `notchFilter` notch; `qFactor` becomes `q`). `bassBoostState`, `trebleBoostState` and `voiceClarityState` values (when enabled) become the dB tone controls, `generalGain` the preamp, `globalEnableState` the global switch. `parametricEQ.enabled: false` disables all ten bands, including bands the config does not list.
 - Fields we do not support (virtual surround, reverb, smart volume, chat noise reduction, unknown keys) are skipped and listed per preset in `ignoredFields`. Out-of-range values are clamped and listed in `warnings`; an unknown filter type disables that band and is listed in both.
 - A re-import replaces the earlier import of the same Sonar config (`replaced: true`), so importing twice does not duplicate.
 - Returns `{ source, imported: [ { preset, replaced, ignoredFields, warnings } ], skipped: [ { name, role, reason } ], builtInSkipped }`. 404 if Sonar is not installed, 409 if the database cannot be read.
@@ -362,6 +363,7 @@ POST /api/v1/channels/chat/rename-device
 
 - Windows then shows the cable as `Discord (Virtual Audio Cable)`: the device description plus the driver's interface name.
 - Omit `name` to use the channel's display name. `{ "restore": true }` puts back the driver's name (`Line 2`). Restoring a line that was never renamed changes nothing.
+- Checks run in this order: an unknown channel id is 404; then the request body is validated (400, below), with or without the helper; only then is the helper asked (503 `helper_unavailable` when it is missing).
 - Names: 1 to `deviceNames.nameMaxLength` (32) characters after trimming; letters, digits, single spaces and `-_.,'&+!()[]#@~`. Control, format (bidi, zero-width) and path characters are rejected (400 `validation_failed`). Driver labels such as `Line 3` are reserved.
 - The streaming mix's cable (line 6) is renamed with `POST /master/streaming/rename-device`.
 - The mixer stores the names (`windowsDeviceNames` in the settings). At start, when `reapplyOnStart` is true and the helper is available, it renames lines again whose Windows name differs, for example after a VAC update reset them.

@@ -79,7 +79,7 @@ public static class ApiMapper
         return new Master(
             new MasterMix(MixId.Monitoring, "Monitoring", "Monitoring", false, F(m.Monitor),
                 m.OutputDevice is null ? null : D(m.OutputDevice, outId), null),
-            new MasterMix(MixId.Streaming, m.StreamName, "Streaming", true, F(m.Stream), null, V(m.StreamVirtual, appsRecord: true)));
+            new MasterMix(MixId.Streaming, m.StreamName, ChannelId.Stream.ToString() /* the name an empty rename restores */, true, F(m.Stream), null, V(m.StreamVirtual, appsRecord: true)));
     }
 
     public static ChatMix ChatMix(MixerStateDto s)

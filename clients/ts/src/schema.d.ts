@@ -3475,6 +3475,15 @@ export interface operations {
                     "application/json": components["schemas"]["AppSession"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
             /** @description The API token is missing or wrong (code unauthorized). */
             401: {
                 headers: {
@@ -3586,6 +3595,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppSession"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
             /** @description The API token is missing or wrong (code unauthorized). */
