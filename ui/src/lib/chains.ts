@@ -3,10 +3,20 @@
 // scale mapping. No audio math: latencies, defaults, ranges and allowed placements all come from the server's catalog
 // and chain; the functions here only rearrange them.
 
-export type EffectScale = "linear" | "log" | "db";
-export type ChainKind = "mic" | "app";
+import type { components } from "@client";
 
-export interface EffectParam {
+type Sch = components["schemas"];
+export type EffectParam = Sch["EffectParam"];
+export type EffectDef = Sch["Effect"];
+export type ChainStage = Sch["ChainStage"];
+export type Chain = Sch["Chain"];
+/** PUT /channels/{id}/chain: a full replace. A stage without an id is new; the server assigns one. */
+export type ChainPut = Sch["ChainUpdate"];
+export type StageMeter = Sch["StageMeters"];
+export type ChainKind = Sch["ChainChannelKind"];
+
+/** A number parameter with its range resolved (the catalog gives null ranges only for non-number types). */
+export interface NumParam {
   key: string;
   label: string;
   unit: string;
@@ -14,50 +24,26 @@ export interface EffectParam {
   max: number;
   default: number;
   step: number;
-  scale: EffectScale;
+  scale: EffectParam["scale"];
 }
 
-export interface EffectDef {
-  type: string;
-  name: string;
-  category: string;
-  description: string;
-  allowedOn: ChainKind[];
-  singleton: boolean;
-  latencyMs: number;
-  params: EffectParam[];
+export const isNumParam = (p: EffectParam): boolean => p.type === "number" && p.min !== null && p.max !== null;
+
+/** A number parameter's range as numbers (callers check isNumParam first). */
+export function numParam(p: EffectParam): NumParam {
+  const min = p.min ?? 0;
+  const max = p.max ?? 1;
+  return { key: p.key, label: p.label, unit: p.unit, min, max, default: typeof p.default === "number" ? p.default : min, step: p.step ?? 0, scale: p.scale };
 }
 
-export interface ChainStage {
-  id: string;
-  type: string;
-  enabled: boolean;
-  params: Record<string, number>;
-  latencyMs: number;
+/** A stage's number parameter (its default when the stage has none or something else). */
+export function numValue(stage: ChainStage, p: EffectParam): number {
+  const v = stage.params[p.key];
+  return typeof v === "number" ? v : numParam(p).default;
 }
 
-export interface Chain {
-  channelId: string;
-  enabled: boolean;
-  stages: ChainStage[];
-  latencyMs: number;
-  maxStages: number;
-}
-
-/** PUT /channels/{id}/chain: a full replace. A stage without an id is new; the server assigns one. */
-export interface ChainPut {
-  enabled?: boolean;
-  stages: { id?: string; type: string; enabled: boolean; params?: Record<string, number> }[];
-}
-
-/** Live values per stage (meters frame). Every field is optional: a stage reports what it has. */
-export interface StageMeter {
-  in?: number;
-  out?: number;
-  gainReductionDb?: number;
-  gateOpen?: boolean;
-  active?: boolean;
-}
+/** Catalog categories are ids ("dynamics"); shown with a capital. */
+export const categoryLabel = (c: string): string => (c ? c[0]!.toUpperCase() + c.slice(1) : c);
 
 /** Stages created in the editor carry a local id until the server answers with its own. */
 export const TEMP_PREFIX = "new:";
@@ -81,8 +67,8 @@ export function moveStage(stages: readonly ChainStage[], from: number, to: numbe
 
 /** A new stage of `def`, on, at its catalog defaults. */
 export function newStage(def: EffectDef, id = tempId()): ChainStage {
-  const params: Record<string, number> = {};
-  for (const p of def.params) params[p.key] = p.default;
+  const params: Record<string, unknown> = {};
+  for (const p of def.params) params[p.key] = structuredClone(p.default);
   return { id, type: def.type, enabled: true, params, latencyMs: def.latencyMs };
 }
 
@@ -112,7 +98,7 @@ export function removeStage(stages: readonly ChainStage[], id: string): { stages
  * and settings. It gets a new local id: the server assigns ids, and the old one no longer exists there.
  */
 export function restoreStage(stages: readonly ChainStage[], r: Removed): ChainStage[] {
-  return insertStage(stages, r.index, { ...r.stage, params: { ...r.stage.params }, id: tempId() });
+  return insertStage(stages, r.index, { ...r.stage, params: structuredClone(r.stage.params), id: tempId() });
 }
 
 /** A copy of a stage (same type, switch and settings) right after it. */
@@ -120,7 +106,7 @@ export function duplicateStage(stages: readonly ChainStage[], id: string): Chain
   const i = stages.findIndex((s) => s.id === id);
   if (i < 0) return stages.slice();
   const s = stages[i]!;
-  return insertStage(stages, i + 1, { ...s, params: { ...s.params }, id: tempId() });
+  return insertStage(stages, i + 1, { ...s, params: structuredClone(s.params), id: tempId() });
 }
 
 /** Sets one stage's switch. */
@@ -128,11 +114,14 @@ export function setStageEnabled(stages: readonly ChainStage[], id: string, enabl
   return stages.map((s) => (s.id === id ? { ...s, enabled } : s));
 }
 
-/** The PUT body for a chain as the editor shows it. Local ids are left out so the server assigns real ones. */
+/**
+ * The PUT body for a chain as the editor shows it. An existing stage is sent by id (the server keeps its state); a stage
+ * made here (added, duplicated, restored by undo) is sent without id and with its params, so the server creates it.
+ */
 export function toPut(enabled: boolean, stages: readonly ChainStage[]): ChainPut {
   return {
     enabled,
-    stages: stages.map((s) => ({ ...(isTemp(s.id) ? {} : { id: s.id }), type: s.type, enabled: s.enabled, params: { ...s.params } })),
+    stages: stages.map((s) => (isTemp(s.id) ? { type: s.type, enabled: s.enabled, params: structuredClone(s.params) } : { id: s.id, type: s.type, enabled: s.enabled })),
   };
 }
 
@@ -246,42 +235,40 @@ export function orderingHints(stages: readonly ChainStage[]): Hint[] {
 /** Slider resolution for log parameters (positions 0..LOG_STEPS). */
 export const LOG_STEPS = 1000;
 
+const isLog = (p: NumParam) => p.scale === "log" && p.min > 0 && p.max > p.min;
+
 /** Position of a value on its slider: log parameters map log(value) evenly; linear and dB are the value itself. */
-export function toSlider(p: EffectParam, v: number): number {
-  if (p.scale === "log" && p.min > 0 && p.max > p.min) {
+export function toSlider(p: NumParam, v: number): number {
+  if (isLog(p)) {
     const t = (Math.log(clampTo(v, p)) - Math.log(p.min)) / (Math.log(p.max) - Math.log(p.min));
     return Math.round(t * LOG_STEPS);
   }
   return clampTo(v, p);
 }
 
-/** Inverse of toSlider, snapped to the parameter's step and range. */
-export function fromSlider(p: EffectParam, pos: number): number {
-  if (p.scale === "log" && p.min > 0 && p.max > p.min) {
-    const v = Math.exp(Math.log(p.min) + (pos / LOG_STEPS) * (Math.log(p.max) - Math.log(p.min)));
-    return snap(p, v);
-  }
+/** Inverse of toSlider, snapped to the parameter step and range. */
+export function fromSlider(p: NumParam, pos: number): number {
+  if (isLog(p)) return snap(p, Math.exp(Math.log(p.min) + (pos / LOG_STEPS) * (Math.log(p.max) - Math.log(p.min))));
   return snap(p, pos);
 }
 
 /** Slider attributes for a parameter. */
-export function sliderRange(p: EffectParam): { min: number; max: number; step: number } {
-  if (p.scale === "log" && p.min > 0 && p.max > p.min) return { min: 0, max: LOG_STEPS, step: 1 };
+export function sliderRange(p: NumParam): { min: number; max: number; step: number } {
+  if (isLog(p)) return { min: 0, max: LOG_STEPS, step: 1 };
   return { min: p.min, max: p.max, step: p.step > 0 ? p.step : (p.max - p.min) / 100 };
 }
 
-const clampTo = (v: number, p: EffectParam) => Math.min(p.max, Math.max(p.min, v));
+const clampTo = (v: number, p: NumParam) => Math.min(p.max, Math.max(p.min, v));
 
-export function snap(p: EffectParam, v: number): number {
+export function snap(p: NumParam, v: number): number {
   const step = p.step > 0 ? p.step : 0;
   const s = step ? Math.round((v - p.min) / step) * step + p.min : v;
   // round away float noise from the step arithmetic (0.1 * 3 = 0.30000000000000004)
-  const digits = stepDigits(p);
-  return clampTo(Number(s.toFixed(digits)), p);
+  return clampTo(Number(s.toFixed(stepDigits(p))), p);
 }
 
 /** Decimal places a parameter is shown with, from its step. */
-export function stepDigits(p: EffectParam): number {
+export function stepDigits(p: NumParam): number {
   if (!(p.step > 0) || Number.isInteger(p.step)) return 0;
   const s = String(p.step);
   const e = s.indexOf("e-");
@@ -289,47 +276,68 @@ export function stepDigits(p: EffectParam): number {
   return Math.min(4, s.split(".")[1]?.length ?? 0);
 }
 
-/** The parameter a node shows in its footer: the first one in the schema (the catalog lists the main one first). */
-export const keyParam = (def: EffectDef | undefined): EffectParam | undefined => def?.params[0];
+/** The values of a number parameter with only a few steps (a filter slope: 12 or 24), or null for a continuous one. */
+export function discreteValues(p: NumParam): number[] | null {
+  if (!(p.step > 0)) return null;
+  const n = Math.round((p.max - p.min) / p.step);
+  if (n < 1 || n > 3) return null;
+  return Array.from({ length: n + 1 }, (_, i) => Number((p.min + i * p.step).toFixed(stepDigits(p))));
+}
+
+/** The parameter a node shows in its footer: the first number parameter (the catalog lists the main one first). */
+export const keyParam = (def: EffectDef | undefined): EffectParam | undefined => def?.params.find(isNumParam);
 
 // ---------- the inspector layout, from the schema ----------
 
 export interface ParamControl {
   param: EffectParam;
-  /** knob for the one-knob compressor amount, a slider otherwise */
-  control: "knob" | "slider";
-  /** slider attributes (log parameters move evenly in log(value)) */
-  min: number;
-  max: number;
-  step: number;
+  /** knob: the one-knob compressor amount; slider: a continuous number; choice: an enum or a number with 2 to 4 values */
+  control: "knob" | "slider" | "choice";
+  /** for choice: the values in order */
+  options?: (string | number)[];
 }
 
 export interface InspectorLayout {
   view: "eq" | "compressor" | "gate" | "generic" | "none";
   /** shown at once */
   main: ParamControl[];
-  /** behind a disclosure (Advanced, or Timing and range for the gate) */
+  /** behind a disclosure */
   more: ParamControl[];
   moreLabel: string;
+  /** the compressor mode switch, when it has one */
+  mode?: EffectParam;
 }
 
-const ctl = (p: EffectParam, control: "knob" | "slider" = "slider"): ParamControl => ({ param: p, control, ...sliderRange(p) });
+function control(p: EffectParam): ParamControl | null {
+  if (p.type === "enum") return p.options?.length ? { param: p, control: "choice", options: p.options } : null;
+  if (!isNumParam(p)) return null; // eqBands and preset belong to the EQ view
+  const d = discreteValues(numParam(p));
+  return d ? { param: p, control: "choice", options: d } : { param: p, control: "slider" };
+}
+const controls = (ps: readonly EffectParam[]) => ps.map(control).filter((c): c is ParamControl => c !== null);
 const isThreshold = (p: EffectParam) => p.key.toLowerCase().includes("threshold");
 
 /**
- * Which controls a stage's editor shows, generated from the catalog schema. EQ adds the channel curve; a compressor
- * with an `amount` shows one knob with the rest under Advanced; a gate or expander leads with its threshold (drawn
- * over the live level) with the rest under Timing and range; anything else lists every parameter as a slider.
+ * Which controls a stage editor shows, generated from the catalog schema. EQ adds the curve and presets; a compressor
+ * with a mode and an amount shows the mode, one Amount knob in simple mode with the manual settings tucked away (or
+ * the manual settings in manual mode); a gate or expander leads with its threshold (drawn over the live level) with
+ * the rest under Timing and range; anything else lists its parameters (sliders, or a choice for enums and few-step numbers).
  */
-export function inspectorLayout(type: string, params: readonly EffectParam[]): InspectorLayout {
-  if (type === "eq") return { view: "eq", main: params.map((p) => ctl(p)), more: [], moreLabel: "" };
-  if (type === "compressor" && params.some((p) => p.key === "amount")) {
-    return { view: "compressor", main: params.filter((p) => p.key === "amount").map((p) => ctl(p, "knob")), more: params.filter((p) => p.key !== "amount").map((p) => ctl(p)), moreLabel: "Advanced" };
+export function inspectorLayout(type: string, params: readonly EffectParam[], values: Record<string, unknown> = {}): InspectorLayout {
+  if (type === "eq") return { view: "eq", main: controls(params), more: [], moreLabel: "" };
+  const amount = params.find((p) => p.key === "amount" && isNumParam(p));
+  if (type === "compressor" && amount) {
+    const mode = params.find((p) => p.key === "mode" && p.type === "enum");
+    const manual = !!mode && values[mode.key] === "manual";
+    const rest = controls(params.filter((p) => p !== amount && p !== mode));
+    if (manual) return { view: "compressor", main: rest, more: [], moreLabel: "", mode };
+    return { view: "compressor", main: [{ param: amount, control: "knob" }], more: rest, moreLabel: mode ? "Manual settings" : "Advanced", mode };
   }
-  if ((type === "gate" || type === "expander") && params.some(isThreshold)) {
-    const thr = params.find(isThreshold)!;
-    return { view: "gate", main: [ctl(thr)], more: params.filter((p) => p !== thr).map((p) => ctl(p)), moreLabel: "Timing and range" };
+  if ((type === "gate" || type === "expander") && params.some((p) => isThreshold(p) && isNumParam(p))) {
+    const thr = params.find((p) => isThreshold(p) && isNumParam(p))!;
+    return { view: "gate", main: controls([thr]), more: controls(params.filter((p) => p !== thr)), moreLabel: "Timing and range" };
   }
-  if (params.length === 0) return { view: "none", main: [], more: [], moreLabel: "" };
-  return { view: "generic", main: params.map((p) => ctl(p)), more: [], moreLabel: "" };
+  const all = controls(params);
+  if (all.length === 0) return { view: "none", main: [], more: [], moreLabel: "" };
+  return { view: "generic", main: all, more: [], moreLabel: "" };
 }

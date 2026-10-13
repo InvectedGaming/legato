@@ -3,7 +3,7 @@
 import type { components } from "@client";
 import type { PanelTab } from "./view";
 
-type Caps = (Partial<components["schemas"]["Capabilities"]> & { effectChains?: boolean }) | null | undefined;
+type Caps = Partial<components["schemas"]["Capabilities"]> | null | undefined;
 
 /** Work-panel tabs, in order. System is always there (it explains what is missing). */
 export function visibleTabs(caps: Caps): PanelTab[] {

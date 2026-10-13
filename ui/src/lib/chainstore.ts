@@ -3,8 +3,8 @@
 // duplicate, undo) is applied at once and sent as one PUT of the whole chain; the server's answer or event replaces
 // it, a failure puts the chain back as it was and says why (the same confirm/rollback rule as routing an app by drag).
 import { computed, effect, signal } from "@preact/signals";
-import type { Meters } from "@client";
-import { createLatest, describeProblem, token, writesBlocked } from "./api";
+import type { ChannelId, Meters } from "@client";
+import { api, createLatest, describeProblem, writesBlocked } from "./api";
 import { chainKind, pendingLatency, restoreStage, toPut, type Chain, type ChainPut, type ChainStage, type EffectDef, type Removed, type StageMeter } from "./chains";
 import { dismiss, notify } from "./notices";
 import { caps, interactive, link, mixer } from "./store";
@@ -18,30 +18,29 @@ export interface ChainApi {
   catalog(): Promise<ChainResult<EffectDef[]>>;
   get(channelId: string): Promise<ChainResult<Chain>>;
   put(channelId: string, body: ChainPut): Promise<ChainResult<Chain>>;
-  patch(channelId: string, stageId: string, body: { enabled?: boolean; params?: Record<string, number> }): Promise<ChainResult<ChainStage>>;
+  patch(channelId: string, stageId: string, body: StagePatch): Promise<ChainResult<Chain>>;
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<ChainResult<T>> {
+export type StagePatch = { enabled?: boolean; params?: Record<string, unknown> };
+
+type Res<T> = { data?: T; error?: unknown; response: Response };
+async function call<T>(req: () => Promise<Res<T>>): Promise<ChainResult<T>> {
   try {
-    const r = await fetch(path, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await r.text();
-    const json = text ? JSON.parse(text) : undefined;
-    return r.ok ? { ok: true, data: json as T } : { ok: false, status: r.status, problem: json };
+    const r = await req();
+    if (r.error !== undefined || !r.response.ok || r.data === undefined) return { ok: false, status: r.response.status, problem: r.error };
+    return { ok: true, data: r.data };
   } catch {
     return { ok: false, status: 0, problem: undefined };
   }
 }
 
-const enc = encodeURIComponent;
+const path = (channelId: string) => ({ params: { path: { channelId: channelId as ChannelId } } });
 export const httpChainApi: ChainApi = {
-  catalog: () => call("GET", "/api/v1/effects"),
-  get: (ch) => call("GET", `/api/v1/channels/${enc(ch)}/chain`),
-  put: (ch, body) => call("PUT", `/api/v1/channels/${enc(ch)}/chain`, body),
-  patch: (ch, id, body) => call("PATCH", `/api/v1/channels/${enc(ch)}/chain/stages/${enc(id)}`, body),
+  catalog: () => call(() => api.GET("/api/v1/effects")),
+  get: (ch) => call(() => api.GET("/api/v1/channels/{channelId}/chain", path(ch))),
+  put: (ch, body) => call(() => api.PUT("/api/v1/channels/{channelId}/chain", { ...path(ch), body })),
+  patch: (ch, stageId, body) =>
+    call(() => api.PATCH("/api/v1/channels/{channelId}/chain/stages/{stageId}", { params: { path: { channelId: ch as ChannelId, stageId } }, body })),
 };
 
 let chainApi: ChainApi = httpChainApi;
@@ -67,13 +66,15 @@ interface Draft {
 const pending = signal<Record<string, Draft>>({});
 
 /** Whether the server offers editable chains (capability `effectChains`). */
-export const chainsEnabled = computed(() => !!(caps.value as { effectChains?: boolean } | null)?.effectChains);
+export const chainsEnabled = computed(() => !!caps.value?.effectChains);
 
+// state.chains is a list (game..mic); indexed by channel once per state, so lookups stay cheap.
+let indexed: { from: Chain[]; by: Record<string, Chain> } | null = null;
 function stateChains(): Record<string, Chain> | null {
-  const raw = (mixer.value as { chains?: unknown } | null)?.chains;
+  const raw = mixer.value?.chains;
   if (!raw) return null;
-  if (Array.isArray(raw)) return Object.fromEntries((raw as Chain[]).map((c) => [c.channelId, c]));
-  return raw as Record<string, Chain>;
+  if (indexed?.from !== raw) indexed = { from: raw, by: Object.fromEntries(raw.map((c) => [c.channelId, c])) };
+  return indexed.by;
 }
 
 /** The server's chain for a channel (state, else a GET), or null while unknown. */
@@ -219,7 +220,7 @@ export function commitChain(ch: string, enabled: boolean, stages: ChainStage[], 
 const sendStage = createLatest();
 
 /** A stage setting (coalesced per control while dragging). */
-export function patchStage(ch: string, stageId: string, body: { enabled?: boolean; params?: Record<string, number> }, key = "enabled"): Promise<void> {
+export function patchStage(ch: string, stageId: string, body: StagePatch, key = "enabled"): Promise<void> {
   if (writesBlocked.value && !mockActive.value) {
     notify({ tone: "info", title: "Effect setting: not sent", body: "Fixture data is showing (dev only)." });
     return Promise.resolve();
@@ -230,11 +231,8 @@ export function patchStage(ch: string, stageId: string, body: { enabled?: boolea
       notify({ tone: "error", title: "Effect setting failed", body: r.status === 0 ? "The mixer is not reachable." : describeProblem(r.problem, r.status) });
       return;
     }
-    // A GET-backed chain has no event to update it: fold the answer in.
-    const f = fetchedChains.peek()[ch];
-    if (f && !stateChains()?.[ch]) {
-      fetchedChains.value = { ...fetchedChains.peek(), [ch]: { ...f, stages: f.stages.map((s) => (s.id === r.data.id ? r.data : s)) } };
-    }
+    // A GET-backed chain has no event to update it: take the answer (the whole chain).
+    if (!stateChains()?.[ch]) fetchedChains.value = { ...fetchedChains.peek(), [ch]: r.data };
   });
 }
 
@@ -292,9 +290,7 @@ export function announce(text: string): void {
 
 /** Live values for one stage from a meter frame, or null when the frame has none. */
 export function stageMeter(m: Meters | null, ch: string, stageId: string): StageMeter | null {
-  if (!m) return null;
-  const x = m as Meters & { stages?: Record<string, Record<string, StageMeter>>; chains?: Record<string, { stages?: Record<string, StageMeter> }> };
-  return x.stages?.[ch]?.[stageId] ?? x.chains?.[ch]?.stages?.[stageId] ?? null;
+  return m?.stages?.[ch]?.[stageId] ?? null;
 }
 
 /** The channel's raw input level (pre-chain) from a meter frame. */

@@ -10,7 +10,7 @@ import { notices } from "../src/lib/notices";
 let CH = "mic";
 let n = 0;
 const chain = (): Chain => ({
-  channelId: CH,
+  channelId: CH as Chain["channelId"],
   enabled: true,
   maxStages: 16,
   latencyMs: 11.5,

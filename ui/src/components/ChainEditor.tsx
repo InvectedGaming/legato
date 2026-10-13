@@ -14,10 +14,10 @@ import {
   patchStage, rememberRemoval, rollbacks, stageMeter, stageName, undoRemoval,
 } from "../lib/chainstore";
 import {
-  duplicateStage, insertStage, isTemp, keyParam, moveStage, newStage, orderingHints, removeStage, setStageEnabled,
+  duplicateStage, insertStage, isTemp, keyParam, moveStage, newStage, numParam, numValue, orderingHints, removeStage, setStageEnabled,
   type ChainStage, type EffectDef, type Hint,
 } from "../lib/chains";
-import { hz, num } from "../lib/format";
+import { num } from "../lib/format";
 import { bindMeter, onMeterFrame } from "../lib/meters";
 import { grFraction } from "../lib/micchain";
 import { dragThreshold, edgeSpeed, slotOf, targetIndex, type Box } from "../lib/reorder";
@@ -35,6 +35,10 @@ const reduceMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: red
 const MINUS = "−";
 const grText = (v: number) => (v > 0.05 ? `${MINUS}${v.toFixed(1)} dB` : "0 dB");
 const TEXT_MS = 120;
+
+/** Short names for the node cards (the inspector and the picker use the catalog's full name). */
+const SHORT: Record<string, string> = { denoiser: "Denoiser", gate: "Gate" };
+const nodeName = (type: string) => SHORT[type] ?? stageName(type);
 
 /** A level-driven element on the shared meter loop; the reader is followed through a ref. */
 function useBar(read: Read) {
@@ -166,7 +170,8 @@ function NodeLive({ ch, stage, firstEq }: { ch: ChannelId; stage: ChainStage; fi
     case "lowPass": {
       const p = keyParam(defOf(stage.type));
       if (!p) return <LevelReadout ch={ch} id={stage.id} label={`Level after ${name}`} />;
-      return <SlopeGlyph value={stage.params[p.key] ?? p.default} min={p.min} max={p.max} low={stage.type === "lowPass"} />;
+      const np = numParam(p);
+      return <SlopeGlyph value={numValue(stage, p)} min={np.min} max={np.max} low={stage.type === "lowPass"} />;
     }
     case "eq":
       if (firstEq) return <EqGlyph ch={ch} />;
@@ -184,11 +189,10 @@ function NodeFoot({ ch, stage, firstEq }: { ch: ChannelId; stage: ChainStage; fi
   }
   const p = keyParam(defOf(stage.type));
   if (!p) return <span class="cname-text">On</span>;
-  const v = stage.params[p.key] ?? p.default;
   return (
     <>
       <span class="cfoot-label">{p.label} </span>
-      {p.unit === "Hz" ? hz(v) : fmtParam(p, v)}
+      {fmtParam(p, numValue(stage, p))}
     </>
   );
 }
@@ -691,7 +695,7 @@ export function ChainEditor({ ch }: { ch: ChannelId }) {
 
   const node = (s: ChainStage, i: number) => {
     const key = keys[i]!;
-    const name = stageName(s.type);
+    const name = nodeName(s.type);
     const def = defOf(s.type);
     const bypass = !s.enabled || !chainOn;
     const hint = hintOf(s.id);

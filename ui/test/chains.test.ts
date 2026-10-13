@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   duplicateStage, fromSlider, insertStage, inspectorLayout, isTemp, LOG_STEPS, moveStage, newStage, orderingHints,
-  pendingLatency, pickerGroups, removeStage, restoreStage, setStageEnabled, sliderRange, snap, stepDigits, toPut,
-  toSlider, type ChainStage, type EffectDef, type EffectParam,
+  discreteValues, numParam, pendingLatency, pickerGroups, removeStage, restoreStage, setStageEnabled, sliderRange, snap,
+  stepDigits, toPut, toSlider, type Chain, type ChainStage, type EffectDef, type EffectParam,
 } from "../src/lib/chains";
 import { dragThreshold, edgeSpeed, slotOf, targetIndex } from "../src/lib/reorder";
 import { ingest } from "../src/lib/sync";
 import { visibleTabs } from "../src/lib/gating";
 import type { State } from "@client";
 
-const P = (key: string, o: Partial<EffectParam> = {}): EffectParam => ({ key, label: key, unit: "dB", min: -60, max: 0, default: -20, step: 1, scale: "db", ...o });
+const P = (key: string, o: Partial<EffectParam> = {}): EffectParam => ({ key, label: key, type: "number", unit: "dB", min: -60, max: 0, default: -20, step: 1, scale: "db", options: null, ...o });
+const N = (key: string, o: Partial<EffectParam> = {}) => numParam(P(key, o));
 const D = (type: string, o: Partial<EffectDef> = {}): EffectDef => ({
   type, name: type, category: "Dynamics", description: "", allowedOn: ["mic", "app"], singleton: false, latencyMs: 0, params: [], ...o,
 });
@@ -76,12 +77,19 @@ describe("chain edits (pure)", () => {
   it("switches one stage", () => {
     expect(setStageEnabled(chain, "c", false).map((s) => s.enabled)).toEqual([true, true, false, true]);
   });
-  it("builds the PUT body: existing ids kept, local ids left out", () => {
-    const body = toPut(true, [S("a"), newStage(CATALOG[0]!)]);
+  it("builds the PUT body: existing stages by id only (the server keeps their state), new ones with their params", () => {
+    const body = toPut(true, [{ ...S("a"), params: { x: 1 } }, newStage(CATALOG[0]!)]);
     expect(body.enabled).toBe(true);
-    expect(body.stages[0]).toMatchObject({ id: "a", type: "a" });
+    expect(body.stages[0]).toEqual({ id: "a", type: "a", enabled: true });
     expect("id" in body.stages[1]!).toBe(false);
     expect(body.stages[1]).toMatchObject({ type: "gain", enabled: true, params: { gainDb: 0 } });
+  });
+  it("copies structured defaults (EQ bands) instead of sharing them with the catalog", () => {
+    const bands = [{ gain: 0 }];
+    const def = D("eq", { params: [P("bands", { type: "eqBands", min: null, max: null, step: null, default: bands })] });
+    const s = newStage(def);
+    expect(s.params.bands).toEqual(bands);
+    expect(s.params.bands).not.toBe(bands);
   });
   it("estimates latency from the stages that are on while an edit is pending", () => {
     expect(pendingLatency(true, [S("d", "denoiser", true, 10), S("l", "limiter", false, 1.5)])).toBe(10);
@@ -143,8 +151,8 @@ describe("ordering hints (advice, never a block)", () => {
 });
 
 describe("parameter scales and the inspector schema", () => {
-  const hzP = P("f", { unit: "Hz", min: 20, max: 20000, default: 1000, step: 1, scale: "log" });
-  const lin = P("g", { min: -24, max: 24, step: 0.5, scale: "db" });
+  const hzP = N("f", { unit: "Hz", min: 20, max: 20000, default: 1000, step: 1, scale: "log" });
+  const lin = N("g", { min: -24, max: 24, step: 0.5, scale: "db" });
 
   it("maps log parameters evenly in log(value)", () => {
     expect(sliderRange(hzP)).toEqual({ min: 0, max: LOG_STEPS, step: 1 });
@@ -159,25 +167,42 @@ describe("parameter scales and the inspector schema", () => {
     expect(toSlider(lin, 3.2)).toBe(3.2);
     expect(fromSlider(lin, 3.2)).toBe(3);
     expect(fromSlider(lin, 99)).toBe(24);
-    expect(snap(P("t", { min: 0, max: 1, step: 0.1, scale: "linear" }), 0.30000000000000004)).toBe(0.3);
+    expect(snap(N("t", { min: 0, max: 1, step: 0.1, scale: "linear" }), 0.30000000000000004)).toBe(0.3);
   });
   it("shows as many decimals as the step has", () => {
     expect(stepDigits(lin)).toBe(1);
     expect(stepDigits(hzP)).toBe(0);
-    expect(stepDigits(P("x", { step: 0.01 }))).toBe(2);
+    expect(stepDigits(N("x", { step: 0.01 }))).toBe(2);
   });
-  it("lays out a generic stage as one slider per parameter", () => {
-    const l = inspectorLayout("limiter", [P("ceilingDb"), P("releaseMs", { unit: "ms", min: 1, max: 1000, scale: "log" })]);
+  it("treats a number with a few steps as a choice (a filter slope)", () => {
+    expect(discreteValues(N("slope", { unit: "dB/oct", min: 12, max: 24, step: 12, scale: "linear" }))).toEqual([12, 24]);
+    expect(discreteValues(lin)).toBeNull();
+  });
+  it("lays out a generic stage from the schema: sliders, and a choice for a few-step number", () => {
+    const l = inspectorLayout("highPass", [P("frequencyHz", { unit: "Hz", min: 20, max: 2000, scale: "log" }), P("slope", { unit: "dB/oct", min: 12, max: 24, step: 12, scale: "linear" })]);
     expect(l.view).toBe("generic");
-    expect(l.main.map((c) => [c.param.key, c.control])).toEqual([["ceilingDb", "slider"], ["releaseMs", "slider"]]);
-    expect(l.main[1]).toMatchObject({ min: 0, max: LOG_STEPS });
+    expect(l.main.map((c) => [c.param.key, c.control])).toEqual([["frequencyHz", "slider"], ["slope", "choice"]]);
+    expect(l.main[1]!.options).toEqual([12, 24]);
   });
-  it("gives the compressor one Amount knob and puts the rest under Advanced", () => {
-    const l = inspectorLayout("compressor", [P("thresholdDb"), P("amount", { unit: "%", min: 0, max: 100 }), P("ratio")]);
+  it("renders enums as a choice and leaves EQ bands and presets to the EQ view", () => {
+    const en = P("mode", { type: "enum", min: null, max: null, step: null, default: "a", options: ["a", "b"] });
+    expect(inspectorLayout("x", [en]).main[0]).toMatchObject({ control: "choice", options: ["a", "b"] });
+    const eq = inspectorLayout("eq", [P("preamp", { min: -12, max: 12 }), P("bands", { type: "eqBands", min: null, max: null, step: null }), P("presetId", { type: "preset", min: null, max: null, step: null })]);
+    expect(eq.view).toBe("eq");
+    expect(eq.main.map((c) => c.param.key)).toEqual(["preamp"]);
+  });
+  it("gives the simple compressor its mode and one Amount knob, the manual settings tucked away", () => {
+    const mode = P("mode", { type: "enum", min: null, max: null, step: null, default: "simple", options: ["simple", "manual"] });
+    const ps = [mode, P("amount", { unit: "%", min: 0, max: 100 }), P("thresholdDb"), P("ratio", { unit: ":1", min: 1, max: 20, step: 0.1, scale: "linear" })];
+    const l = inspectorLayout("compressor", ps, { mode: "simple" });
     expect(l.view).toBe("compressor");
+    expect(l.mode?.key).toBe("mode");
     expect(l.main.map((c) => [c.param.key, c.control])).toEqual([["amount", "knob"]]);
     expect(l.more.map((c) => c.param.key)).toEqual(["thresholdDb", "ratio"]);
-    expect(l.moreLabel).toBe("Advanced");
+    // manual mode: the manual settings are the editor, the knob goes
+    const m = inspectorLayout("compressor", ps, { mode: "manual" });
+    expect(m.main.map((c) => c.param.key)).toEqual(["thresholdDb", "ratio"]);
+    expect(m.more).toEqual([]);
     // without an amount it is an ordinary stage
     expect(inspectorLayout("compressor", [P("ratio")]).view).toBe("generic");
   });
@@ -223,15 +248,15 @@ describe("drag geometry", () => {
 });
 
 describe("chain.updated and capability gating", () => {
-  const base = { version: 5, chains: { mic: { channelId: "mic", stages: [] } } } as unknown as State;
+  const base = { version: 5, chains: [{ channelId: "mic", stages: [] }] } as unknown as State;
   it("keeps state.chains current from chain.updated, one channel at a time", () => {
-    const chain = { channelId: "game", enabled: true, stages: [S("eq1", "eq")], latencyMs: 0, maxStages: 16 };
+    const chain: Chain = { channelId: "game", enabled: true, stages: [S("eq1", "eq")], latencyMs: 0, maxStages: 16 };
     const r = ingest(base, { type: "chain.updated", version: 6, data: { channelId: "game", chain } });
     expect(r.kind).toBe("state");
-    const st = (r as unknown as { state: State & { chains: Record<string, unknown> } }).state;
+    const st = (r as { kind: "state"; state: State }).state;
     expect(st.version).toBe(6);
-    expect(st.chains.game).toEqual(chain);
-    expect(st.chains.mic).toBe((base as unknown as { chains: Record<string, unknown> }).chains.mic);
+    expect(st.chains?.find((c) => c.channelId === "game")).toEqual(chain);
+    expect(st.chains?.[0]).toBe(base.chains?.[0]);
   });
   it("treats a version gap on chain.updated like any other gap", () => {
     expect(ingest(base, { type: "chain.updated", version: 8, data: {} }).kind).toBe("gap");

@@ -2,7 +2,13 @@
 // the effect does and what it costs in latency; rows that cannot be added here stay visible, dimmed, with the reason.
 import { useEffect, useId, useRef } from "preact/hooks";
 import { num } from "../lib/format";
-import { pickerGroups, type ChainKind, type ChainStage, type EffectDef } from "../lib/chains";
+import { categoryLabel, pickerGroups, type ChainKind, type ChainStage, type EffectDef } from "../lib/chains";
+
+/** The picker is a dense list: one sentence per effect (the inspector shows the whole description). */
+export function firstSentence(text: string): string {
+  const m = /^(.+?[.!?])(\s|$)/.exec(text);
+  return m ? m[1]! : text;
+}
 
 export interface PickerRequest {
   /** Insert position in the stage list. */
@@ -97,8 +103,8 @@ export function EffectPicker({ req, catalog, stages, kind, maxStages, onPick, on
       {!catalog && <p class="picker-note">Loading effects…</p>}
       <div class="picker-body">
         {groups.map((g) => (
-          <div key={g.category} class="picker-group" role="group" aria-label={g.category}>
-            <div class="picker-cat" aria-hidden="true">{g.category}</div>
+          <div key={g.category} class="picker-group" role="group" aria-label={categoryLabel(g.category)}>
+            <div class="picker-cat" aria-hidden="true">{categoryLabel(g.category)}</div>
             {g.entries.map(({ def, reason, why }) => {
               const descId = `${titleId}-${def.type}`;
               return (
@@ -123,7 +129,7 @@ export function EffectPicker({ req, catalog, stages, kind, maxStages, onPick, on
                   <span id={descId} class="picker-desc">
                     {why ? <span class="picker-why">{why}.</span> : null}
                     {why ? " " : ""}
-                    {def.description}
+                    {firstSentence(def.description)}
                   </span>
                 </button>
               );
