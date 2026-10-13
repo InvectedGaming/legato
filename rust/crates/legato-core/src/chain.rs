@@ -996,7 +996,7 @@ mod tests {
         let c = catalog();
         assert_eq!(c.max_stages, 16);
         assert_eq!(c.effects.len(), EffectType::ALL.len());
-        assert!(EffectType::Denoiser.def().singleton && !EffectType::Denoiser.def().allowed_app);
+        assert!(EffectType::Denoiser.def().singleton && EffectType::Denoiser.def().allowed_app && EffectType::Denoiser.def().allowed_mic);
         assert!(legacy_mic_ranges_fit_the_catalog());
         // Every number default lies in its range, and the defaults of a new stage are those defaults.
         for t in EffectType::ALL {
@@ -1120,7 +1120,7 @@ mod tests {
         let mut c = Chain::from_file(&FileObj::from(&bad, "chains.Game").unwrap().unwrap(), true).unwrap();
         c.normalize(ChannelId::Game);
         let ids: Vec<_> = c.stages.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["x", "game-gate", "game-gate-2"]); // the denoisers are not allowed on game, Reverb is unknown
+        assert_eq!(ids, ["x", "game-gate", "game-denoiser", "game-gate-2"]); // one denoiser only, Reverb is unknown
         assert_eq!(c.stages[0].num("thresholdDb"), 0.0);
         let mut m = Chain::from_file(&FileObj::from(&bad, "chains.Mic").unwrap().unwrap(), false).unwrap();
         m.normalize(ChannelId::Mic);

@@ -536,7 +536,7 @@ export interface paths {
         get: operations["getChannelChain"];
         /**
          * Replace a channel's chain: reorder, add, remove and duplicate stages in one atomic change
-         * @description Stages that carry an existing id keep their parameters (params given here are merged onto them); stages without an id are new and get a server id (params merge onto the catalog defaults). Stages left out are removed. 400 validation_failed: unknown type, bad params, an unknown or repeated id, a type change of an existing stage, more than maxStages. 409 stage_not_allowed: a type not allowed on this channel, or a second stage of a singleton type.
+         * @description Stages that carry an existing id keep their parameters (params given here are merged onto them); stages without an id are new and get a server id (params merge onto the catalog defaults). Stages left out are removed. 400 validation_failed: unknown type, bad params, an unknown or repeated id, a type change of an existing stage, more than maxStages. 409 stage_not_allowed: a type not allowed on this channel (catalog allowedOn), or a second stage of a singleton type.
          */
         put: operations["setChannelChain"];
         post?: never;
@@ -2173,6 +2173,8 @@ export interface components {
             category: string;
             /** @description One-sentence description for display. */
             description: string;
+            /** @description Short usage advice for display (for example where the effect works best), or null. */
+            hint: string | null;
             /** @description Chains that may contain it. */
             allowedOn: components["schemas"]["ChainChannelKind"][];
             /** @description At most one stage of this type per chain. */

@@ -4045,6 +4045,7 @@
         "allowedOn",
         "category",
         "description",
+        "hint",
         "latencyMs",
         "name",
         "params",
@@ -4068,6 +4069,13 @@
         "description": {
           "type": "string",
           "description": "One-sentence description for display."
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short usage advice for display (for example where the effect works best), or null."
         },
         "allowedOn": {
           "type": "array",

@@ -57,6 +57,17 @@ impl<T: Copy + Send> Reader<T> {
         // SAFETY: slot `mine` belongs to the reader (see `Shared`).
         (unsafe { *self.s.slots[usize::from(self.mine)].get() }, fresh)
     }
+
+    /// The newest value only when it is new since the last call (copies nothing otherwise; for large values).
+    pub fn fetch_fresh(&mut self) -> Option<T> {
+        if self.s.middle.load(Ordering::Relaxed) & FRESH == 0 {
+            return None;
+        }
+        let old = self.s.middle.swap(self.mine, Ordering::AcqRel);
+        self.mine = old & INDEX;
+        // SAFETY: slot `mine` belongs to the reader (see `Shared`).
+        Some(unsafe { *self.s.slots[usize::from(self.mine)].get() })
+    }
 }
 
 // SAFETY: a Writer/Reader is the single owner of its side; moving it to another thread moves that ownership.

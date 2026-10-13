@@ -409,7 +409,7 @@ the order, add and remove stages, duplicate them, and switch each one or the who
 `GET /effects` returns the effect catalog, exactly [`spec/effects.catalog.json`](../spec/effects.catalog.json) `effects`:
 
 ```json
-[ { "type": "gate", "name": "Noise gate", "category": "dynamics", "description": "...", "allowedOn": ["mic", "app"], "singleton": false, "latencyMs": 0,
+[ { "type": "gate", "name": "Noise gate", "category": "dynamics", "description": "...", "hint": "...", "allowedOn": ["mic", "app"], "singleton": false, "latencyMs": 0,
     "params": [ { "key": "thresholdDb", "label": "Threshold", "type": "number", "unit": "dB", "min": -90, "max": 0, "default": -50, "step": 0.5, "scale": "db", "options": null }, "..." ] } ]
 ```
 
@@ -418,7 +418,7 @@ the order, add and remove stages, duplicate them, and switch each one or the who
 | `gain` | Gain | mic, app | | `gainDb` -24..24 dB, 0 |
 | `highPass` | High-pass | mic, app | | `frequencyHz` 20..2000, 80; `slope` 12 or 24 dB/oct, 12 |
 | `lowPass` | Low-pass | mic, app | | `frequencyHz` 200..20000, 12000; `slope` 12 or 24 dB/oct, 12 |
-| `denoiser` | AI noise suppression | **mic only** | **yes** | `strength` 0..100 %, 100 (adds 20 ms at 48 kHz) |
+| `denoiser` | AI noise suppression | mic, app | **yes** | `strength` 0..100 %, 100 (adds 20 ms at 48 kHz). Hint: best on voice; on Chat it cleans up other people's noisy mics, on music it can smear. The mic is denoised as a mono downmix; app channels left and right separately (twice the CPU, about 1 to 2 % of one core per channel) |
 | `gate` | Noise gate | mic, app | | `thresholdDb` -90..0, -50; `hysteresisDb` 0..20, 6; `attackMs` 0.1..100, 1; `holdMs` 0..2000, 100; `releaseMs` 1..2000, 150; `rangeDb` -90..0, -60 |
 | `expander` | Expander | mic, app | | `thresholdDb` -90..0, -45; `ratio` 1..10, 2; `attackMs` 0.1..100, 2; `releaseMs` 1..2000, 100; `rangeDb` -90..0, -30 |
 | `eq` | EQ | mic, app | | `preamp`, `bassBoost`, `trebleBoost`, `voiceClarity` -12..12 dB, 0; `bands` (10 bands, as the [EQ](#eq)); `presetId` |
@@ -427,8 +427,11 @@ the order, add and remove stages, duplicate them, and switch each one or the who
 | `deEsser` | De-esser | mic, app | | `frequencyHz` 4000..10000, 6000; `thresholdDb` -60..0, -30; `rangeDb` 0..24, 6 |
 | `saturation` | Saturation | mic, app | | `driveDb` 0..36, 6; `toneDb` -12..12, 0; `mix` 0..100 %, 100 |
 
-- `allowedOn`: `mic` is the mic chain, `app` the game, chat, media and aux chains. `singleton`: at most one stage of the type per
-  chain. `latencyMs`: the nominal delay at 48 kHz (only the denoiser has any).
+- `allowedOn`: `mic` is the mic chain, `app` the game, chat, media and aux chains (in catalog v1 every type is allowed on
+  both). `singleton`: at most one stage of the type per chain. `latencyMs`: the nominal delay at 48 kHz (only the denoiser has
+  any). `hint`: short usage advice to show next to the effect, or `null`.
+- Every dynamics stage (gate, expander, compressor, limiter, de-esser) detects on both channels together (the frame's larger
+  sample) and applies one gain to both, so stereo app channels keep their image.
 - `params[].type`: `number` (a JSON number in `min..max`; `step` is a suggestion for controls, any value in range is accepted;
   `scale` says how a knob should map its travel: `linear`, `log` for frequencies and times, `db` for levels), `enum` (a string
   from `options`), `eqBands` (the EQ's ten bands, below) and `preset` (an EQ preset id or `null`). `min`, `max` and `step` are
@@ -487,7 +490,7 @@ PUT /api/v1/channels/mic/chain
   `stages[2].params.thresholdDb`, `stages`) for an unknown type, an unknown param key, a param of the wrong type or out of
   range, an `id` that is not a stage of this chain or appears twice, a different `type` for an existing id, a missing `type`
   or `enabled`, more than `maxStages` (16) stages; then 409 `stage_not_allowed` for a type not allowed on this channel
-  (`denoiser` outside the mic) or a second stage of a singleton type; then 409 `conflict` for an eq `presetId` of the other
+  (the catalog's `allowedOn`; every type of catalog v1 is allowed everywhere) or a second stage of a singleton type (`denoiser`); then 409 `conflict` for an eq `presetId` of the other
   category (an unknown preset id is 404). A body that is not the documented shape (not an object, `stages` not an array, an
   unknown property of the body or of a stage) is 400 `bad_request`.
 - Returns the new `Chain` and emits `chain.updated` (plus `eq.updated` and/or `mic.processing.updated` when the legacy views
@@ -680,7 +683,7 @@ The two 400 codes follow one rule ([BEHAVIOUR.md 13](BEHAVIOUR.md#13-request-bod
 | `not_found` | 404 | Unknown channel, session, device or route. |
 | `method_not_allowed` | 405 | The HTTP method is not supported on that path. |
 | `conflict` | 409 | The request is valid, but the current state does not allow it (for example, the cable is not mapped). |
-| `stage_not_allowed` | 409 | Effect chains: a stage type that is not allowed on that channel (the denoiser outside the mic), or a second stage of a singleton type. |
+| `stage_not_allowed` | 409 | Effect chains: a stage type the catalog does not allow on that channel (`allowedOn`), or a second stage of a singleton type (a second `denoiser`). |
 | `stage_missing` | 409 | Effect chains: a legacy EQ or mic processing write needs a stage the channel's chain no longer has (for example `PATCH /channels/game/eq` after the eq stage was removed). |
 | `unsupported_media_type` | 415 | The body is not JSON. |
 | `rate_limited` | 429 | Too many device renames; wait a minute. |

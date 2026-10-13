@@ -1233,6 +1233,9 @@
                 "$ref": "#/$defs/stageLowPass"
               },
               {
+                "$ref": "#/$defs/stageDenoiser"
+              },
+              {
                 "$ref": "#/$defs/stageGate"
               },
               {

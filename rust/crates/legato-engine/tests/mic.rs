@@ -3,11 +3,14 @@
 
 mod common;
 use common::*;
-use legato_core::eq::EqValues;
+use legato_core::eq::{EqValues, FilterType};
 use legato_core::mic::{CompressorMode, MicProcessing};
-use legato_core::model::Category;
+use legato_core::model::{Category, ChannelId};
+use legato_core::settings::ChannelEq;
+use legato_engine::dsp::chain::Chain as MicChain;
 use legato_engine::dsp::denoise::{self, NoiseSuppressor, LATENCY_SAMPLES};
-use legato_engine::dsp::mic::{Compressor, CompressorParams, HighPass, Limiter, MicChain, MicChainConfig, NoiseGate};
+use legato_engine::dsp::effects::PassFilter;
+use legato_engine::dsp::mic::{Compressor, CompressorParams, Limiter, NoiseGate};
 
 fn gate(threshold: f32, hysteresis: f32, attack: f32, hold: f32, release: f32, range: f32) -> NoiseGate {
     let mut g = NoiseGate::default();
@@ -146,8 +149,7 @@ fn limiter_output_never_exceeds_the_ceiling() {
 #[test]
 fn high_pass_removes_rumble_and_passes_voice() {
     let gain = |freq: f64| {
-        let mut h = HighPass::default();
-        h.frequency_hz = 80.0;
+        let mut h = PassFilter::new(FilterType::HighPass, 80.0, false);
         h.prepare(RATE);
         h.reset();
         let mut buf = sine(freq, 0.5, RATE as usize, 0);
@@ -254,8 +256,13 @@ fn all_on() -> MicProcessing {
     s
 }
 
-fn cfg(s: &MicProcessing) -> MicChainConfig {
-    MicChainConfig::from_settings(s, Some(&EqValues::flat(Category::Mic)))
+/// The default mic chain with these legacy settings (BEHAVIOUR.md 17.4).
+fn cfg_eq(s: &MicProcessing, eq: &EqValues) -> legato_core::chain::Chain {
+    legato_core::chain::Chain::from_legacy(ChannelId::Mic, &ChannelEq { preset_id: None, values: eq.clone() }, s)
+}
+
+fn cfg(s: &MicProcessing) -> legato_core::chain::Chain {
+    cfg_eq(s, &EqValues::flat(Category::Mic))
 }
 
 fn test_signal(frames: usize, seed: u64) -> Vec<f32> {
@@ -274,7 +281,7 @@ fn test_signal(frames: usize, seed: u64) -> Vec<f32> {
 #[test]
 fn chain_bypass_is_bit_transparent() {
     let mut chain = MicChain::new();
-    chain.configure(cfg(&MicProcessing { enabled: false, ..Default::default() }));
+    chain.configure(&cfg(&MicProcessing { enabled: false, ..Default::default() }));
     let mut buf = test_signal(RATE as usize, 1);
     let copy = buf.clone();
     for c in buf.chunks_mut(960) {
@@ -292,7 +299,7 @@ fn chain_bypass_is_bit_transparent() {
     let mut chain2 = MicChain::new();
     let mut off_eq = EqValues::flat(Category::Mic);
     off_eq.enabled = false;
-    chain2.configure(MicChainConfig::from_settings(&all_off, Some(&off_eq)));
+    chain2.configure(&cfg_eq(&all_off, &off_eq));
     let mut buf = copy.clone();
     chain2.process(&mut buf, RATE);
     assert_eq!(copy, buf);
@@ -303,7 +310,7 @@ fn chain_output_does_not_depend_on_buffer_sizes() {
     let c = cfg(&all_on());
     let run = |sizes: &[usize]| {
         let mut chain = MicChain::new();
-        chain.configure(c);
+        chain.configure(&c);
         let mut buf = test_signal(30000, 1);
         let frames = buf.len() / 2;
         let (mut pos, mut k) = (0, 0);
@@ -328,7 +335,7 @@ fn chain_output_stays_below_the_limiter_ceiling_and_is_never_nan() {
     s.input_gain.gain_db = 20.0;
     s.limiter.ceiling_db = -2.0;
     let mut chain = MicChain::new();
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     let mut buf = test_signal(RATE as usize, 1);
     buf[100] = f32::NAN;
     buf[2001] = f32::INFINITY;
@@ -355,7 +362,7 @@ fn chain_switches_stages_and_bypass_without_clicks() {
     s.gate.threshold_db = -10.0;
     s.gate.range_db = -90.0;
     let mut chain = MicChain::new();
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     let mut all: Vec<f32> = Vec::new();
     let mut frame = 0;
     let mut run = |chain: &mut MicChain, frames: usize| {
@@ -369,18 +376,18 @@ fn chain_switches_stages_and_bypass_without_clicks() {
     run(&mut chain, 4800);
     s.gate.threshold_db = -60.0;
     s.enabled = true;
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     run(&mut chain, 4800);
     s.input_gain.gain_db = -12.0;
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     run(&mut chain, 4800);
     s.gate.threshold_db = 0.0;
     s.gate.release_ms = 1.0;
     s.limiter.enabled = false;
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     run(&mut chain, 4800);
     s.enabled = false;
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     run(&mut chain, 4800);
     let mut worst = 0f64;
     for i in (2..all.len()).step_by(2) {
@@ -395,10 +402,10 @@ fn chain_meters_report_levels_gate_and_gain_reduction() {
     s.noise_suppression.enabled = false;
     s.gate.threshold_db = -30.0;
     let mut chain = MicChain::new();
-    chain.configure(cfg(&s));
+    chain.configure(&cfg(&s));
     let mut loud = sine(1000.0, 0.9, RATE as usize / 2, 0);
     chain.process(&mut loud, RATE);
-    let m = chain.take_meters();
+    let m = chain.take_meters().legacy_mic();
     assert!(m.active);
     assert!(m.gate_open);
     assert!(m.input > 0.9);
@@ -406,7 +413,7 @@ fn chain_meters_report_levels_gate_and_gain_reduction() {
     assert!(m.voice_probability.is_none());
 
     chain.process(&mut sine(1000.0, 0.001, RATE as usize, 0), RATE);
-    let m = chain.take_meters();
+    let m = chain.take_meters().legacy_mic();
     assert!(!m.gate_open);
     assert!(m.gate_reduction_db > 40.0);
 }
@@ -414,10 +421,10 @@ fn chain_meters_report_levels_gate_and_gain_reduction() {
 #[test]
 fn chain_reports_voice_probability_when_the_denoiser_runs() {
     let mut chain = MicChain::new();
-    chain.configure(cfg(&all_on()));
+    chain.configure(&cfg(&all_on()));
     let mut buf = test_signal(RATE as usize / 2, 4);
     chain.process(&mut buf, RATE);
-    let m = chain.take_meters();
+    let m = chain.take_meters().legacy_mic();
     assert!(m.voice_probability.is_some_and(|v| (0.0..=1.0).contains(&v)));
 }
 

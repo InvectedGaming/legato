@@ -20,6 +20,8 @@ const CHUNK: usize = 1024;
 const FIFO_SIZE: usize = 16384; // power of two, > prime + CHUNK + resampler jitter
 const DRY_RING_SIZE: usize = 4096; // power of two, > LATENCY_SAMPLES
 const SCALE: f32 = 32768.0;
+/// Largest sample the network gets (4x full scale, +12 dBFS).
+const NETWORK_INPUT_MAX: f32 = 4.0 * SCALE;
 
 /// Latency at 48 kHz (no resampling): 20 ms.
 pub fn latency_ms() -> f64 {
@@ -258,7 +260,9 @@ impl NoiseSuppressor {
 
     fn run_frame(&mut self) {
         for k in 0..FRAME_SIZE {
-            self.native_in[k] = self.input[k] * SCALE;
+            // The network sees at most +12 dBFS: far louder input (a gain stage before it, a broken source) overflows
+            // RNNoise's band energies and the FFT then misbehaves. The dry path is not limited.
+            self.native_in[k] = (self.input[k] * SCALE).clamp(-NETWORK_INPUT_MAX, NETWORK_INPUT_MAX);
         }
         let vad = self.state.process_frame(&mut self.native_out[..], &self.native_in[..]);
         self.vad = if vad.is_finite() { vad.clamp(0.0, 1.0) } else { 0.0 };

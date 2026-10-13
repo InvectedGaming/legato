@@ -2,9 +2,11 @@
 //! allocates, locks or blocks.
 
 pub mod cells;
+pub mod chain;
 pub mod convert;
 pub mod denoise;
 pub mod drift;
+pub mod effects;
 pub mod eq;
 pub mod mailbox;
 pub mod mic;
