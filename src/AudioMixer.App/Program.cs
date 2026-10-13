@@ -39,19 +39,33 @@ builder.Services.AddSingleton(sp =>
 {
     var o = sp.GetRequiredService<IOptions<MixerHostOptions>>().Value;
     var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("audiomixer");
+    // --fixture-devices (dev/test only): fixed devices, sessions and a fake running engine, never Windows. See conformance/README.md.
+    var fixture = o.FixtureDevices;
+    if (fixture) logger.LogWarning("FIXTURE DEVICES (--fixture-devices): devices, app sessions and the engine are fake; no audio device is used.");
     return new MixerService(
         new SettingsStore(o.SettingsPath ?? SettingsStore.DefaultPath),
-        new MmEndpointProvider(),
+        fixture ? new AudioMixer.App.Fixtures.FixtureEndpoints() : new MmEndpointProvider(),
         new VacBackend(),
-        new WasapiSessionProvider(),
+        fixture ? new AudioMixer.App.Fixtures.FixtureSessions() : new WasapiSessionProvider(),
         // Simulated routing (--fake-routing, implied by --no-audio) never touches the real, persistent Windows per-app setting.
         o.CreateRoutingStore(),
         logger,
-        o.Audio ? null : (_, _) => new NullAudioEngine());
+        fixture ? (_, _) => new AudioMixer.App.Fixtures.FixtureEngine() : o.Audio ? null : (_, _) => new NullAudioEngine())
+    {
+        // --sonar-db (dev/test only) points the Sonar import at another database file, e.g. the conformance fixture.
+        // In fixture mode without it, a path that does not exist (import answers 404), never the real Sonar database.
+        SonarSource = o.SonarDbPath is { Length: > 0 } db ? new SonarDatabaseSource(Path.GetFullPath(db))
+            : fixture ? new SonarDatabaseSource(Path.Combine(Path.GetTempPath(), "audiomixer-fixture-no-sonar", "database.db"))
+            : new SonarDatabaseSource(),
+    };
 });
 builder.Services.AddSingleton<ApiToken>();
 // Optional device-rename helper (Windows service, scripts\install-helper.ps1). Without it, deviceRename is false and rename calls answer 503.
-builder.Services.AddSingleton<IRenameHelperClient>(_ => new PipeRenameHelperClient());
+// --no-rename-helper and --fixture-devices (dev/test only) never contact it, so a test instance cannot rename real Windows endpoints.
+builder.Services.AddSingleton<IRenameHelperClient>(sp =>
+    sp.GetRequiredService<IOptions<MixerHostOptions>>().Value.RenameHelperDisabled
+        ? new AudioMixer.App.Fixtures.DisabledRenameHelperClient()
+        : new PipeRenameHelperClient());
 builder.Services.AddSingleton(sp => new DeviceRenameService(sp.GetRequiredService<MixerService>(), sp.GetRequiredService<IRenameHelperClient>(),
     sp.GetRequiredService<ILoggerFactory>().CreateLogger("audiomixer.rename")));
 builder.Services.AddSingleton<StateTracker>();

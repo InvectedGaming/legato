@@ -30,12 +30,24 @@ public sealed class MixerHostOptions
     public int SessionPollMs { get; set; } = 2000;
     /// <summary>Interval of the rename-helper ping (ms). Default 15000.</summary>
     public int HelperPollMs { get; set; } = 15000;
+    /// <summary>
+    /// Dev/test only (--fixture-devices / AUDIOMIXER_FIXTURE_DEVICES): fixed endpoints, sessions and a fake running engine instead of
+    /// Windows (<see cref="Fixtures.FixtureEndpoints"/>). Used by the conformance suite. Implies <see cref="NoRenameHelper"/>.
+    /// </summary>
+    public bool FixtureDevices { get; set; }
+    /// <summary>Dev/test only (--no-rename-helper / AUDIOMIXER_NO_RENAME_HELPER): never contact the rename helper service.</summary>
+    public bool NoRenameHelper { get; set; }
+    /// <summary>True when the rename helper must not be contacted (--no-rename-helper, or implied by --fixture-devices).</summary>
+    public bool RenameHelperDisabled => NoRenameHelper || FixtureDevices;
+    /// <summary>Dev/test only (--sonar-db / AUDIOMIXER_SONAR_DB): read the Sonar import from this database file instead of Sonar's own.</summary>
+    public string? SonarDbPath { get; set; }
 
     public static readonly Dictionary<string, string> SwitchMappings = new()
     {
         ["--port"] = "AudioMixer:Port",
         ["--settings"] = "AudioMixer:SettingsPath",
         ["--token"] = "AudioMixer:Token",
+        ["--sonar-db"] = "AudioMixer:SonarDbPath",
     };
 
     /// <summary>--no-browser is a bare flag; the configuration parser needs key=value.</summary>
@@ -45,6 +57,8 @@ public sealed class MixerHostOptions
             "--no-browser" => "--AudioMixer:OpenBrowser=false",
             "--no-audio" => "--AudioMixer:Audio=false",
             "--fake-routing" => "--AudioMixer:FakeRouting=true",
+            "--fixture-devices" => "--AudioMixer:FixtureDevices=true",
+            "--no-rename-helper" => "--AudioMixer:NoRenameHelper=true",
             _ => a,
         }).ToArray();
 
@@ -57,6 +71,9 @@ public sealed class MixerHostOptions
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_BROWSER") is { Length: > 0 } nb && nb != "0") d["AudioMixer:OpenBrowser"] = "false";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_AUDIO") is { Length: > 0 } na && na != "0") d["AudioMixer:Audio"] = "false";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_FAKE_ROUTING") is { Length: > 0 } fr && fr != "0") d["AudioMixer:FakeRouting"] = "true";
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_FIXTURE_DEVICES") is { Length: > 0 } fx && fx != "0") d["AudioMixer:FixtureDevices"] = "true";
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_RENAME_HELPER") is { Length: > 0 } nh && nh != "0") d["AudioMixer:NoRenameHelper"] = "true";
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_SONAR_DB") is { Length: > 0 } sd) d["AudioMixer:SonarDbPath"] = sd;
         return d;
     }
 }
