@@ -13,11 +13,11 @@
 
 use crate::dsp::cells::{AtomicF32, PeakCell};
 use crate::dsp::convert::{mix_ramp, ramp_and_clip};
-use crate::dsp::drift::{DriftReader, ReaderStats};
+use crate::dsp::drift::{DriftReader, DriftTuning, ReaderStats, MAX_MS, VIRTUAL_TARGET_MS};
 use crate::dsp::eq::{EqParams, EqProcessor};
 use crate::dsp::mailbox::{mailbox, Reader, Writer};
 use crate::dsp::mic::{MicChain, MicChainConfig, MicMeterCells};
-use crate::dsp::ring::{clock_us, ring, Producer};
+use crate::dsp::ring::{clock_us, ring, Consumer, Producer};
 use crate::dsp::{CHANNELS, MAX_BLOCK};
 use legato_core::eq::EqValues;
 use legato_core::mic::MicProcessing;
@@ -226,6 +226,15 @@ impl OutputProc {
     }
 }
 
+/// The monitoring output plays on a hardware clock; the streaming mix and the mic cable render into virtual cables, whose
+/// bursty timing needs a deeper cushion and a gentler loop (BEHAVIOUR.md 4.1).
+fn reader_for(bus: Bus, rx: Consumer) -> DriftReader {
+    match bus {
+        Bus::Monitor => DriftReader::new(rx),
+        Bus::Stream | Bus::MicOut => DriftReader::with_limits(rx, VIRTUAL_TARGET_MS, MAX_MS).with_tuning(DriftTuning::VIRTUAL_OUTPUT),
+    }
+}
+
 /// The whole graph plus its control side.
 pub struct Graph {
     pub shared: Arc<Shared>,
@@ -249,12 +258,12 @@ impl Graph {
             for bus in [Bus::Monitor, Bus::Stream] {
                 let (tx, rx) = ring(RING_FRAMES);
                 p.push(tx);
-                readers[bus.index()].push(DriftReader::new(rx));
+                readers[bus.index()].push(reader_for(bus, rx));
             }
             if i == MIC {
                 let (tx, rx) = ring(RING_FRAMES);
                 p.push(tx);
-                readers[Bus::MicOut.index()].push(DriftReader::new(rx));
+                readers[Bus::MicOut.index()].push(reader_for(Bus::MicOut, rx));
             }
         }
         let reader_stats = [0, 1, 2].map(|b| readers[b].iter().map(DriftReader::stats).collect());

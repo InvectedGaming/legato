@@ -20,6 +20,8 @@
 //!   error above half the target re-enters acquisition. The integral is frozen while the slew limit holds the correction
 //!   (anti-windup).
 //! - **Slew limit.** The correction moves at most 2000 ppm/s (3.5 cents per second), so retuning is inaudible.
+//! - **Virtual-cable outputs** ([`DriftTuning::VIRTUAL_OUTPUT`], [`VIRTUAL_TARGET_MS`]): VAC's events come in bursts, so
+//!   readers that render into a cable keep 30 ms and acquire at 0.5 rad/s (the live-trace replays in `tests/drift_sim.rs`).
 //! - The integral term is the drift estimate; it survives a re-prime after an idle source (the clocks did not change) and
 //!   is cleared only by [`DriftReader::reset`] (a stream restart, possibly on another device).
 
@@ -36,12 +38,10 @@ const INTEGRAL_LIMIT: f64 = 0.003;
 const TAU_FILL: f64 = 0.05;
 /// Raw fill errors go through a running median of this many measurements first (wake-up outliers).
 const MEDIAN: usize = 7;
-/// A filtered fill error above this share of the target re-enters acquisition.
-const REACQUIRE: f64 = 0.5;
 /// Settled: this many seconds after (re)entering acquisition (the simulation's worst case to +-20 ppm is under 5 s) and
 /// the filtered fill error below SETTLED_FILL of the target.
 const SETTLED_AFTER: f64 = 5.0;
-const SETTLED_FILL: f64 = 0.1;
+const SETTLED_FILL: f64 = 0.25;
 /// The extrapolation from the producer's last write is clamped to this many packets.
 const EXTRAPOLATE_PACKETS: f64 = 1.5;
 /// Interpolation work buffer (frames). Large enough for 512 output frames at a 24x rate ratio (192 kHz into 8 kHz).
@@ -64,11 +64,25 @@ pub struct DriftTuning {
     pub filter_ratio: f64,
     /// Largest change of the correction per second (0.002 = 2000 ppm/s).
     pub slew_per_s: f64,
+    /// A filtered fill error above this share of the target re-enters acquisition.
+    pub reacquire: f64,
 }
 
 impl DriftTuning {
-    pub const DEFAULT: DriftTuning =
-        DriftTuning { w_fast: 1.5, t_fast: 1.0, narrow_power: 1.0, w_slow: 0.05, zeta: 0.7, filter_ratio: 3.0, slew_per_s: 0.002 };
+    /// Outputs on a hardware clock (the monitoring device).
+    pub const DEFAULT: DriftTuning = DriftTuning {
+        w_fast: 1.5,
+        t_fast: 1.0,
+        narrow_power: 1.0,
+        w_slow: 0.05,
+        zeta: 0.7,
+        filter_ratio: 3.0,
+        slew_per_s: 0.002,
+        reacquire: 0.5,
+    };
+    /// Outputs into a virtual cable (the streaming mix, the mic cable): VAC's render events wander by several ms (live
+    /// traces in `tests/data`), so the loop acquires more gently.
+    pub const VIRTUAL_OUTPUT: DriftTuning = DriftTuning { w_fast: 0.5, ..Self::DEFAULT };
 }
 
 impl Default for DriftTuning {
@@ -78,6 +92,9 @@ impl Default for DriftTuning {
 }
 
 pub const TARGET_MS: f64 = 20.0;
+/// Target fill of readers that render into a virtual cable: VAC capture and render events both come in bursts (30 ms
+/// peak to peak within 200 ms in the live traces), so 20 ms underruns.
+pub const VIRTUAL_TARGET_MS: f64 = 30.0;
 pub const MAX_MS: f64 = 80.0;
 
 /// Health figures of one reader, readable from any thread.
@@ -335,7 +352,7 @@ impl DriftReader {
         let dt = frames as f64 / f64::from(out_rate);
         // Gain-scheduled PI (second order, damping zeta): wide while acquiring, then narrowing to the tracking bandwidth.
         let t = self.tuning;
-        if self.fill_err.is_some_and(|f| f.abs() > REACQUIRE * target_frames as f64) && self.since_acquire > t.t_fast {
+        if self.fill_err.is_some_and(|f| f.abs() > t.reacquire * target_frames as f64) && self.since_acquire > t.t_fast {
             self.since_acquire = 0.0;
         }
         let w = if self.since_acquire <= t.t_fast {

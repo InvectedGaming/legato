@@ -115,7 +115,8 @@ names and names with control characters are rejected by the API (400 `validation
 - Every gain change (faders, mute, ChatMix balance and pair, master) is applied by the engine as a linear ramp from the old to
   the new gain across one audio buffer (the render period, about 10 ms), per frame. The final output is hard-clipped to
   [-1, 1] after the master ramp.
-- Render streams pull from per-source rings through a drift-correcting reader: target fill 20 ms, maximum 80 ms, rate
+- Render streams pull from per-source rings through a drift-correcting reader: target fill 20 ms (30 ms for outputs into
+  a virtual cable, see [4.1](#41-drift-correction)), maximum 80 ms, rate
   correction limited to +-0.5 % ([4.1](#41-drift-correction)). `driftPpm` reports that correction, `fillMs` the smoothed
   fill and `driftSettled` whether the controller has locked.
 - None of this is observable over HTTP with the fixture devices; it is SHOULD-level guidance for a second engine. The
@@ -143,12 +144,21 @@ Rust engine's controller (`rust/crates/legato-engine/src/dsp/drift.rs`, tuned ag
   limited to +-0.3 %) is kept when an idle source re-primes and cleared when the output stream restarts.
 - **No wow.** The correction moves at most 2000 ppm per second (3.5 cents per second); while that limit holds it, the
   integral is frozen (anti-windup).
-- **Settled** (`driftSettled`): 5 s after (re)entering acquisition, with the filtered fill error under 10 % of the target.
+- **Virtual-cable outputs.** The streaming mix and the mic cable render into VAC lines. Live traces (`tests/data`, this
+  machine, 45 s) show VAC capture and render events arriving in bursts: the raw fill of a VAC-to-VAC ring swings 30 ms
+  peak to peak within 200 ms, and VAC's own clock wanders by 1 to 2 ms (standard deviation) over seconds. Those readers use
+  a 30 ms target (20 ms underruns on the traces) and a gentler acquisition (`w = 0.5 rad/s`, then `0.5 / t`).
+- **Settled** (`driftSettled`): 5 s after (re)entering acquisition, with the filtered fill error under 25 % of the target.
 - **Simulated results** (60 s runs; producer packets of 3 ms and 10 ms; wake-up jitter half-normal 0.15 ms on both sides
   plus 1 % late wake-ups of up to 2 ms; 20 seeds per case): for +-50, +-200 and +-1000 ppm the correction stays within
   +-20 ppm of the true offset after a median 2.2 to 4.2 s (worst case 3.7 to 9.5 s; the slow cases are jitter excursions
   just past 20 ppm at +-50 ppm), the steady-state error over the last 10 s is at most 14 ppm, the fill never falls below
   8 ms and there are no underruns. The assertions in `tests/drift_sim.rs` hold every case to 5 s on three seeds.
+- **Live-trace replays** (`tests/drift_sim.rs`, real producer and consumer timing): a USB mic into the Realtek output
+  (two crystals) is within 19 ppm of the long-run offset from 5 s on and within 5 ppm from 10 s on. A VAC line into the
+  Realtek output never settles to +-20 ppm because VAC's rate itself wanders (two VAC lines measured -91 and -126 ppm over
+  the same 45 s): the median distance to the long-run offset after 10 s is 23 to 71 ppm, with no underruns. VAC into
+  VAC has no underruns at the 30 ms target and several at 20 ms.
 
 The .NET engine still uses the older loop (raw fill, a 0.98 one-pole smoother, fixed Kp 0.0026, Ki 8.8e-7): its loop
 time constant is about 15 s, it needs about 60 s to settle and it wanders with the packet phase. It reports `fillMs` and

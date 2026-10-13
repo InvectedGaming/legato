@@ -5,7 +5,7 @@
 //! scheduling jitter (gaussian plus occasional late wakes). The reader must find the true offset quickly, hold it without
 //! audible wow and never run the ring dry.
 
-use legato_engine::dsp::drift::{DriftReader, DriftTuning};
+use legato_engine::dsp::drift::{DriftReader, DriftTuning, TARGET_MS, VIRTUAL_TARGET_MS};
 use legato_engine::dsp::ring::ring;
 
 const RATE: u32 = 48_000;
@@ -185,7 +185,8 @@ fn env_tuning() -> DriftTuning {
         Ok(v) => {
             let x: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect();
             let (w_fast, t_fast, w_slow, zeta, filter_ratio, narrow_power) = (x[0], x[1], x[2], x[3], x[4], x[5]);
-            DriftTuning { w_fast, t_fast, w_slow, zeta, filter_ratio, narrow_power, ..DriftTuning::DEFAULT }
+            let reacquire = x.get(6).copied().unwrap_or(DriftTuning::DEFAULT.reacquire);
+            DriftTuning { w_fast, t_fast, w_slow, zeta, filter_ratio, narrow_power, reacquire, ..DriftTuning::DEFAULT }
         }
         Err(_) => DriftTuning::DEFAULT,
     }
@@ -267,5 +268,167 @@ fn search() {
     best.sort_by(|a, b| a.0.total_cmp(&b.0));
     for b in best.iter().take(10) {
         println!("settle {:5.2} s tail {:5.1} ppm {:?}", b.0, b.1, b.2);
+    }
+}
+
+// ---------- replay of live timing traces ----------
+
+/// (absolute µs, frames) events of a trace in `tests/data` (stored as deltas).
+fn load_trace(name: &str) -> Vec<(u64, usize)> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(format!("{name}.csv"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut t = 1_000_000u64; // start 1 s in, so stamps are never 0
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let (d, n) = l.split_once(',').unwrap();
+            t += d.parse::<u64>().unwrap();
+            (t, n.parse().unwrap())
+        })
+        .collect()
+}
+
+/// Least-squares rate (frames per second) of a trace's cumulative frame count.
+fn trace_rate(v: &[(u64, usize)]) -> f64 {
+    let n = v.len() as f64;
+    let mut acc = 0f64;
+    let pts: Vec<(f64, f64)> = v
+        .iter()
+        .map(|&(t, f)| {
+            acc += f as f64;
+            (t as f64 * 1e-6, acc)
+        })
+        .collect();
+    let (mx, my) = (pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n);
+    let sxy: f64 = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+    let sxx: f64 = pts.iter().map(|p| (p.0 - mx) * (p.0 - mx)).sum();
+    sxy / sxx
+}
+
+struct Replay {
+    /// Long-run offset of the two traces (ppm), from their least-squares rates.
+    truth: f64,
+    /// (seconds, correction ppm, ring fill after the read in ms) per read.
+    trace: Vec<(f64, f64, f64)>,
+    underruns: i64,
+    dropped: i64,
+    max_slew: f64,
+}
+
+/// Feeds a live capture trace (producer) and render trace (consumer) through a reader, in time order.
+fn replay(producer: &str, consumer: &str, tuning: DriftTuning, target_ms: f64) -> Replay {
+    let (prod, cons) = (load_trace(producer), load_trace(consumer));
+    let truth = (trace_rate(&prod) / trace_rate(&cons) - 1.0) * 1e6;
+    let (tx, rx) = ring(1 << 15);
+    tx.set_rate(RATE);
+    let mut reader = DriftReader::with_limits(rx, target_ms, 80.0).with_tuning(tuning);
+    let max_frames = prod.iter().map(|p| p.1).max().unwrap().max(cons.iter().map(|c| c.1).max().unwrap());
+    let packet = vec![0.25f32; max_frames * 2];
+    let mut out = vec![0f32; max_frames * 2];
+    let (mut i, mut j) = (0, 0);
+    let start = cons[0].0 as f64 * 1e-6;
+    let (mut trace, mut prev, mut max_slew) = (Vec::new(), 1.0f64, 0f64);
+    while j < cons.len() {
+        if i < prod.len() && prod[i].0 <= cons[j].0 {
+            tx.write_at(&packet[..prod[i].1 * 2], prod[i].0);
+            i += 1;
+        } else {
+            let (t, n) = cons[j];
+            reader.read_at(&mut out[..n * 2], RATE, t);
+            let c = reader.correction();
+            let secs = t as f64 * 1e-6 - start;
+            if j > 0 {
+                let dt = (t - cons[j - 1].0) as f64 * 1e-6;
+                let _ = dt;
+                max_slew = max_slew.max((c - prev).abs() * 1e6 / (n as f64 / f64::from(RATE)));
+            }
+            prev = c;
+            trace.push((secs, (c - 1.0) * 1e6, reader.ring().available() as f64 / f64::from(RATE) * 1000.0));
+            j += 1;
+        }
+    }
+    Replay { truth, trace, underruns: reader.underruns(), dropped: reader.dropped_frames(), max_slew }
+}
+
+struct ReplayStats {
+    truth: f64,
+    /// Largest |correction - truth| (ppm) from 5 s on.
+    max_err_after_5s: f64,
+    /// Median |correction - truth| (ppm) from 10 s on.
+    median_err_after_10s: f64,
+    underruns: i64,
+    min_fill_ms: f64,
+}
+
+fn replay_stats(producer: &str, consumer: &str, tuning: DriftTuning, target_ms: f64) -> ReplayStats {
+    let r = replay(producer, consumer, tuning, target_ms);
+    let max_err_after_5s = r.trace.iter().filter(|x| x.0 >= 5.0).map(|x| (x.1 - r.truth).abs()).fold(0f64, f64::max);
+    let mut errs: Vec<f64> = r.trace.iter().filter(|x| x.0 >= 10.0).map(|x| (x.1 - r.truth).abs()).collect();
+    errs.sort_by(f64::total_cmp);
+    let min_fill_ms = r.trace.iter().filter(|x| x.0 > 1.0).map(|x| x.2).fold(f64::MAX, f64::min);
+    assert_eq!(r.dropped, 0, "{producer} -> {consumer}");
+    assert!(r.max_slew <= 2000.0 + 1e-6, "{producer} -> {consumer}: slew {}", r.max_slew);
+    ReplayStats { truth: r.truth, max_err_after_5s, median_err_after_10s: errs[errs.len() / 2], underruns: r.underruns, min_fill_ms }
+}
+
+#[test]
+fn live_trace_hardware_clocks_settle_within_5_s_to_20_ppm() {
+    // A USB mic into the Realtek output: two crystals, clean timing.
+    let s = replay_stats("usb_mic_capture", "realtek_render", DriftTuning::DEFAULT, TARGET_MS);
+    assert!(s.max_err_after_5s <= 20.0, "{:.1} ppm off {:.1}", s.max_err_after_5s, s.truth);
+    assert_eq!(s.underruns, 0);
+}
+
+#[test]
+fn live_trace_vac_into_hardware_tracks_without_underruns() {
+    // VAC's timer wanders by milliseconds over seconds, so its rate is not one number: hold the buffer, do not chase noise.
+    for p in ["vac_game_capture", "vac_chat_capture"] {
+        let s = replay_stats(p, "realtek_render", DriftTuning::DEFAULT, TARGET_MS);
+        assert_eq!(s.underruns, 0, "{p}");
+        assert!(s.min_fill_ms >= 3.0, "{p}: fill fell to {:.1} ms", s.min_fill_ms);
+        assert!(s.median_err_after_10s <= 100.0, "{p}: median {:.0} ppm off {:.0}", s.median_err_after_10s, s.truth);
+    }
+}
+
+#[test]
+fn live_trace_into_a_virtual_cable_needs_the_deeper_cushion() {
+    for p in ["vac_game_capture", "usb_mic_capture"] {
+        let s = replay_stats(p, "vac_line6_render", DriftTuning::VIRTUAL_OUTPUT, VIRTUAL_TARGET_MS);
+        assert_eq!(s.underruns, 0, "{p}");
+        assert!(s.min_fill_ms >= 5.0, "{p}: fill fell to {:.1} ms", s.min_fill_ms);
+        // At the hardware target the same traces underrun.
+        let shallow = replay_stats(p, "vac_line6_render", DriftTuning::VIRTUAL_OUTPUT, TARGET_MS);
+        assert!(shallow.underruns > 0, "{p}: expected underruns at {TARGET_MS} ms");
+    }
+}
+
+/// Prints replays of the live traces: `cargo test --release -p legato-engine --test drift_sim -- --nocapture --ignored replay_report`
+/// (`DRIFT_TUNING` as for `report`; `DRIFT_TARGET` ms overrides the target).
+#[test]
+#[ignore = "diagnostic output"]
+fn replay_report() {
+    let tuning = std::env::var("DRIFT_TUNING").ok().map(|_| env_tuning());
+    for (p, c) in [
+        ("vac_game_capture", "realtek_render"),
+        ("vac_chat_capture", "realtek_render"),
+        ("usb_mic_capture", "realtek_render"),
+        ("vac_game_capture", "vac_line6_render"),
+        ("usb_mic_capture", "vac_line6_render"),
+    ] {
+        let virtual_out = c.starts_with("vac");
+        let default_target = if virtual_out { VIRTUAL_TARGET_MS } else { TARGET_MS };
+        let target: f64 = std::env::var("DRIFT_TARGET").ok().and_then(|v| v.parse().ok()).unwrap_or(default_target);
+        let tuning = tuning.unwrap_or(if virtual_out { DriftTuning::VIRTUAL_OUTPUT } else { DriftTuning::DEFAULT });
+        let r = replay(p, c, tuning, target);
+        let after = |t0: f64| r.trace.iter().filter(|x| x.0 >= t0).map(|x| (x.1 - r.truth).abs()).fold(0f64, f64::max);
+        let mut errs: Vec<f64> = r.trace.iter().filter(|x| x.0 >= 10.0).map(|x| (x.1 - r.truth).abs()).collect();
+        errs.sort_by(f64::total_cmp);
+        let (median, p95) = (errs[errs.len() / 2], errs[errs.len() * 95 / 100]);
+        let min_fill = r.trace.iter().filter(|x| x.0 > 1.0).map(|x| x.2).fold(f64::MAX, f64::min);
+        let max_fill = r.trace.iter().filter(|x| x.0 > 1.0).map(|x| x.2).fold(0f64, f64::max);
+        println!(
+            "{p:>17} -> {c:<17} target {target} ms, truth {:+5.0} | max err after 5 s {:5.0}, 10 s {:5.0}, 30 s {:5.0} | after 10 s median {:4.0} p95 {:5.0} ppm | underruns {} | fill {:4.1}..{:4.1} ms",
+            r.truth, after(5.0), after(10.0), after(30.0), median, p95, r.underruns, min_fill, max_fill
+        );
     }
 }
