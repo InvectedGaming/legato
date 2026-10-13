@@ -91,6 +91,32 @@ fn check_single_instance(port: u16) -> Startup {
     }
 }
 
+/// The WASAPI engine, logging through the server log.
+#[cfg(windows)]
+fn real_engine() -> Box<dyn legato_platform::AudioEngine> {
+    use legato_engine::LogLevel;
+    Box::new(legato_engine::WasapiEngine::new(std::sync::Arc::new(|level, msg: &str| match level {
+        LogLevel::Info => log::info(msg),
+        LogLevel::Warn => log::warn(msg),
+    })))
+}
+
+#[cfg(not(windows))]
+fn real_engine() -> Box<dyn legato_platform::AudioEngine> {
+    Box::new(NullEngine)
+}
+
+/// Read-only MMDevice enumeration (the engine crate's minimal one until the platform layer's lands).
+#[cfg(windows)]
+fn real_endpoints() -> Box<dyn legato_platform::EndpointSource> {
+    Box::new(legato_engine::endpoints::WasapiEndpoints)
+}
+
+#[cfg(not(windows))]
+fn real_endpoints() -> Box<dyn legato_platform::EndpointSource> {
+    Box::new(NoDevices)
+}
+
 fn open_browser(url: &str) {
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/c", "start", "", url]);
@@ -151,17 +177,27 @@ fn main() -> ExitCode {
     }
     let preset_store = PresetStore::load(presets::path_for(&settings_path));
 
-    // Stage 2a: the Windows engine, routing and helper client come in stage 2b. Without the device fixture this build runs as
-    // --no-audio: no devices, simulated routing, the helper never contacted.
+    // Without --fixture-devices and --no-audio this build runs the real WASAPI engine (stage 2b-B). Routing and the helper
+    // client come with the platform layer (stage 2b-A): until then routing is simulated and the helper is never contacted.
     let fixture = opts.fixture_devices;
-    if !fixture && opts.audio {
-        log::warn("This build has no Windows audio engine yet (stage 2b): running as --no-audio.");
-    }
+    let real_audio = !fixture && opts.audio;
     let helper_reason = opts.rename_helper_disabled_reason().unwrap_or("--no-audio");
     let platform = Platform {
-        endpoints: if fixture { Box::new(FixtureEndpoints) } else { Box::new(NoDevices) },
+        endpoints: if fixture {
+            Box::new(FixtureEndpoints)
+        } else if real_audio {
+            real_endpoints()
+        } else {
+            Box::new(NoDevices)
+        },
         sessions: if fixture { Box::new(FixtureSessions) } else { Box::new(NoDevices) },
-        engine: if fixture { Box::new(FixtureEngine) } else { Box::new(NullEngine) },
+        engine: if fixture {
+            Box::new(FixtureEngine)
+        } else if real_audio {
+            real_engine()
+        } else {
+            Box::new(NullEngine)
+        },
         routing: Box::new(SimulatedRouting::default()),
         helper: Box::new(DisabledHelper::new(helper_reason)),
     };
@@ -198,7 +234,13 @@ fn main() -> ExitCode {
         };
         log::info(&format!(
             "UI at {url}, API at {url}api/v1{}",
-            if fixture { " (fixture devices)" } else { " (no-audio mode: no streams are opened)" }
+            if fixture {
+                " (fixture devices)"
+            } else if real_audio {
+                " (WASAPI engine)"
+            } else {
+                " (no-audio mode: no streams are opened)"
+            }
         ));
         log::warn("App routing is SIMULATED: routes are kept in memory for this launch only; Windows per-app devices are never changed.");
         log::warn(&format!(
@@ -259,7 +301,11 @@ fn spawn_pumps(app: Arc<App>) {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
-            a.lock().publish();
+            let mut m = a.lock();
+            if m.platform.engine.take_devices_changed() {
+                m.refresh_devices(); // Windows reported an endpoint change: re-enumerate and re-target the streams
+            }
+            m.publish();
         }
     });
     let a = app.clone();

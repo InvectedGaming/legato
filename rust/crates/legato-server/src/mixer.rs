@@ -11,7 +11,7 @@ use legato_core::model::{Category, ChannelId};
 use legato_core::num as n;
 use legato_core::presets::{self, Preset, PresetStore, Source};
 use legato_core::settings::{self, Fader, Settings};
-use legato_platform::{GainTable, HelperError, HelperInfo, Platform, Slot, SlotStatus, StreamState};
+use legato_platform::{EngineTargets, GainTable, HelperError, HelperInfo, Platform, Slot, SlotStatus, StreamState};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -187,6 +187,28 @@ impl Mixer {
         let mic = &self.settings.mic;
         self.mic_device =
             devices::resolve(&self.inputs, mic.input_device_id.as_deref(), mic.input_device_name.as_deref(), din.as_deref()).cloned();
+        self.push_targets();
+    }
+
+    /// The endpoints the engine streams should run on: VAC Lines 1-4 capture, the selected mic, the monitoring output, and
+    /// the Line 6 (stream) and Line 5 (mic) renders. Inactive endpoints are not wanted.
+    fn push_targets(&self) {
+        let active = |e: Option<&EndpointInfo>| e.filter(|e| e.active).map(|e| e.id.clone());
+        let cap = |c: ChannelId| active(self.map.get(c).and_then(|x| x.capture.as_ref()));
+        let ren = |c: ChannelId| active(self.map.get(c).and_then(|x| x.render.as_ref()));
+        let t = EngineTargets {
+            captures: [
+                cap(ChannelId::Game),
+                cap(ChannelId::Chat),
+                cap(ChannelId::Media),
+                cap(ChannelId::Aux),
+                self.mic_device.as_ref().map(|d| d.id.clone()),
+            ],
+            monitor: self.monitor_device.as_ref().map(|d| d.id.clone()),
+            stream: ren(ChannelId::Stream),
+            mic_out: ren(ChannelId::Mic),
+        };
+        self.platform.engine.set_targets(&t);
     }
 
     pub fn set_output_device(&mut self, id: &str) -> ApiResult<()> {
