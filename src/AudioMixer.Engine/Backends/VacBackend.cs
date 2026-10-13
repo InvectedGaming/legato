@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using AudioMixer.Helper.Protocol;
 using AudioMixer.Engine.Devices;
 using AudioMixer.Engine.Model;
 
@@ -13,7 +13,7 @@ namespace AudioMixer.Engine.Backends;
 ///    "\wave&lt;N&gt;_r_rt" (render) or "\wave&lt;N&gt;_c_rt" (capture). The inactive "Mic N" and "S/PDIF N" capture endpoints share
 ///    that filter, so their descriptions exclude them. Last fallback: friendly name "Line N (Virtual Audio Cable)".
 /// </summary>
-public sealed partial class VacBackend : IVirtualDriverBackend
+public sealed class VacBackend : IVirtualDriverBackend
 {
     public const string VacProductGuid = "83ed7f0e-2028-4956-b0b4-39c76fdaef1d";
     public const string VacInterfaceName = "Virtual Audio Cable";
@@ -44,26 +44,18 @@ public sealed partial class VacBackend : IVirtualDriverBackend
         return string.Equals(e.InterfaceName?.Trim(), VacInterfaceName, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Line number of a VAC "Line" endpoint, or null for Mic/S-PDIF/unknown endpoints.</summary>
+    /// <summary>Line number of a VAC "Line" endpoint, or null for Mic/S-PDIF/unknown endpoints. Never throws.</summary>
     public static int? LineNumber(EndpointInfo e)
     {
-        var m = LineDescRegex().Match(e.DeviceDescription ?? string.Empty);
-        if (m.Success) return int.Parse(m.Groups[1].Value);
-        if (string.IsNullOrEmpty(e.DeviceDescription))
-        {
-            m = LineFriendlyRegex().Match(e.FriendlyName ?? string.Empty);
-            if (m.Success) return int.Parse(m.Groups[1].Value);
-        }
+        if (DriverLabelGrammar.TryParseLineDescription(e.DeviceDescription, out var n)) return n;
+        if (string.IsNullOrEmpty(e.DeviceDescription) && DriverLabelGrammar.TryParseLineFriendlyName(e.FriendlyName, out n)) return n;
         // Renamed line endpoint: the description is a user name, the device path still names the cable's wave filter.
-        if (!OtherPortRegex().IsMatch(e.DeviceDescription ?? string.Empty)
-            && e.DevicePath is not null && e.DevicePath.Contains(VacProductGuid, StringComparison.OrdinalIgnoreCase))
-        {
-            m = WaveFilterRegex().Match(e.DevicePath);
-            if (m.Success && (m.Groups[2].Value == "r") == (e.Flow == EndpointFlow.Render)) return int.Parse(m.Groups[1].Value);
-        }
+        if (!DriverLabelGrammar.IsOtherPort(e.DeviceDescription)
+            && e.DevicePath is not null && e.DevicePath.Contains(VacProductGuid, StringComparison.OrdinalIgnoreCase)
+            && DriverLabelGrammar.TryParseWaveFilter(e.DevicePath, out n, out var render)
+            && render == (e.Flow == EndpointFlow.Render)) return n;
         return null;
     }
-
     public ChannelEndpointMap Map(IReadOnlyList<EndpointInfo> endpoints)
     {
         var problems = new List<string>();
@@ -99,17 +91,5 @@ public sealed partial class VacBackend : IVirtualDriverBackend
             problems.Add($"{channel}: more than one active VAC Line {line} {flow.ToString().ToLowerInvariant()} endpoint; using the first.");
         return candidates[0];
     }
-
-    [GeneratedRegex(@"^\s*Line\s+(\d+)\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex LineDescRegex();
-
-    [GeneratedRegex(@"^\s*Line\s+(\d+)\s*\(Virtual Audio Cable\)\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex LineFriendlyRegex();
-
-    /// <summary>VAC's other capture port types; they share the line's wave filter but are not the line endpoint.</summary>
-    [GeneratedRegex(@"^\s*(Mic|S/PDIF)\s*\d+\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex OtherPortRegex();
-
-    [GeneratedRegex(@"\\wave(\d+)_([rc])_rt$", RegexOptions.IgnoreCase)]
-    private static partial Regex WaveFilterRegex();
 }
+

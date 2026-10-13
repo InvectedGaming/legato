@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -219,11 +219,11 @@ public static class NameRules
 
     private const RegexOptions Invariant = RegexOptions.CultureInvariant;
 
-    private static readonly Regex DriverLabel = new(@"^(line|mic|s/pdif) *[0-9]+$", Invariant);
+    /// <remarks>The reserved check treats any Unicode decimal digit (\p{Nd}, any script) as a digit; the backend parser (<see cref="DriverLabelGrammar"/>) accepts only ASCII, so everything it could read is also reserved.</remarks>
+    private static readonly Regex DriverLabel = new(@"^(line|mic|s/pdif) *\p{Nd}+$", Invariant);
 
     private static readonly Regex DriverLabelLoose = new(@"^(line|mic|s/pdif)( *)([0-9oil\u0437]+)$", Invariant);
 
-    private static readonly Regex LineLabel = new(@"^Line +[0-9]+$", Invariant | RegexOptions.IgnoreCase);
 
     public static bool TryNormalize(string? raw, out string normalized, out string error)
     {
@@ -297,7 +297,7 @@ public static class NameRules
     public static bool IsDriverLabel(string name) => DriverLabel.IsMatch(Skeleton(name));
 
     /// <summary>True for a VAC line endpoint's original description, "Line N" (ASCII digits only).</summary>
-    public static bool IsLineLabel(string? name) => name is not null && LineLabel.IsMatch(name.Trim());
+    public static bool IsLineLabel(string? name) => name is not null && DriverLabelGrammar.TryParseLineDescription(name, out _);
 
     /// <summary>
     /// Bidi controls, zero-width characters and other invisible code points. Most are category Cf (already outside the
@@ -371,3 +371,4 @@ public static class NameRules
         };
     }
 }
+
