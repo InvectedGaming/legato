@@ -88,8 +88,8 @@ if ($service) {
         Stop-Service -Name $ServiceName -Force
         (Get-Service -Name $ServiceName).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
     }
-    sc.exe delete $ServiceName | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "sc.exe delete failed ($LASTEXITCODE)." }
+    $code = Invoke-Sc @('delete', $ServiceName)
+    if ($code -ne 0) { throw "sc.exe delete failed ($code)." }
 }
 if ([IO.Directory]::Exists($installDir)) {
     if (@(Get-FolderProblems -Path $installDir).Count -eq 0) { Remove-TrustedTree $installDir }

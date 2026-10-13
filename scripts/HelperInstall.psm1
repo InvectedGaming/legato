@@ -366,4 +366,109 @@ function Invoke-HelperReadName([Parameter(Mandatory)][string]$Exe, [Parameter(Ma
     return (($out | Out-String) | ConvertFrom-Json)
 }
 
+<#
+.SYNOPSIS
+Quotes one argument for a native program that splits its command line with the Microsoft C runtime rules (sc.exe does).
+Plain tokens stay as they are; anything with whitespace or a double quote is wrapped in quotes, with embedded quotes
+written as \" and backslashes doubled only where they precede a quote.
+#>
+function ConvertTo-NativeArgument([AllowEmptyString()][string]$Value) {
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('"')
+    $backslashes = 0
+    foreach ($c in $Value.ToCharArray()) {
+        if ($c -eq [char]'\') { $backslashes++; continue }
+        if ($c -eq [char]'"') { [void]$sb.Append([char]'\', 2 * $backslashes + 1).Append('"') }
+        else { [void]$sb.Append([char]'\', $backslashes).Append($c) }
+        $backslashes = 0
+    }
+    [void]$sb.Append([char]'\', 2 * $backslashes).Append('"')
+    return $sb.ToString()
+}
+
+<#
+.SYNOPSIS
+One command line from separate argument tokens, each quoted with ConvertTo-NativeArgument.
+#>
+function Join-NativeArguments([Parameter(Mandatory)][string[]]$Arguments) {
+    return (($Arguments | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
+}
+
+<#
+.SYNOPSIS
+Runs %SystemRoot%\System32\sc.exe with the given argument tokens and returns its exit code.
+The command line is built here and handed to Start-Process as ONE pre-quoted string, which Windows PowerShell 5.1 and
+PowerShell 7 both pass through unchanged. (Passing a token such as '\"C:\Program Files\...\"' directly, as
+`sc.exe ... binPath= $x`, does not survive 5.1: it sees the quotes as already quoting the space, so sc.exe gets the path
+split in two and fails with 1639, ERROR_INVALID_COMMAND_LINE.)
+#>
+function Invoke-Sc([Parameter(Mandatory)][string[]]$Arguments) {
+    $sc = Join-Path ([Environment]::SystemDirectory) 'sc.exe'
+    $p = Start-Process -FilePath $sc -ArgumentList (Join-NativeArguments $Arguments) -Wait -PassThru -NoNewWindow
+    return [int]$p.ExitCode
+}
+
+function Get-QuotedImagePath([Parameter(Mandatory)][string]$Exe) { return '"' + $Exe + '"' }
+
+<#
+.SYNOPSIS
+Creates the service (New-Service: quoted image path, automatic start, LocalSystem), or, when a service of that name already
+exists (an update, or a re-run after a partial install), reconfigures it in place with sc.exe config.
+#>
+function Register-HelperService {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Exe,
+        [Parameter(Mandatory)][string]$DisplayName,
+        [Parameter(Mandatory)][string]$Description
+    )
+    $image = Get-QuotedImagePath $Exe
+    if (Get-Service -Name $Name -ErrorAction SilentlyContinue) {
+        $code = Invoke-Sc @('config', $Name, 'binPath=', $image, 'start=', 'auto', 'obj=', 'LocalSystem', 'DisplayName=', $DisplayName)
+        if ($code -ne 0) { throw "sc.exe config $Name failed ($code)." }
+        $code = Invoke-Sc @('description', $Name, $Description)
+        if ($code -ne 0) { throw "sc.exe description $Name failed ($code)." }
+    }
+    else {
+        # New-Service without -Credential registers the service as LocalSystem.
+        New-Service -Name $Name -BinaryPathName $image -DisplayName $DisplayName -Description $Description -StartupType Automatic | Out-Null
+    }
+}
+
+<#
+.SYNOPSIS
+Fails closed unless the registered service runs exactly the quoted path (no unquoted-service-path ambiguity) as LocalSystem.
+#>
+function Assert-HelperServiceRegistration([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Exe) {
+    $svc = Get-CimInstance Win32_Service -Filter "Name='$Name'"
+    if ($null -eq $svc) { throw "Service $Name is not registered." }
+    $expected = Get-QuotedImagePath $Exe
+    if ($svc.PathName -ne $expected) { throw "Service image path is [$($svc.PathName)], expected [$expected]. Not starting it." }
+    if ($svc.StartName -ne 'LocalSystem') { throw "Service $Name runs as [$($svc.StartName)], expected LocalSystem. Not starting it." }
+}
+
+<#
+.SYNOPSIS
+Restart after 5 s, 5 s, then 60 s; reset the failure count after one day. Every sc.exe option and value is its own token.
+#>
+function Set-HelperServiceRecovery([Parameter(Mandatory)][string]$Name) {
+    $code = Invoke-Sc @('failure', $Name, 'reset=', '86400', 'actions=', 'restart/5000/restart/5000/restart/60000')
+    if ($code -ne 0) { throw "sc.exe failure $Name failed ($code)." }
+}
+
+<#
+.SYNOPSIS
+Removes helper.staging-* / helper.old-* folders an interrupted install left in the app folder, but only those that are
+trusted (admin-only, no links). Anything else is reported and left alone.
+#>
+function Remove-StaleInstallFolders([Parameter(Mandatory)][string]$AppRoot) {
+    if (-not [IO.Directory]::Exists($AppRoot)) { return }
+    foreach ($d in @(Get-ChildItem -LiteralPath $AppRoot -Directory -Force | Where-Object { $_.Name -like 'helper.staging-*' -or $_.Name -like 'helper.old-*' })) {
+        $problems = @(Get-FolderProblems -Path $d.FullName)
+        if ($problems.Count -eq 0) { Write-Host "Removing leftover $($d.FullName) ..."; Remove-TrustedTree $d.FullName }
+        else { Write-Warning "$($d.FullName) is left over from an earlier install but is not trusted ($($problems -join '; ')); left in place." }
+    }
+}
+
 Export-ModuleMember -Function *

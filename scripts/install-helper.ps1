@@ -13,14 +13,17 @@
 #      written by the same account (see -AllowedUserSid), in this Windows session, within 60 minutes, after the last boot.
 #   3. Creates a staging folder under %ProgramFiles%\audiomixer with an Administrators/SYSTEM-only DACL, copies exactly the
 #      listed files into it (no links), and checks the SHA-256 of every copy against the manifest.
-#   4. Stops the service if it exists and swaps the staging folder in as %ProgramFiles%\audiomixer\helper.
+#   4. Stops the service if it exists and swaps the staging folder in as %ProgramFiles%\audiomixer\helper. Safe to re-run
+#      after an interrupted install: leftover staging/old folders are removed only if trusted, an existing install folder
+#      is replaced only if trusted, and an existing service is reconfigured.
 #   5. Creates %ProgramData%\audiomixer\helper (SYSTEM + Administrators only) for originals.json. A folder that already
 #      exists and is not trusted stops the install; it is never deleted.
 #   6. Registers the event log source "audiomixer helper" (Application log).
-#   7. sc.exe create (or config) AudioMixerHelper: start= auto, obj= LocalSystem, quoted binPath.
+#   7. Creates AudioMixerHelper with New-Service (or reconfigures an existing one with sc.exe config): automatic start,
+#      LocalSystem, quoted image path; then checks the registered path is exactly the quoted path.
 #   8. Records the one account the service serves in HKLM\SYSTEM\CurrentControlSet\Services\AudioMixerHelper\Parameters
 #      (AllowedUserSid), with a SYSTEM/Administrators-only DACL.
-#   9. sc.exe failure: restart after 5 s, 5 s, then 60 s; reset the count after one day.
+#   9. Recovery (sc.exe failure): restart after 5 s, 5 s, then 60 s; reset the count after one day.
 #  10. Starts the service and pings it (the ping checks that the pipe is served by this service, as LocalSystem).
 #
 # Trust model: the elevated step trusts what YOUR unelevated session built. The manifest hash you pass ties this step to
@@ -67,6 +70,7 @@ Write-Host "The helper will serve $allowedName ($allowed) only."
 # 3. Stage and verify.
 $appRoot = Join-Path $programFiles 'audiomixer'
 New-TrustedFolder $appRoot
+Remove-StaleInstallFolders $appRoot
 $installDir = Join-Path $appRoot 'helper'
 $staging = Join-Path $appRoot ('helper.staging-' + [Guid]::NewGuid().ToString('n'))
 New-TrustedFolder $staging
@@ -108,21 +112,12 @@ if (-not [Diagnostics.EventLog]::SourceExists($EventSource)) {
     New-EventLog -LogName Application -Source $EventSource
 }
 
-# 7. Service registration (quoted path, explicit start mode and account).
-# The image path must be quoted (it contains spaces). Windows PowerShell 5.1 passes embedded quotes to native programs
-# only when they are written as \"; PowerShell 7.3+ passes them as they are.
-$legacyArgs = ($PSVersionTable.PSVersion.Major -lt 7) -or ((Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue) -eq 'Legacy')
-$binArg = if ($legacyArgs) { '\"' + $exe + '\"' } else { '"' + $exe + '"' }
-if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-    sc.exe config $ServiceName binPath= $binArg start= auto obj= LocalSystem DisplayName= 'audiomixer device-rename helper' | Out-Host
-}
-else {
-    sc.exe create $ServiceName binPath= $binArg start= auto obj= LocalSystem DisplayName= 'audiomixer device-rename helper' | Out-Host
-}
-if ($LASTEXITCODE -ne 0) { throw "sc.exe create/config failed ($LASTEXITCODE)." }
-$registered = (Get-CimInstance Win32_Service -Filter "Name='$ServiceName'").PathName
-if ($registered -ne ('"' + $exe + '"')) { throw "Service image path is [$registered], expected the quoted path to $exe. Not starting it." }
-sc.exe description $ServiceName 'Renames Virtual Audio Cable line endpoints for audiomixer (local named pipe, one user account only).' | Out-Null
+# 7. Service registration (quoted path, automatic start, LocalSystem). New-Service creates it; an existing service (an
+# update, or a re-run after an interrupted install) is reconfigured in place. Then the registration is checked: the
+# image path must be exactly the quoted path, or the service is not started.
+Register-HelperService -Name $ServiceName -Exe $exe -DisplayName 'audiomixer device-rename helper' `
+    -Description 'Renames Virtual Audio Cable line endpoints for audiomixer (local named pipe, one user account only).'
+Assert-HelperServiceRegistration -Name $ServiceName -Exe $exe
 
 # 8. The one account the service serves, in a key only SYSTEM and Administrators can change.
 $params = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName\Parameters"
@@ -138,11 +133,10 @@ Set-Acl -LiteralPath $params -AclObject $keyAcl
 Set-ItemProperty -LiteralPath $params -Name 'AllowedUserSid' -Value $allowed -Type String
 
 # 9. Recovery: restart on failure.
-sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "sc.exe failure failed ($LASTEXITCODE)." }
+Set-HelperServiceRecovery -Name $ServiceName
 
 # 10. Start and check.
-sc.exe start $ServiceName | Out-Null
+Start-Service -Name $ServiceName
 (Get-Service -Name $ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
 & $exe --ping
 if ($LASTEXITCODE -ne 0) { Write-Warning 'The service is running but did not answer the ping. See Event Viewer > Application, source "audiomixer helper".' }
