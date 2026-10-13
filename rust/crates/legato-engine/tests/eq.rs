@@ -293,3 +293,28 @@ fn odd_buffer_sizes_give_the_same_output_as_one_buffer() {
         assert!((a[i] - b[i]).abs() < 1e-6, "sample {i}");
     }
 }
+
+#[test]
+fn bass_boost_preset_leaves_headroom_so_the_limiter_only_catches_full_scale_sub_bass() {
+    // bass +6 (low shelf, 100 Hz) with preamp -4: at most +2 dB anywhere, so a tone at -3 dBFS never reaches the limiter
+    // (BEHAVIOUR.md 5.5). A full-scale 50 Hz tone still goes over, and the limiter holds it at 0 dBFS.
+    let v = legato_core::presets::find_builtin("bass-boost").unwrap().values.clone();
+    assert_eq!((v.preamp, v.bass_boost), (-4.0, 6.0));
+    for f in [20.0, 31.0, 50.0, 80.0, 100.0, 200.0, 1000.0, 10_000.0] {
+        let mut p = processor(&v);
+        for k in 0..100 {
+            let mut buf = sine(f, lin(-3.0), 480, k * 480);
+            p.process(&mut buf);
+            assert!(!p.went_over(), "{f} Hz at -3 dBFS reached the limiter");
+        }
+    }
+    let mut p = processor(&v);
+    for k in 0..100 {
+        let mut buf = sine(50.0, 1.0, 480, k * 480);
+        p.process(&mut buf);
+        assert!(peak(&buf) <= 1.0);
+        if k > 10 {
+            assert!(p.went_over(), "full-scale 50 Hz is +1.6 dB after the preset");
+        }
+    }
+}

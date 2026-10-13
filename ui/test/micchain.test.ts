@@ -9,6 +9,8 @@ const frame = (active = true): Meters => ({
     active, input: 0.6, output: 0.7, gateOpen: true,
     gateReductionDb: 0, compressorReductionDb: 4, limiterReductionDb: 0, voiceProbability: 0.9,
   },
+  sends: null,
+  clip: null,
 });
 
 describe("mic chain wires", () => {

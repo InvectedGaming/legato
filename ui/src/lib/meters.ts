@@ -4,8 +4,21 @@
 // peak-hold tick). Levels themselves are the server's values (0..1 on its dB scale).
 import type { Meters, MicMeters } from "@client";
 
-type LevelKey = Exclude<keyof Meters, "micProcessing">;
+type LevelKey = Exclude<keyof Meters, "micProcessing" | "sends" | "clip">;
 type Reader = (m: Meters) => number;
+type ClipReader = (m: Meters) => boolean;
+type ChannelKey = "game" | "chat" | "media" | "aux" | "mic";
+
+/** A channel strip's level: the post-fader send into the monitoring mix (after EQ, limiter and the channel's monitoring
+ *  fader), as on a hardware desk. Servers that do not measure sends (`sends` null) fall back to the pre-fader input. */
+export function stripLevel(m: Meters, id: ChannelKey): number {
+  return m.sends?.[id]?.monitoring ?? m[id];
+}
+
+/** Pre-fader clip: the channel reached 0 dBFS before its faders (input or EQ). False when the server does not say. */
+export function stripClip(m: Meters, id: ChannelKey): boolean {
+  return m.clip?.[id] ?? false;
+}
 
 interface Bar {
   el: HTMLElement;
@@ -15,6 +28,10 @@ interface Bar {
   peakAt: number;
   /** last --peak written (string compare: skip identical writes) */
   pk: string;
+  /** optional clip indicator: lit (data-clip) for CLIP_HOLD_MS after the last clipped frame */
+  clip?: ClipReader;
+  clipAt: number;
+  clipLit: boolean;
 }
 
 const bars = new Set<Bar>();
@@ -25,6 +42,7 @@ let last = 0;
 
 const RELEASE_PER_S = 1.6; // bar falls the full scale in ~0.6 s
 const PEAK_HOLD_MS = 900;
+const CLIP_HOLD_MS = 1500;
 const reduceMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 const frameListeners = new Set<(m: Meters | null) => void>();
@@ -81,6 +99,16 @@ function frame(now: number) {
       b.el.style.setProperty("--peak", pk);
       b.pk = pk;
     }
+    if (b.clip) {
+      if (latest && b.clip(latest)) b.clipAt = now;
+      const lit = b.clipAt > 0 && now - b.clipAt < CLIP_HOLD_MS;
+      if (lit !== b.clipLit) {
+        b.clipLit = lit;
+        if (lit) b.el.dataset.clip = "";
+        else delete b.el.dataset.clip;
+      }
+      if (lit) moving = true;
+    }
     if (shown > 0.0005 || b.peak > 0.0005) moving = true;
   }
   if (moving) kick();
@@ -89,10 +117,11 @@ function frame(now: number) {
 
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
-/** Binds a meter element to one level. The element reads `--level` and `--peak` (0..1) in CSS. Returns an unbind. */
-export function bindMeter(el: HTMLElement, key: LevelKey | Reader): () => void {
+/** Binds a meter element to one level. The element reads `--level` and `--peak` (0..1) in CSS, and gets `data-clip` while
+ *  the optional clip reader fired in the last CLIP_HOLD_MS. Returns an unbind. */
+export function bindMeter(el: HTMLElement, key: LevelKey | Reader, clip?: ClipReader): () => void {
   const read: Reader = typeof key === "function" ? key : (m) => m[key];
-  const b: Bar = { el, read, shown: 0, peak: 0, peakAt: 0, pk: "0" };
+  const b: Bar = { el, read, shown: 0, peak: 0, peakAt: 0, pk: "0", clip, clipAt: 0, clipLit: false };
   el.style.setProperty("--level", "0");
   el.style.setProperty("--peak", "0");
   bars.add(b);

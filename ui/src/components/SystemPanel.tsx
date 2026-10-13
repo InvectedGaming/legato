@@ -1,4 +1,5 @@
 import { useRef, useState } from "preact/hooks";
+import type { GlitchEvent } from "@client";
 import { IconAlertTriangle, IconCircleCheck, IconDownload, IconRefresh, IconUpload } from "@tabler/icons-preact";
 import * as cmd from "../lib/commands";
 import { notify } from "../lib/notices";
@@ -199,6 +200,8 @@ function Engine() {
               <th scope="col" class="r">Underruns</th>
               <th scope="col" class="r">Dropped</th>
               <th scope="col" class="r">Drift</th>
+              <th scope="col" class="r" title="Current buffer target: grows after an underrun, shrinks after minutes without one">Buffer</th>
+              <th scope="col" class="r" title="Glitches Windows reported at the device: lost capture data, or an empty output buffer">Device glitches</th>
             </tr>
           </thead>
           <tbody>
@@ -214,13 +217,42 @@ function Engine() {
                 <td class="r">{s.underruns}</td>
                 <td class="r">{s.droppedFrames}</td>
                 <td class="r">{s.driftPpm === null ? "" : `${s.driftPpm} ppm`}</td>
+                <td class="r">{s.targetMs == null ? "" : `${s.targetMs} ms`}</td>
+                <td class="r">{s.deviceGlitches ?? ""}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {e.recentGlitches && e.recentGlitches.length > 0 && (
+        <details class="glitches">
+          <summary>Recent glitches ({e.recentGlitches.length})</summary>
+          <ul class="glitch-list num">
+            {[...e.recentGlitches].reverse().map((g, i) => (
+              <li key={i}>
+                <time dateTime={g.at}>{new Date(g.at).toLocaleTimeString()}</time> {g.stream}
+                {g.channel ? ` (${g.channel})` : ""}: {glitchLabel(g.kind)}
+                {g.count > 1 ? ` x${g.count}` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
+}
+
+function glitchLabel(kind: GlitchEvent["kind"]): string {
+  switch (kind) {
+    case "underrun":
+      return "ran dry (gap concealed)";
+    case "drop":
+      return "overfilled (skipped ahead)";
+    case "captureDiscontinuity":
+      return "audio lost before the mixer (Windows / driver)";
+    case "deviceStarved":
+      return "output device buffer ran empty";
+  }
 }
 
 export function SystemPanel() {

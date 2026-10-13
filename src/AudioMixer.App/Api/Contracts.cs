@@ -171,16 +171,41 @@ public sealed record AppSession(uint Pid, string ProcessName, string DisplayName
 /// <param name="DriftPpm">Largest clock-drift correction in parts per million (render streams), else null.</param>
 /// <param name="FillMs">Lowest smoothed buffer fill in ms among the sources a render stream plays (target 20), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.</param>
 /// <param name="DriftSettled">Whether the drift controllers of every source a render stream plays have locked; null for capture streams, when nothing plays, or when the engine does not track it.</param>
+/// <param name="TargetMs">Largest current target fill in ms among the sources a render stream plays (adaptive: it grows after an underrun and shrinks after a clean stretch), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.</param>
+/// <param name="DeviceGlitches">Glitches Windows reported at the device since the stream opened: capture packets marked as a data discontinuity (audio lost before the mixer got it), or render wake-ups that found the device buffer empty; null when the engine does not count them.</param>
 public sealed record EngineStream(string Id, StreamDirection Direction, string Target, StreamState State, string? DeviceId,
     string? DeviceName, string? Error, int? SampleRate, long Underruns, long DroppedFrames, int? DriftPpm, double? FillMs,
-    bool? DriftSettled);
+    bool? DriftSettled, double? TargetMs, long? DeviceGlitches);
+
+/// <summary>What went wrong in a glitch.</summary>
+public enum GlitchKind
+{
+    /// <summary>A source ran dry on an output (the output concealed a gap).</summary>
+    Underrun,
+    /// <summary>A source overfilled and the output skipped ahead (crossfaded).</summary>
+    Drop,
+    /// <summary>Windows marked a capture packet as a discontinuity: audio was lost before the mixer.</summary>
+    CaptureDiscontinuity,
+    /// <summary>A render device buffer was found empty: the device played a gap.</summary>
+    DeviceStarved,
+}
+
+/// <summary>One entry of the recent-glitch log.</summary>
+/// <param name="At">When it was seen (UTC, ISO 8601, about 250 ms resolution).</param>
+/// <param name="Stream">The engine stream id (captureMedia, outputMonitor, ...).</param>
+/// <param name="Kind">What went wrong.</param>
+/// <param name="Channel">The source channel, for underruns and drops; else null.</param>
+/// <param name="Count">How many of them in that moment.</param>
+public sealed record GlitchEvent(DateTimeOffset At, string Stream, GlitchKind Kind, ApiChannelId? Channel, long Count);
 
 /// <summary>Engine status.</summary>
 /// <param name="Backend">Virtual driver backend name.</param>
 /// <param name="Status">Overall health.</param>
 /// <param name="Problems">Human-readable problems (mapping and stream errors).</param>
 /// <param name="Streams">All engine streams.</param>
-public sealed record EngineStatus(string Backend, HealthStatus Status, IReadOnlyList<string> Problems, IReadOnlyList<EngineStream> Streams);
+/// <param name="RecentGlitches">The most recent glitches (at most 32), oldest first; null when the engine does not log them.</param>
+public sealed record EngineStatus(string Backend, HealthStatus Status, IReadOnlyList<string> Problems, IReadOnlyList<EngineStream> Streams,
+    IReadOnlyList<GlitchEvent>? RecentGlitches);
 
 /// <summary>Liveness/health summary.</summary>
 /// <param name="Status">Overall health.</param>
@@ -257,6 +282,27 @@ public sealed record Limits(double VolumeMin, double VolumeMax, int NameMaxLengt
 public sealed record VersionInfo(string Api, string App, Capabilities Capabilities, Limits Limits, string? DeviceRenameError = null,
     bool RoutingSimulated = false);
 
+/// <summary>A channel's post-fader send levels, 0..1 on the meter scale.</summary>
+/// <param name="Monitoring">Into the monitoring mix: after the EQ (or the mic chain) and its limiter and the channel's monitoring fader (ChatMix included), before the master fader.</param>
+/// <param name="Streaming">Into the streaming mix, likewise.</param>
+public sealed record SendLevels(double Monitoring, double Streaming);
+
+/// <summary>Post-fader send levels per channel.</summary>
+/// <param name="Game">Game.</param>
+/// <param name="Chat">Chat.</param>
+/// <param name="Media">Media.</param>
+/// <param name="Aux">Aux.</param>
+/// <param name="Mic">Mic (after processing).</param>
+public sealed record ChannelSends(SendLevels Game, SendLevels Chat, SendLevels Media, SendLevels Aux, SendLevels Mic);
+
+/// <summary>Per channel: true when the signal reached full scale before the fader in the period (the input peak hit 0 dBFS, or the EQ output went over it and the safety limiter acted).</summary>
+/// <param name="Game">Game.</param>
+/// <param name="Chat">Chat.</param>
+/// <param name="Media">Media.</param>
+/// <param name="Aux">Aux.</param>
+/// <param name="Mic">Mic (raw input).</param>
+public sealed record ChannelClip(bool Game, bool Chat, bool Media, bool Aux, bool Mic);
+
 /// <summary>Level meters, 0..1 on a dB scale (see limits.meterFloorDb). Channel values are pre-fader input levels; mix values are post-fader output levels.</summary>
 /// <param name="Game">Game input level.</param>
 /// <param name="Chat">Chat input level.</param>
@@ -267,8 +313,10 @@ public sealed record VersionInfo(string Api, string App, Capabilities Capabiliti
 /// <param name="Monitoring">Monitoring output level.</param>
 /// <param name="Streaming">Streaming output level.</param>
 /// <param name="MicProcessing">Mic processing chain meters (levels, gate state, gain reduction).</param>
+/// <param name="Sends">Post-fader send levels per channel (what a channel strip's meter shows); null when the engine does not measure them.</param>
+/// <param name="Clip">Pre-fader clip indication per channel; null when the engine does not measure it.</param>
 public sealed record Meters(double Game, double Chat, double Media, double Aux, double Mic, double MicOut, double Monitoring, double Streaming,
-    MicMeters MicProcessing);
+    MicMeters MicProcessing, ChannelSends? Sends, ChannelClip? Clip);
 
 /// <summary>The persisted settings document.</summary>
 /// <param name="Path">Settings file path.</param>

@@ -13,6 +13,7 @@ import { DeviceSelect } from "./DeviceSelect";
 import { Fader } from "./Fader";
 import { Menu, type MenuItem } from "./Menu";
 import { Meter } from "./Meter";
+import { stripClip, stripLevel } from "../lib/meters";
 
 /** Menu entries for the Windows name of a cable line (helper service). */
 function windowsNameItems(target: string, displayName: string): MenuItem[] {
@@ -148,7 +149,16 @@ export function ChannelStrip({ c }: { c: Channel }) {
       </div>
 
       <div class="strip-faders">
-        <Meter source={c.id} label={isMic ? "Raw microphone level" : `${c.name} input level`} class="strip-meter" />
+        {isMic ? (
+          <Meter source={c.id} clip={(m) => stripClip(m, c.id)} label="Raw microphone level" class="strip-meter" />
+        ) : (
+          <Meter
+            source={(m) => stripLevel(m, c.id)}
+            clip={(m) => stripClip(m, c.id)}
+            label={`${c.name} level into the monitoring mix, after the fader`}
+            class="strip-meter"
+          />
+        )}
         {isMic && c.main && fader("main", "Mic", { meter: <Meter source="micOut" label="Level sent to apps" />, hint: "to apps", hintTitle: "What apps such as Discord receive" })}
         {fader("monitoring", isMic ? "Sidetone" : "Monitor", { hint: db(c.effective.monitoringDb), hintTitle: "Total gain into the monitoring mix" })}
         {fader("streaming", "Stream", { hint: db(c.effective.streamingDb), hintTitle: "Total gain into the streaming mix" })}

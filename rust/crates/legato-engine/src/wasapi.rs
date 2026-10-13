@@ -9,7 +9,7 @@ use crate::dsp::convert::{from_stereo, to_stereo, SampleKind};
 use crate::dsp::denoise::NoiseSuppressor;
 use crate::dsp::flush_denormals;
 use crate::graph::{Bus, Graph, MIC};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -17,9 +17,10 @@ use std::time::Duration;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
+    IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    WAVEFORMATEXTENSIBLE_0,
 };
 use windows::Win32::Media::KernelStreaming::{KSDATAFORMAT_SUBTYPE_PCM, SPEAKER_FRONT_LEFT, SPEAKER_FRONT_RIGHT, WAVE_FORMAT_EXTENSIBLE};
 use windows::Win32::Media::Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT};
@@ -30,6 +31,8 @@ use windows::Win32::System::Threading::{
 
 /// 20 ms device buffer (the shared engine period is 10 ms).
 const BUFFER_DURATION_100NS: i64 = 20 * 10_000;
+/// Render wake-ups after a start that may find the buffer empty without counting as a glitch (the pre-roll drains).
+const SETTLE_WAKES: u32 = 5;
 const WAVE_FORMAT_PCM: u16 = 1;
 pub const AUDCLNT_E_DEVICE_INVALIDATED: i32 = 0x8889_0004_u32 as i32;
 const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
@@ -57,6 +60,8 @@ pub struct StreamStatus {
     state: AtomicU8,
     rate: AtomicU32,
     error: Mutex<Option<String>>,
+    /// Device-level glitches (see [`StreamStatus::glitches`]).
+    glitches: AtomicI64,
 }
 
 impl StreamStatus {
@@ -71,6 +76,13 @@ impl StreamStatus {
 
     pub fn rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
+    }
+
+    /// Capture: packets Windows marked as a data discontinuity (audio lost before the mixer got it; the first packet after
+    /// a start is not counted). Render: wake-ups that found the device buffer empty (the device played a gap; the first
+    /// few wake-ups after a start are not counted).
+    pub fn glitches(&self) -> i64 {
+        self.glitches.load(Ordering::Relaxed)
     }
 
     pub fn error(&self) -> Option<String> {
@@ -129,7 +141,12 @@ impl Drop for Stream {
 pub fn open(device_id: &str, label: &'static str, work: Work, graph: Arc<Graph>) -> Result<Stream, String> {
     // SAFETY: plain auto-reset, initially unsignalled, unnamed event.
     let event = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.map_err(|e| e.message())?;
-    let status = Arc::new(StreamStatus { state: AtomicU8::new(State::Starting as u8), rate: AtomicU32::new(0), error: Mutex::new(None) });
+    let status = Arc::new(StreamStatus {
+        state: AtomicU8::new(State::Starting as u8),
+        rate: AtomicU32::new(0),
+        error: Mutex::new(None),
+        glitches: AtomicI64::new(0),
+    });
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<Result<OpenInfo, String>>();
     let id = device_id.to_string();
@@ -363,6 +380,7 @@ fn run(
                 let _ = tx.send(Ok(info.clone()));
                 let mmcss = mmcss_begin();
                 let block_align = info.kind.bytes() * info.channels;
+                let mut first_packet = true;
                 let result = (|| -> Result<(), String> {
                     while !stop.load(Ordering::Relaxed) {
                         let w = WaitForSingleObject(event, 200);
@@ -382,6 +400,10 @@ fn run(
                             let mut flags = 0u32;
                             capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(|e| hr_message(&e))?;
                             let total = frames as usize;
+                            if flags & (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32) != 0 && !first_packet {
+                                status.glitches.fetch_add(1, Ordering::Relaxed);
+                            }
+                            first_packet = false;
                             let silent = flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null();
                             let mut done = 0;
                             while done < total {
@@ -417,6 +439,7 @@ fn run(
                 let _ = tx.send(Ok(info.clone()));
                 let mmcss = mmcss_begin();
                 let block_align = info.kind.bytes() * info.channels;
+                let mut wakes = 0u32;
                 let result = (|| -> Result<(), String> {
                     while !stop.load(Ordering::Relaxed) {
                         let w = WaitForSingleObject(event, 200);
@@ -427,6 +450,10 @@ fn run(
                             continue;
                         }
                         let padding = o.client.GetCurrentPadding().map_err(|e| hr_message(&e))?;
+                        if padding == 0 && wakes >= SETTLE_WAKES {
+                            status.glitches.fetch_add(1, Ordering::Relaxed);
+                        }
+                        wakes = wakes.saturating_add(1);
                         let avail = (info.buffer_frames.saturating_sub(padding) as usize).min(cap);
                         if avail == 0 {
                             continue;

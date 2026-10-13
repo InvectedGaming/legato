@@ -283,6 +283,40 @@
       "additionalProperties": false,
       "description": "An input channel strip."
     },
+    "ChannelClip": {
+      "required": [
+        "aux",
+        "chat",
+        "game",
+        "media",
+        "mic"
+      ],
+      "type": "object",
+      "properties": {
+        "game": {
+          "type": "boolean",
+          "description": "Game."
+        },
+        "chat": {
+          "type": "boolean",
+          "description": "Chat."
+        },
+        "media": {
+          "type": "boolean",
+          "description": "Media."
+        },
+        "aux": {
+          "type": "boolean",
+          "description": "Aux."
+        },
+        "mic": {
+          "type": "boolean",
+          "description": "Mic (raw input)."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Per channel: true when the signal reached full scale before the fader in the period (the input peak hit 0 dBFS, or the EQ output went over it and the safety limiter acted)."
+    },
     "ChannelEq": {
       "required": [
         "channel",
@@ -349,6 +383,60 @@
       ],
       "type": "string",
       "description": "Playback = apps play into the channel. Microphone = a real mic captured by the mixer."
+    },
+    "ChannelSends": {
+      "required": [
+        "aux",
+        "chat",
+        "game",
+        "media",
+        "mic"
+      ],
+      "type": "object",
+      "properties": {
+        "game": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SendLevels"
+            }
+          ],
+          "description": "Game."
+        },
+        "chat": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SendLevels"
+            }
+          ],
+          "description": "Chat."
+        },
+        "media": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SendLevels"
+            }
+          ],
+          "description": "Media."
+        },
+        "aux": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SendLevels"
+            }
+          ],
+          "description": "Aux."
+        },
+        "mic": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SendLevels"
+            }
+          ],
+          "description": "Mic (after processing)."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Post-fader send levels per channel."
     },
     "ChannelUpdate": {
       "type": "object",
@@ -918,6 +1006,7 @@
       "required": [
         "backend",
         "problems",
+        "recentGlitches",
         "status",
         "streams"
       ],
@@ -948,6 +1037,16 @@
             "$ref": "#/$defs/EngineStream"
           },
           "description": "All engine streams."
+        },
+        "recentGlitches": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/GlitchEvent"
+          },
+          "description": "The most recent glitches (at most 32), oldest first; null when the engine does not log them."
         }
       },
       "additionalProperties": false,
@@ -981,6 +1080,7 @@
     },
     "EngineStream": {
       "required": [
+        "deviceGlitches",
         "deviceId",
         "deviceName",
         "direction",
@@ -993,6 +1093,7 @@
         "sampleRate",
         "state",
         "target",
+        "targetMs",
         "underruns"
       ],
       "type": "object",
@@ -1082,6 +1183,22 @@
             "null"
           ],
           "description": "Whether the drift controllers of every source a render stream plays have locked; null for capture streams, when nothing plays, or when the engine does not track it."
+        },
+        "targetMs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Largest current target fill in ms among the sources a render stream plays (adaptive: it grows after an underrun and shrinks after a clean stretch), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.",
+          "format": "double"
+        },
+        "deviceGlitches": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Glitches Windows reported at the device since the stream opened: capture packets marked as a data discontinuity (audio lost before the mixer got it), or render wake-ups that found the device buffer empty; null when the engine does not count them.",
+          "format": "int64"
         }
       },
       "additionalProperties": false,
@@ -1575,6 +1692,67 @@
       "additionalProperties": false,
       "description": "Partial fader update."
     },
+    "GlitchEvent": {
+      "required": [
+        "at",
+        "channel",
+        "count",
+        "kind",
+        "stream"
+      ],
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string",
+          "description": "When it was seen (UTC, ISO 8601, about 250 ms resolution).",
+          "format": "date-time"
+        },
+        "stream": {
+          "type": "string",
+          "description": "The engine stream id (captureMedia, outputMonitor, ...)."
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/GlitchKind"
+            }
+          ],
+          "description": "What went wrong."
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ChannelId"
+                }
+              ],
+              "description": "The source channel, for underruns and drops; else null."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "description": "How many of them in that moment.",
+          "format": "int64"
+        }
+      },
+      "additionalProperties": false,
+      "description": "One entry of the recent-glitch log."
+    },
+    "GlitchKind": {
+      "enum": [
+        "underrun",
+        "drop",
+        "captureDiscontinuity",
+        "deviceStarved"
+      ],
+      "type": "string",
+      "description": "What went wrong in a glitch."
+    },
     "Health": {
       "required": [
         "backend",
@@ -1931,12 +2109,14 @@
       "required": [
         "aux",
         "chat",
+        "clip",
         "game",
         "media",
         "mic",
         "micOut",
         "micProcessing",
         "monitoring",
+        "sends",
         "streaming"
       ],
       "type": "object",
@@ -1988,6 +2168,36 @@
             }
           ],
           "description": "Mic processing chain meters (levels, gate state, gain reduction)."
+        },
+        "sends": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ChannelSends"
+                }
+              ],
+              "description": "Post-fader send levels per channel (what a channel strip\u0027s meter shows); null when the engine does not measure them."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clip": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/ChannelClip"
+                }
+              ],
+              "description": "Pre-fader clip indication per channel; null when the engine does not measure it."
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -3442,6 +3652,27 @@
       },
       "additionalProperties": false,
       "description": "Route an app to a channel (PUT)."
+    },
+    "SendLevels": {
+      "required": [
+        "monitoring",
+        "streaming"
+      ],
+      "type": "object",
+      "properties": {
+        "monitoring": {
+          "type": "number",
+          "description": "Into the monitoring mix: after the EQ (or the mic chain) and its limiter and the channel\u0027s monitoring fader (ChatMix included), before the master fader.",
+          "format": "double"
+        },
+        "streaming": {
+          "type": "number",
+          "description": "Into the streaming mix, likewise.",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "description": "A channel\u0027s post-fader send levels, 0..1 on the meter scale."
     },
     "ServerEvent": {
       "oneOf": [

@@ -120,6 +120,8 @@ function worst(s: State): State {
         driftPpm: x.direction === "render" ? 4870 - i * 10 : null,
         fillMs: x.direction === "render" ? 19.4 : null,
         driftSettled: x.direction === "render" ? i % 2 === 0 : null,
+        targetMs: x.direction === "render" ? 60 : null,
+        deviceGlitches: i * 31,
         sampleRate: 44100,
       })),
     },
@@ -198,6 +200,14 @@ export async function bootFixture(kind: string, linkState: string | null): Promi
     pushMeters({
       game: w(0), chat: w(1, 0.7), media: kind === "empty" ? 0 : w(2, 0.5), aux: 0, mic: w(3, 0.75), micOut: w(3.2, 0.82),
       monitoring: w(0.5, 0.86), streaming: w(0.7, 0.8),
+      sends: {
+        game: { monitoring: w(0, 0.7), streaming: w(0, 0.65) },
+        chat: { monitoring: w(1, 0.6), streaming: 0 },
+        media: { monitoring: kind === "empty" ? 0 : w(2, 0.42), streaming: kind === "empty" ? 0 : w(2, 0.4) },
+        aux: { monitoring: 0, streaming: 0 },
+        mic: { monitoring: 0, streaming: w(3.2, 0.8) },
+      },
+      clip: { game: Math.sin(t * 0.7) > 0.97, chat: false, media: false, aux: false, mic: false },
       micProcessing: {
         active: true, input: w(3, 0.74), output: w(3.2, 0.8), gateOpen: Math.sin(t * 2) > -0.3,
         gateReductionDb: Math.sin(t * 2) > -0.3 ? 0 : 42, compressorReductionDb: Math.max(0, 7 * Math.sin(t * 3)),

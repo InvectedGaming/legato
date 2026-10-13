@@ -157,6 +157,46 @@ pub struct SlotStatus {
     pub fill_ms: Option<f64>,
     /// Render streams: every playing source's drift controller has locked, `None` when none is playing.
     pub drift_settled: Option<bool>,
+    /// Render streams: the largest current (adaptive) target fill among the sources that are playing, `None` when none is.
+    pub target_ms: Option<f64>,
+    /// Glitches Windows reported at the device: capture packets marked as a data discontinuity (audio lost before the
+    /// mixer saw it), or render wake-ups that found the device buffer empty. `None` when the engine does not count them.
+    pub device_glitches: Option<i64>,
+}
+
+/// What went wrong in a glitch (BEHAVIOUR.md 4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlitchKind {
+    /// A source's ring ran dry while playing on an output (the output concealed a gap).
+    Underrun,
+    /// A source's ring overfilled and the reader skipped ahead (crossfaded).
+    Drop,
+    /// Windows marked a capture packet as a discontinuity: audio was lost upstream of the mixer.
+    CaptureDiscontinuity,
+    /// A render wake-up found the device buffer empty: the device itself played a gap.
+    DeviceStarved,
+}
+
+impl GlitchKind {
+    pub fn wire(self) -> &'static str {
+        match self {
+            GlitchKind::Underrun => "underrun",
+            GlitchKind::Drop => "drop",
+            GlitchKind::CaptureDiscontinuity => "captureDiscontinuity",
+            GlitchKind::DeviceStarved => "deviceStarved",
+        }
+    }
+}
+
+/// One entry of the recent-glitch log: `count` glitches of `kind` on `slot` (and source `channel` for underruns and drops)
+/// seen in one poll period, at `at_unix_ms`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlitchEvent {
+    pub at_unix_ms: u64,
+    pub slot: Slot,
+    pub kind: GlitchKind,
+    pub channel: Option<ChannelId>,
+    pub count: i64,
 }
 
 /// Mic chain meters of one period (linear levels, reductions in dB).
@@ -189,6 +229,13 @@ impl MicMeters {
 #[derive(Clone, Copy, Debug)]
 pub struct MeterSnapshot {
     pub sources: [f32; 5],
+    /// Post-fader send levels of Game..Mic into the monitoring mix (`[0]`) and the streaming mix (`[1]`): after the EQ (or
+    /// the mic chain), its limiter and the channel fader (ChatMix included), before the master fader. `None` when the
+    /// engine does not measure them.
+    pub sends: Option<[[f32; 5]; 2]>,
+    /// Game..Mic reached full scale before the fader in the period: the input peak hit 0 dBFS, or the EQ output went over it
+    /// (and the safety limiter acted). `None` when the engine does not measure it.
+    pub clip: Option<[bool; 5]>,
     pub monitor: f32,
     pub stream: f32,
     pub mic_out: f32,
@@ -238,6 +285,9 @@ impl EngineTargets {
     }
 }
 
+/// Length of the recent-glitch log.
+pub const GLITCH_LOG_LEN: usize = 32;
+
 /// The audio engine as the server sees it. Stage 2a has the fixture and the null engine; stage 2b adds WASAPI.
 pub trait AudioEngine: Send + Sync {
     fn start(&self) {}
@@ -248,6 +298,10 @@ pub trait AudioEngine: Send + Sync {
         None
     }
     fn set_gains(&self, _gains: &GainTable) {}
+    /// The most recent glitches, oldest first (at most [`GLITCH_LOG_LEN`]).
+    fn recent_glitches(&self) -> Vec<GlitchEvent> {
+        Vec::new()
+    }
     fn set_channel_eq(&self, _channel: ChannelId, _values: &EqValues) {}
     fn set_mic_processing(&self, _processing: &MicProcessing, _mic_eq: &EqValues) {}
     /// Re-read the targets (devices changed or a new selection).
@@ -275,12 +329,22 @@ impl AudioEngine for NullEngine {
                 correction: 1.0,
                 fill_ms: None,
                 drift_settled: None,
+                target_ms: None,
+                device_glitches: Some(0),
             })
             .collect()
     }
 
     fn take_meters(&self) -> MeterSnapshot {
-        MeterSnapshot { sources: [0.0; 5], monitor: 0.0, stream: 0.0, mic_out: 0.0, mic: MicMeters::IDLE }
+        MeterSnapshot {
+            sources: [0.0; 5],
+            sends: Some([[0.0; 5]; 2]),
+            clip: Some([false; 5]),
+            monitor: 0.0,
+            stream: 0.0,
+            mic_out: 0.0,
+            mic: MicMeters::IDLE,
+        }
     }
 }
 

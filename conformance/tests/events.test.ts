@@ -223,6 +223,37 @@ describe("meters", () => {
     }
   });
 
+  test("[fixture] post-fader sends follow the channel fader; clip is pre-fader (null when not measured)", async () => {
+    // BEHAVIOUR.md 3: a channel strip's meter is its post-fader send into the monitoring mix. An implementation that does
+    // not measure sends reports null (the .NET engine); one that does must report the fixture's Game signal (peak 0.5)
+    // times the channel's effective gain.
+    await ctx.api.patch("/api/v1/channels/game", { monitoring: { volume: 30, muted: false }, streaming: { volume: 80, muted: false } });
+    const state = (await ctx.api.get("/api/v1/state")).json;
+    const game = state.channels.find((c: any) => c.id === "game");
+    const level = (db: number) => Math.min(1, Math.max(0, (20 * Math.log10(0.5) + db + 60) / 60));
+    const s = await connect(ctx.inst);
+    try {
+      await s.next();
+      await s.nextOfType("meters", 3000); // may predate the fader change
+      const m = (await s.nextOfType("meters", 3000)).data;
+      if (m.sends === null) {
+        expect(m.clip).toBeNull();
+        return;
+      }
+      for (const id of ["game", "chat", "media", "aux", "mic"]) {
+        expect(m.sends[id].monitoring, id).toBeGreaterThanOrEqual(0);
+        expect(m.sends[id].streaming, id).toBeLessThanOrEqual(1);
+        expect(m.clip[id], id).toBe(false);
+      }
+      expect(m.sends.game.monitoring).toBeCloseTo(level(game.effective.monitoringDb), 2);
+      expect(m.sends.game.streaming).toBeCloseTo(level(game.effective.streamingDb), 2);
+      expect(m.sends.game.monitoring).toBeLessThan(m.game); // post-fader, below the pre-fader input at volume 30
+      expect(m.sends.chat.monitoring).toBe(0);
+    } finally {
+      await s.close();
+    }
+  });
+
   test("meter frames do not change the version; deltas still do", async () => {
     const s = await connect(ctx.inst);
     try {

@@ -128,7 +128,7 @@ fn build_platform(opts: &options::Options) -> Platform {
         return Platform {
             endpoints: Box::new(FixtureEndpoints),
             sessions: Box::new(FixtureSessions),
-            engine: Box::new(FixtureEngine { silent: opts.fixture_silent }),
+            engine: Box::new(FixtureEngine { silent: opts.fixture_silent, ..Default::default() }),
             routing: Box::new(SimulatedRouting::default()),
             helper: Box::new(DisabledHelper::new(helper_reason.unwrap_or("--fixture-devices"))),
         };

@@ -127,6 +127,46 @@ fn meters_are_pre_fader_for_sources_and_post_fader_for_outputs() {
 }
 
 #[test]
+fn send_meters_are_post_eq_and_post_fader_before_the_master_and_clip_is_pre_fader() {
+    // Game 0.4 into the monitor at 0.5 and the stream at 0 (master monitor 0.5 does not count): send 0.2, input 0.4.
+    let g = GainTable { monitor: [0.5, 0.0, 0.0, 0.0, 0.0], stream: [0.0; 5], master_monitor: 0.5, master_stream: 1.0, mic_out: 0.0 };
+    let mut rig = Rig::new(&g);
+    rig.render(30, 10);
+    let m = rig.graph.take_meters(true);
+    let sends = m.sends.expect("the engine measures sends");
+    assert!((f64::from(sends[0][0]) - 0.2).abs() < 0.01, "game monitor send {}", sends[0][0]);
+    assert_eq!(sends[1][0], 0.0, "game stream send at gain 0");
+    assert!((f64::from(m.sources[0]) - 0.4).abs() < 0.01, "game input stays pre-fader");
+    assert_eq!(m.clip, Some([false; 5]));
+
+    // Media with Bass Boost: the send is measured after the EQ: a 1 kHz tone at 0.5 comes out 4 dB lower
+    // (preamp -4), and a full-scale input lights clip even with the fader down.
+    let g = GainTable { monitor: [0.0, 0.0, 1.0, 0.0, 0.0], stream: [0.0; 5], master_monitor: 1.0, master_stream: 1.0, mic_out: 0.0 };
+    let graph = Graph::new();
+    graph.set_gains(&g);
+    for c in ChannelId::APP {
+        graph.set_channel_eq(c, &EqValues::flat(Category::Channel));
+    }
+    graph.set_channel_eq(ChannelId::Media, &legato_core::presets::find_builtin("bass-boost").unwrap().values);
+    let mut out = vec![0f32; BLOCK * 2];
+    let mut period = |graph: &Graph, k: usize, amp: f64| {
+        graph.source(2).on_captured_at(&sine(1000.0, amp, BLOCK, k * BLOCK), RATE, us(k * BLOCK));
+        graph.output(Bus::Monitor).fill_at(&mut out, RATE, us(k * BLOCK));
+    };
+    for k in 0..40 {
+        period(&graph, k, 0.5);
+    }
+    let m = graph.take_meters(true);
+    let send = f64::from(m.sends.unwrap()[0][2]);
+    assert!((send - 0.5 * lin(-4.0)).abs() < 0.01, "media send {send}, expected {}", 0.5 * lin(-4.0));
+    assert!(!m.clip.unwrap()[2]);
+    period(&graph, 40, 1.0);
+    let m = graph.take_meters(true);
+    assert!(m.clip.unwrap()[2], "full-scale input clips before the fader");
+    assert!(!graph.take_meters(true).clip.unwrap()[2], "taken: the next period starts clean");
+}
+
+#[test]
 fn gain_changes_ramp_linearly_across_one_buffer_and_the_output_is_clipped() {
     // DC sources make the ramp exact to read.
     let graph = Graph::new();
