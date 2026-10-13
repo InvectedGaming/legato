@@ -2,7 +2,7 @@ import { useEffect, useRef } from "preact/hooks";
 import type { Meters } from "@client";
 import { bindMeter } from "../lib/meters";
 
-type Key = Exclude<keyof Meters, "micProcessing">;
+type Key = Exclude<keyof Meters, "micProcessing" | "stages">;
 
 /** A vertical (default) or horizontal level bar driven straight from the meter stream, outside the render cycle. */
 export function Meter({ source, label, horizontal = false, class: cls = "" }: {

@@ -1,0 +1,201 @@
+{
+  "$comment": "Effect chains (docs/API.md \"Effect chains\", docs/BEHAVIOUR.md 17). The single source of truth for the effect catalog: GET /api/v1/effects returns `effects` exactly, and implementations validate stage params against it. `defaultChains` are the chains of a new settings file (and what a settings file of version 4 or older migrates to). Formulas: BEHAVIOUR.md 17.",
+  "version": 1,
+  "maxStages": 16,
+  "effects": [
+    {
+      "type": "gain",
+      "name": "Gain",
+      "category": "utility",
+      "description": "Trim: a plain gain, ramped across one buffer when it changes.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "gainDb", "label": "Gain", "type": "number", "unit": "dB", "min": -24, "max": 24, "default": 0, "step": 0.1, "scale": "db", "options": null }
+      ]
+    },
+    {
+      "type": "highPass",
+      "name": "High-pass",
+      "category": "filter",
+      "description": "Butterworth high-pass: 12 dB/octave (2nd order) or 24 dB/octave (4th order). Removes rumble and handling noise.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "frequencyHz", "label": "Frequency", "type": "number", "unit": "Hz", "min": 20, "max": 2000, "default": 80, "step": 1, "scale": "log", "options": null },
+        { "key": "slope", "label": "Slope", "type": "number", "unit": "dB/oct", "min": 12, "max": 24, "default": 12, "step": 12, "scale": "linear", "options": null }
+      ]
+    },
+    {
+      "type": "lowPass",
+      "name": "Low-pass",
+      "category": "filter",
+      "description": "Butterworth low-pass: 12 dB/octave (2nd order) or 24 dB/octave (4th order). Tames hiss and harshness.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "frequencyHz", "label": "Frequency", "type": "number", "unit": "Hz", "min": 200, "max": 20000, "default": 12000, "step": 1, "scale": "log", "options": null },
+        { "key": "slope", "label": "Slope", "type": "number", "unit": "dB/oct", "min": 12, "max": 24, "default": 12, "step": 12, "scale": "linear", "options": null }
+      ]
+    },
+    {
+      "type": "denoiser",
+      "name": "AI noise suppression",
+      "category": "restoration",
+      "description": "RNNoise (nnnoiseless) at 48 kHz in 480-sample frames; other mic rates are resampled. Strength blends the denoised and the time-aligned original signal. Adds 20 ms at 48 kHz.",
+      "allowedOn": ["mic"],
+      "singleton": true,
+      "latencyMs": 20,
+      "params": [
+        { "key": "strength", "label": "Strength", "type": "number", "unit": "%", "min": 0, "max": 100, "default": 100, "step": 1, "scale": "linear", "options": null }
+      ]
+    },
+    {
+      "type": "gate",
+      "name": "Noise gate",
+      "category": "dynamics",
+      "description": "Opens above the threshold, closes below threshold minus hysteresis after the hold time; attenuates by range when closed.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "thresholdDb", "label": "Threshold", "type": "number", "unit": "dB", "min": -90, "max": 0, "default": -50, "step": 0.5, "scale": "db", "options": null },
+        { "key": "hysteresisDb", "label": "Hysteresis", "type": "number", "unit": "dB", "min": 0, "max": 20, "default": 6, "step": 0.5, "scale": "linear", "options": null },
+        { "key": "attackMs", "label": "Attack", "type": "number", "unit": "ms", "min": 0.1, "max": 100, "default": 1, "step": 0.1, "scale": "log", "options": null },
+        { "key": "holdMs", "label": "Hold", "type": "number", "unit": "ms", "min": 0, "max": 2000, "default": 100, "step": 1, "scale": "linear", "options": null },
+        { "key": "releaseMs", "label": "Release", "type": "number", "unit": "ms", "min": 1, "max": 2000, "default": 150, "step": 1, "scale": "log", "options": null },
+        { "key": "rangeDb", "label": "Range", "type": "number", "unit": "dB", "min": -90, "max": 0, "default": -60, "step": 0.5, "scale": "db", "options": null }
+      ]
+    },
+    {
+      "type": "expander",
+      "name": "Expander",
+      "category": "dynamics",
+      "description": "Downward expander: below the threshold the level falls ratio times faster, down to range. A gentler gate.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "thresholdDb", "label": "Threshold", "type": "number", "unit": "dB", "min": -90, "max": 0, "default": -45, "step": 0.5, "scale": "db", "options": null },
+        { "key": "ratio", "label": "Ratio", "type": "number", "unit": ":1", "min": 1, "max": 10, "default": 2, "step": 0.1, "scale": "linear", "options": null },
+        { "key": "attackMs", "label": "Attack", "type": "number", "unit": "ms", "min": 0.1, "max": 100, "default": 2, "step": 0.1, "scale": "log", "options": null },
+        { "key": "releaseMs", "label": "Release", "type": "number", "unit": "ms", "min": 1, "max": 2000, "default": 100, "step": 1, "scale": "log", "options": null },
+        { "key": "rangeDb", "label": "Range", "type": "number", "unit": "dB", "min": -90, "max": 0, "default": -30, "step": 0.5, "scale": "db", "options": null }
+      ]
+    },
+    {
+      "type": "eq",
+      "name": "EQ",
+      "category": "filter",
+      "description": "10 parametric RBJ bands, preamp, bass and treble shelves and voice clarity (docs/API.md \"EQ\"). presetId links the stage to an EQ preset of the channel's category; writing presetId applies that preset.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "preamp", "label": "Preamp", "type": "number", "unit": "dB", "min": -12, "max": 12, "default": 0, "step": 0.1, "scale": "db", "options": null },
+        { "key": "bassBoost", "label": "Bass", "type": "number", "unit": "dB", "min": -12, "max": 12, "default": 0, "step": 0.1, "scale": "db", "options": null },
+        { "key": "trebleBoost", "label": "Treble", "type": "number", "unit": "dB", "min": -12, "max": 12, "default": 0, "step": 0.1, "scale": "db", "options": null },
+        { "key": "voiceClarity", "label": "Voice clarity", "type": "number", "unit": "dB", "min": -12, "max": 12, "default": 0, "step": 0.1, "scale": "db", "options": null },
+        { "key": "bands", "label": "Bands", "type": "eqBands", "unit": "", "min": null, "max": null, "step": null, "scale": "linear", "options": null,
+          "default": [
+            { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+          ] },
+        { "key": "presetId", "label": "Preset", "type": "preset", "unit": "", "min": null, "max": null, "default": null, "step": null, "scale": "linear", "options": null }
+      ]
+    },
+    {
+      "type": "compressor",
+      "name": "Compressor",
+      "category": "dynamics",
+      "description": "Feed-forward soft-knee compressor. mode simple uses the one-knob amount (spec/compressor-amount.json); mode manual uses threshold, ratio, attack, release, knee and makeup.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "mode", "label": "Mode", "type": "enum", "unit": "", "min": null, "max": null, "default": "simple", "step": null, "scale": "linear", "options": ["simple", "manual"] },
+        { "key": "amount", "label": "Amount", "type": "number", "unit": "%", "min": 0, "max": 100, "default": 50, "step": 1, "scale": "linear", "options": null },
+        { "key": "thresholdDb", "label": "Threshold", "type": "number", "unit": "dB", "min": -60, "max": 0, "default": -18, "step": 0.5, "scale": "db", "options": null },
+        { "key": "ratio", "label": "Ratio", "type": "number", "unit": ":1", "min": 1, "max": 20, "default": 3, "step": 0.1, "scale": "log", "options": null },
+        { "key": "attackMs", "label": "Attack", "type": "number", "unit": "ms", "min": 0.1, "max": 200, "default": 5, "step": 0.1, "scale": "log", "options": null },
+        { "key": "releaseMs", "label": "Release", "type": "number", "unit": "ms", "min": 10, "max": 2000, "default": 120, "step": 1, "scale": "log", "options": null },
+        { "key": "kneeDb", "label": "Knee", "type": "number", "unit": "dB", "min": 0, "max": 24, "default": 6, "step": 0.5, "scale": "linear", "options": null },
+        { "key": "makeupDb", "label": "Makeup", "type": "number", "unit": "dB", "min": 0, "max": 24, "default": 0, "step": 0.1, "scale": "db", "options": null }
+      ]
+    },
+    {
+      "type": "limiter",
+      "name": "Limiter",
+      "category": "dynamics",
+      "description": "Peak limiter: instant attack, no look-ahead (no latency), smooth release; the output never exceeds the ceiling.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "ceilingDb", "label": "Ceiling", "type": "number", "unit": "dB", "min": -20, "max": 0, "default": -1, "step": 0.1, "scale": "db", "options": null },
+        { "key": "releaseMs", "label": "Release", "type": "number", "unit": "ms", "min": 1, "max": 1000, "default": 50, "step": 1, "scale": "log", "options": null }
+      ]
+    },
+    {
+      "type": "deEsser",
+      "name": "De-esser",
+      "category": "dynamics",
+      "description": "Split-band de-esser: the band above frequency is turned down (by up to range) while it is above the threshold; the band below is untouched.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "frequencyHz", "label": "Frequency", "type": "number", "unit": "Hz", "min": 4000, "max": 10000, "default": 6000, "step": 10, "scale": "log", "options": null },
+        { "key": "thresholdDb", "label": "Threshold", "type": "number", "unit": "dB", "min": -60, "max": 0, "default": -30, "step": 0.5, "scale": "db", "options": null },
+        { "key": "rangeDb", "label": "Range", "type": "number", "unit": "dB", "min": 0, "max": 24, "default": 6, "step": 0.5, "scale": "linear", "options": null }
+      ]
+    },
+    {
+      "type": "saturation",
+      "name": "Saturation",
+      "category": "color",
+      "description": "Soft (tanh) saturation: drive pushes the signal into the curve, tone tilts the saturated signal brighter or darker, mix blends it with the clean signal.",
+      "allowedOn": ["mic", "app"],
+      "singleton": false,
+      "latencyMs": 0,
+      "params": [
+        { "key": "driveDb", "label": "Drive", "type": "number", "unit": "dB", "min": 0, "max": 36, "default": 6, "step": 0.5, "scale": "db", "options": null },
+        { "key": "toneDb", "label": "Tone", "type": "number", "unit": "dB", "min": -12, "max": 12, "default": 0, "step": 0.5, "scale": "db", "options": null },
+        { "key": "mix", "label": "Mix", "type": "number", "unit": "%", "min": 0, "max": 100, "default": 100, "step": 1, "scale": "linear", "options": null }
+      ]
+    }
+  ],
+  "defaultChains": {
+    "mic": {
+      "enabled": false,
+      "stages": [
+        { "id": "mic-gain", "type": "gain", "enabled": true, "params": {} },
+        { "id": "mic-highpass", "type": "highPass", "enabled": true, "params": {} },
+        { "id": "mic-denoiser", "type": "denoiser", "enabled": true, "params": {} },
+        { "id": "mic-gate", "type": "gate", "enabled": true, "params": {} },
+        { "id": "mic-eq", "type": "eq", "enabled": true, "params": { "presetId": "mic-flat" } },
+        { "id": "mic-compressor", "type": "compressor", "enabled": true, "params": {} },
+        { "id": "mic-limiter", "type": "limiter", "enabled": true, "params": {} }
+      ]
+    },
+    "app": {
+      "$comment": "For game, chat, media and aux; stage ids are prefixed with the channel id (game-eq, game-limiter).",
+      "enabled": true,
+      "stages": [
+        { "id": "{channel}-eq", "type": "eq", "enabled": true, "params": { "presetId": "flat" } },
+        { "id": "{channel}-limiter", "type": "limiter", "enabled": true, "params": { "ceilingDb": 0, "releaseMs": 80 } }
+      ]
+    }
+  }
+}
