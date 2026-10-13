@@ -22,8 +22,8 @@ describeLaunch("startup", () => {
       const inst = await launch({ port, waitForHealth: false });
       try {
         const code = await withTimeout(inst.exited, 20000, "exit on a busy port");
-        expect(code).not.toBe(0);
-        expect(code).not.toBeNull();
+        expect(code).toBe(1); // docs/BEHAVIOUR.md "Process exit codes"
+        expect(inst.output()).toContain(`audiomixer cannot start: port ${port} is in use by another program.`);
       } finally {
         await inst.stop();
       }
@@ -40,6 +40,8 @@ describeLaunch("startup", () => {
       const second = await launch({ port: first.port, waitForHealth: false });
       try {
         expect(await withTimeout(second.exited, 20000, "second instance exit")).toBe(0);
+        // --no-browser: no " - opening it" suffix.
+        expect(second.output().trim()).toBe(`audiomixer is already running at http://127.0.0.1:${first.port}/`);
       } finally {
         await second.stop();
       }
@@ -59,12 +61,45 @@ describeLaunch("startup", () => {
       });
       try {
         const code = await withTimeout(inst.exited, 20000, "exit on a malformed token");
-        expect(code).not.toBe(0);
+        expect(code).toBe(2);
+        expect(inst.output()).toContain("audiomixer cannot start: ");
+        expect(inst.output()).not.toContain(bad); // the rejected token is never echoed
       } finally {
         await inst.stop();
       }
     },
   );
+
+  test.each([["0"], ["65536"], ["http"]])("[impl] --port %s stops the app at start-up with exit code 2", async (bad) => {
+    const inst = await launch({
+      waitForHealth: false,
+      args: ({ port, dir, token, sonarDb }) => defaultArgs(port, dir, token, sonarDb).map((a) => (a === String(port) ? bad : a)),
+    });
+    try {
+      expect(await withTimeout(inst.exited, 20000, "exit on a bad port")).toBe(2);
+      expect(inst.output()).toContain("audiomixer cannot start: ");
+    } finally {
+      await inst.stop();
+    }
+  });
+
+  test("[impl] a malformed --token is rejected before the port check: exit 2 even when an instance already runs there", async () => {
+    const first = await launch();
+    try {
+      const second = await launch({
+        port: first.port,
+        waitForHealth: false,
+        args: ({ dir, sonarDb }) => defaultArgs(first.port, dir, "bad token!", sonarDb),
+      });
+      try {
+        expect(await withTimeout(second.exited, 20000, "exit on a malformed token")).toBe(2);
+      } finally {
+        await second.stop();
+      }
+    } finally {
+      await first.stop();
+    }
+  });
 
   test("--token accepts 16 and 200 characters of A-Z a-z 0-9 - _", async () => {
     for (const token of ["abcDEF012-_ghijk", "a".repeat(200)]) {

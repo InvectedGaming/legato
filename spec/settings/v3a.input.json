@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "eq": { "Game": { "presetId": null, "values": { "bassBoost": 4 } } },
+  "mic": { "processing": { "enabled": true, "gate": { "thresholdDb": -38 } } },
+  "windowsDeviceNames": { "1": "Games", "2": "Voice" },
+  "reapplyDeviceNames": false
+}

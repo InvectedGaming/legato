@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Single source of truth for the built-in presets, shared with the conformance suite (docs/BEHAVIOUR.md). -->
+    <EmbeddedResource Include="..\..\spec\presets.builtin.json" LogicalName="spec.presets.builtin.json" Link="spec\presets.builtin.json" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="AudioMixer.Tests" />
   </ItemGroup>
 

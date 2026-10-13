@@ -191,7 +191,7 @@ public class EqContractTests
         var forMic = await Read<List<Preset>>(await c.GetAsync("/api/v1/presets?channel=mic"));
         Assert.All(forMic, x => Assert.Equal(PresetCategory.Mic, x.Category));
         Assert.Contains(forMic, x => x.Id == "mic-broadcast");
-        await Problem(await c.GetAsync("/api/v1/presets?channel=stream"), 400, "validation_failed");
+        await Problem(await c.GetAsync("/api/v1/presets?channel=stream"), 400, "bad_request"); // unknown enum value
 
         var u = await Read<Preset>(await Patch(c, $"/api/v1/presets/{p.Id}", """{"name":"Late night","clearChannel":true,"eq":{"preamp":-2}}"""));
         Assert.Equal("Late night", u.Name);

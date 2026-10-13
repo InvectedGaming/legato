@@ -62,7 +62,8 @@ public class SettingsTests
         Assert.True(s.Mic.Monitor.Muted); // sidetone off
         Assert.Equal(0, s.ChatMix);
         Assert.Equal(6, s.DisplayNames.Count);
-        Assert.Equal(MasterSettings.DefaultOutputName, s.Master.OutputDeviceName);
+        Assert.Null(s.Master.OutputDeviceName); // no device is preselected: the Windows default is used
+        Assert.Null(s.Mic.InputDeviceName);
     }
 
     [Fact]

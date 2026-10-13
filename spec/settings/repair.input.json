@@ -1,0 +1,21 @@
+{
+  "version": 4,
+  "somethingFromTheFuture": { "a": 1 },
+  "displayNames": { "game": "  Padded  ", "Chat": "", "Media": "A display name that is far longer than forty characters", "Aux": "Tab\there", "Stream": "   " },
+  "channels": {
+    "game": { "monitor": { "volume": 400 }, "stream": { "volume": -5, "muted": true } },
+    "Stream": { "monitor": { "volume": 10 } }
+  },
+  "master": null,
+  "mic": { "monitor": null, "processing": { "gate": { "thresholdDb": -200, "attackMs": 0 }, "compressor": { "mode": "manual", "ratio": 50 }, "limiter": { "ceilingDb": 3 } } },
+  "chatMix": 5,
+  "chatMixLeft": "Game",
+  "chatMixRight": "Game",
+  "appAssignments": { "obs64": "Mic", "Spotify": "media", "SPOTIFY": "Aux" },
+  "windowsDeviceNames": { "0": "Zero", "6": "Stream Out" },
+  "eq": {
+    "Media": { "presetId": "u-gone", "values": { "preamp": 30, "bands": [ {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, { "gain": 3 }, { "gain": 4 } ] } },
+    "Mic": { "presetId": "  ", "values": { "limiter": true, "bands": [ { "type": "notch", "frequency": 5, "q": 0 } ] } },
+    "Stream": { "presetId": "flat", "values": {} }
+  }
+}

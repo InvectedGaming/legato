@@ -226,7 +226,7 @@ describe("presets", () => {
     expect(game.some((id: string) => id.startsWith("mic-"))).toBe(false);
     const mic = (await ctx.api.get("/api/v1/presets?channel=mic")).json;
     expect(mic.map((p: any) => p.id)).toEqual(BUILTIN_MIC_PRESETS);
-    expectValidation(await ctx.api.get("/api/v1/presets?channel=stream"), "channel");
+    expectProblem(await ctx.api.get("/api/v1/presets?channel=stream"), 400, "bad_request"); // an unknown enum value
   });
 
   test("CRUD of a channel preset", async () => {

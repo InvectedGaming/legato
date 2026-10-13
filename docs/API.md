@@ -6,6 +6,8 @@ This is the contract between the audiomixer backend and any frontend. A frontend
 - WebSocket messages: [`api/events.schema.json`](../api/events.schema.json) (JSON Schema 2020-12). The server also serves it at `GET /api/v1/events.schema.json`.
 - Typed TypeScript client: [`clients/ts`](../clients/ts).
 
+- Behaviour behind the values (formulas, rounding, defaults, built-in presets, the compressor mapping, the settings file, exit codes): [`docs/BEHAVIOUR.md`](BEHAVIOUR.md), with its data tables in [`spec/`](../spec).
+
 Tests generate both spec files from the code and fail if the committed copies differ. See [Changing the contract](#changing-the-contract).
 
 ## Contents
@@ -45,7 +47,7 @@ Tests generate both spec files from the code and fail if the committed copies di
 
 - Base path: `/api/v1`. Breaking changes require `/api/v2`. Within v1, the server can add optional request fields, response fields, enum values, endpoints and event types. **Clients must ignore unknown response fields and unknown event types.**
 - JSON in camelCase. Enums are lower-camelCase strings (`game`, `otherDevice`). The server never uses integers for enums. Every documented response property is always present. Optional values are `null`, not left out.
-- **Unknown request properties are rejected** with 400. This catches typos such as `volum`.
+- **Unknown request properties are rejected** with 400. This catches typos such as `volum`. Request bodies are matched exactly: property names and enum values are case-sensitive (`"Monitoring"` and `"Peaking"` are errors), a property may appear only once per object, and numbers must be JSON numbers (`"50"` is an error). All of these are 400 `bad_request`.
 - `GET` reads data. `PATCH` updates part of a resource: properties you leave out (or set to `null`) do not change, and all changes in one request apply together. `PUT` replaces one value or selection. `POST` runs an action. `DELETE` removes a route.
 - Every successful mutation returns the updated resource with status **200**.
 - Every successful (2xx) `/api/v1` response has the header `X-State-Version` with the state version after the request. Error responses may omit it.
@@ -200,7 +202,7 @@ returns the whole chain:
 - The ranges are in `limits.micProcessing` from `GET /version`. A value outside its range returns 400 `validation_failed` with the field path (for example `gate.thresholdDb`). An empty body returns 400 too.
 - `noiseSuppression.available` is false if the RNNoise library could not be loaded. `active` is true only when the denoiser runs now (chain and stage on, library loaded, the mic running at 8000..192000 Hz). Otherwise `status` gives the reason as display text. `resampled` is true when the mic does not run at 48 kHz.
 - `latencyMs` is the delay the chain adds right now.
-- Defaults (a new settings file, and what `reset` restores): chain off; `inputGain` 0 dB; `highPass` 80 Hz; `noiseSuppression` strength 100; `gate` threshold -50 dB, hysteresis 6 dB, attack 1 ms, hold 100 ms, release 150 ms, range -60 dB; `compressor` simple, amount 50 (manual values: threshold -18 dB, ratio 3, attack 5 ms, release 120 ms, knee 6 dB, makeup 0 dB); `limiter` ceiling -1 dBFS, release 50 ms. Every stage switch is on. `compressor.effective` for a simple `amount` is computed by the server and is not specified further.
+- Defaults (a new settings file, and what `reset` restores): chain off; `inputGain` 0 dB; `highPass` 80 Hz; `noiseSuppression` strength 100; `gate` threshold -50 dB, hysteresis 6 dB, attack 1 ms, hold 100 ms, release 150 ms, range -60 dB; `compressor` simple, amount 50 (manual values: threshold -18 dB, ratio 3, attack 5 ms, release 120 ms, knee 6 dB, makeup 0 dB); `limiter` ceiling -1 dBFS, release 50 ms. Every stage switch is on. `compressor.effective` for a simple `amount` follows [`spec/compressor-amount.json`](../spec/compressor-amount.json) exactly (threshold -10 to -35 dBFS and ratio 1.5:1 to 6:1, linear in `amount`, knee 6 dB, attack 5 ms, release 150 ms, makeup half the reduction of a 0 dBFS peak, each rounded to 2 decimals; see [BEHAVIOUR.md 7.3](BEHAVIOUR.md#73-compressor-amount)). In manual mode it is the manual values rounded to 2 decimals.
 - The settings are saved with the other settings (`mic.processing` in the settings document; the mic EQ in `eq.Mic`). Settings files from before this feature get the defaults with processing **off**, so the mic sounds the same until the user turns it on.
 - `POST /channels/mic/processing/reset` also puts the mic EQ back to the mic Flat preset (on). It emits `eq.updated` and `mic.processing.updated` (two versions).
 - Live values (input and output level, gate open or closed, gain reduction) are in the `meters` event, under `micProcessing`.
@@ -315,7 +317,7 @@ Capability flag: `micEq`. The mic EQ uses the same endpoints, request and respon
 A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel, eq, category }`.
 
 - `category`: `channel` or `mic`. Channel presets apply to game, chat, media and aux; mic presets apply only to the mic EQ. Applying a preset of the other category returns 409 `conflict`. The category follows `channel`: a mic preset always has `channel: "mic"`, a channel preset has an app channel or `null`. It never changes.
-- `origin`: `builtIn` (shipped, read-only), `user`, or `sonar` (imported). Built-in channel presets: `flat`, `bass-boost`, `bright`, `loudness`, `footsteps`, `voice-clarity`, `movie-dialog`. Built-in mic presets: `mic-flat` (Flat), `mic-broadcast` (Broadcast: high-pass 90 Hz, body, less boxiness, presence, air), `mic-warm` (Warm: low shelf, softer highs), `mic-clarity` (Clarity: high-pass 100 Hz, less mud, voice clarity).
+- `origin`: `builtIn` (shipped, read-only), `user`, or `sonar` (imported). The built-in presets and their exact values are [`spec/presets.builtin.json`](../spec/presets.builtin.json); they come first in `GET /presets`, in that order. Built-in channel presets: `flat`, `bass-boost`, `bright`, `loudness`, `footsteps`, `voice-clarity`, `movie-dialog`. Built-in mic presets: `mic-flat` (Flat), `mic-broadcast` (Broadcast: high-pass 90 Hz, body, less boxiness, presence, air), `mic-warm` (Warm: low shelf, softer highs), `mic-clarity` (Clarity: high-pass 100 Hz, less mud, voice clarity).
 - For channel presets, `channel` is a hint for the channel the preset is meant for, or `null` for any. Any channel preset can be applied to any of game, chat, media and aux. `GET /presets?channel=game` lists the channel presets for game plus the ones for any channel; `GET /presets?channel=mic` lists the mic presets.
 - `POST /presets` with `{ "name": "Night", "channel": "media", "eq": { "bassBoost": -4 } }` creates a preset from Flat plus those changes. With `{ "name": "Mine", "fromChannel": "chat" }` it copies chat's current EQ and links chat to the new preset ("save as"). Give `eq` or `fromChannel`, not both. `"channel": "mic"` or `"fromChannel": "mic"` makes a mic preset; `channel` and `fromChannel` must be of the same category (400 otherwise). A mic preset cannot have `"limiter": true` (400).
 - `PATCH /presets/{id}` changes `name`, `channel` (or `clearChannel: true` for any app channel) and/or `eq` (changes to the preset's current values). The category cannot change: a channel preset cannot get `channel: "mic"`, and a mic preset cannot get another channel or `clearChannel` (400). Channels linked to the preset keep their values; their `modified` flag follows.
@@ -334,11 +336,11 @@ A preset is a named full set of EQ values: `{ id, name, builtIn, origin, channel
 - Mapping: `parametricEQ.filter1..10` become bands 0..9 (`peakingEQ` peaking, `lowShelving` lowShelf, `highShelving` highShelf, `lowPass`, `highPass`, `notchFilter` notch; `qFactor` becomes `q`). `bassBoostState`, `trebleBoostState` and `voiceClarityState` values (when enabled) become the dB tone controls, `generalGain` the preamp, `globalEnableState` the global switch. `parametricEQ.enabled: false` disables all ten bands, including bands the config does not list.
 - Fields we do not support (virtual surround, reverb, smart volume, chat noise reduction, unknown keys) are skipped and listed per preset in `ignoredFields`. Out-of-range values are clamped and listed in `warnings`; an unknown filter type disables that band and is listed in both.
 - A re-import replaces the earlier import of the same Sonar config (`replaced: true`), so importing twice does not duplicate.
-- Returns `{ source, imported: [ { preset, replaced, ignoredFields, warnings } ], skipped: [ { name, role, reason } ], builtInSkipped }`. 404 if Sonar is not installed, 409 if the database cannot be read.
+- Returns `{ source, imported: [ { preset, replaced, ignoredFields, warnings } ], skipped: [ { name, role, reason } ], builtInSkipped }`, in the order of Sonar's role, then user configs before shipped ones, then name. `ignoredFields` entries are field paths (`smartVolume`, `parametricEQ.filter9.slope`, `parametricEQ.filter8.type (bandPass)`); each warning starts with the field path and `": "` (the rest is display text), as is `reason`. Details: [BEHAVIOUR.md 9](BEHAVIOUR.md#9-sonar-import). 404 if Sonar is not installed, 409 if the database cannot be read.
 
 ### Settings
 
-`GET /settings` returns `{ path, document }`. Treat `document` as an opaque backup. Its shape is **not** part of the contract. To restore it, `PUT` it back unchanged as `{ "document": ... }`. The server fills in missing values and clamps values that are out of range. A document it cannot parse returns 400.
+`GET /settings` returns `{ path, document }`. Treat `document` as an opaque backup. Its shape is **not** part of the API contract (it is the `settings.json` file format, which implementations share: [BEHAVIOUR.md 10](BEHAVIOUR.md#10-settings-file), [`spec/settings.v4.schema.json`](../spec/settings.v4.schema.json)). To restore it, `PUT` it back unchanged as `{ "document": ... }`. The server fills in missing values and clamps values that are out of range. A missing or `null` `document` is 400 `validation_failed`; a `document` that is not a JSON object, or that the server cannot read (a value of the wrong type), is 400 `bad_request`.
 
 ### Windows device names
 
@@ -469,12 +471,14 @@ Every error has the content type `application/problem+json` ([RFC 7807](https://
 }
 ```
 
-Use `code` in your code. It is stable. Do not depend on `title` or `detail`, which can change.
+Use `code` in your code. It is stable. Do not depend on `title` or `detail`, which can change. This table is every code the server sends (the `code` enum of the `ProblemDetails` schema); a new code is a contract change.
+
+The two 400 codes follow one rule ([BEHAVIOUR.md 13](BEHAVIOUR.md#13-request-bodies-and-problem-codes)): `bad_request` when the request cannot be read as the documented shape, `validation_failed` when it can but a value is not allowed.
 
 | code | status | when |
 |---|---|---|
-| `validation_failed` | 400 | A field is out of range or missing, or a combination is not allowed. `errors` maps each field path to its messages. |
-| `bad_request` | 400 | Malformed JSON, a wrong type, an unknown property, an unknown enum value, or a malformed path value. |
+| `validation_failed` | 400 | The shape is right, but a value is not allowed: out of range, a required field missing or `null`, an empty name, a known enum value that is not allowed there (`mic` as a ChatMix side or route), a disallowed combination, or a name that breaks the name rules (also a name derived from the display name). Always has `errors`, mapping each field path to its messages. |
+| `bad_request` | 400 | The request cannot be read: an empty or `null` body where one is required, malformed JSON, a non-object body, a wrong JSON type (including a number sent as a string), an unknown, wrong-case or repeated property, an unknown or wrong-case enum value in the body or the query (`?channel=stream`), a malformed path or query value (`/sessions/abc`, `?points=abc`), or `/events` without a WebSocket upgrade. No `errors`. |
 | `unauthorized` | 401 | The API token is missing or wrong. See [Authentication](#authentication). |
 | `forbidden` | 403 | The Host or Origin check failed. |
 | `not_found` | 404 | Unknown channel, session, device or route. |
@@ -486,6 +490,8 @@ Use `code` in your code. It is stable. Do not depend on `title` or `detail`, whi
 | `unavailable` | 503 | A Windows API failed (routing). |
 | `helper_unavailable` | 503 | The device-rename helper service is not installed or not running. |
 | `internal_error` | 500 | A bug. |
+
+The server never sends 400 for an unknown id in the path (404 `not_found`) or for a valid request the current state does not allow (409 `conflict`).
 
 ## Building a frontend
 

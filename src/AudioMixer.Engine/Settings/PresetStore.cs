@@ -4,80 +4,88 @@ using AudioMixer.Engine.Model;
 
 namespace AudioMixer.Engine.Settings;
 
-/// <summary>Fixed presets shipped with the app. Ids are stable.</summary>
+/// <summary>
+/// Fixed presets shipped with the app. Ids are stable. The values live in spec/presets.builtin.json (embedded in this assembly),
+/// the single source of truth that every implementation of the API must match (docs/BEHAVIOUR.md "Built-in presets").
+/// </summary>
 public static class BuiltInPresets
 {
-    public static readonly IReadOnlyList<EqPreset> All = Build();
+    public const string ResourceName = "spec.presets.builtin.json";
 
-    private static List<EqPreset> Build()
+    public static readonly IReadOnlyList<EqPreset> All = Load();
+
+    private static List<EqPreset> Load()
     {
-        EqPreset P(string id, string name, ChannelId? channel, Action<EqValues> edit)
-        {
-            var category = channel == ChannelId.Mic ? EqPresetCategory.Mic : EqPresetCategory.Channel;
-            var v = EqValues.Flat(category);
-            edit(v);
-            v.Normalize(category);
-            return new EqPreset { Id = id, Name = name, Channel = channel, Source = PresetSource.BuiltIn, Values = v };
-        }
-
-        static void Band(EqValues v, int i, double gain, EqFilterType type = EqFilterType.Peaking, double? freq = null, double? q = null)
-        {
-            var b = v.Bands[i];
-            b.Gain = gain;
-            b.Type = type;
-            if (freq is { } f) b.Frequency = f;
-            if (q is { } qq) b.Q = qq;
-        }
-
-        return new List<EqPreset>
-        {
-            P(EqPreset.FlatId, "Flat", null, _ => { }),
-            P("bass-boost", "Bass Boost", null, v => { v.BassBoost = 6; v.Preamp = -2; }),
-            P("bright", "Bright", null, v => { v.TrebleBoost = 5; Band(v, 7, 2); }),
-            P("loudness", "Loudness", null, v => { v.BassBoost = 5; v.TrebleBoost = 4; v.Preamp = -3; }),
-            P("footsteps", "Footsteps", ChannelId.Game, v =>
-            {
-                Band(v, 1, -4); Band(v, 2, -3); Band(v, 6, 3); Band(v, 7, 5); Band(v, 8, 2);
-            }),
-            P("voice-clarity", "Voice Clarity", ChannelId.Chat, v =>
-            {
-                Band(v, 0, 0, EqFilterType.HighPass, 80, 0.7071);
-                Band(v, 3, -2);
-                v.VoiceClarity = 4;
-            }),
-            P("movie-dialog", "Movie Dialog", ChannelId.Media, v =>
-            {
-                Band(v, 2, -2); Band(v, 5, 2); Band(v, 6, 3); Band(v, 7, 2); v.BassBoost = 2; v.Preamp = -2;
-            }),
-
-            // Mic presets (category mic): voice-oriented, gentle, with headroom for the compressor and limiter after the EQ.
-            P(EqPreset.MicFlatId, "Flat", ChannelId.Mic, _ => { }),
-            P("mic-broadcast", "Broadcast", ChannelId.Mic, v =>
-            {
-                Band(v, 0, 0, EqFilterType.HighPass, 90, 0.7071); // rumble and plosive thumps
-                Band(v, 2, 2, EqFilterType.Peaking, 140, 1.0);   // chest / proximity body
-                Band(v, 4, -3, EqFilterType.Peaking, 350, 1.2);  // boxiness
-                Band(v, 7, 3, EqFilterType.Peaking, 4000, 1.0);  // presence
-                Band(v, 8, 2, EqFilterType.HighShelf, 10000, 0.7071); // air
-                v.Preamp = -2;
-            }),
-            P("mic-warm", "Warm", ChannelId.Mic, v =>
-            {
-                Band(v, 0, 0, EqFilterType.HighPass, 70, 0.7071);
-                Band(v, 2, 3, EqFilterType.LowShelf, 200, 0.7071);
-                Band(v, 7, -2, EqFilterType.Peaking, 5000, 1.0); // softens sibilance and harshness
-                v.Preamp = -2;
-            }),
-            P("mic-clarity", "Clarity", ChannelId.Mic, v =>
-            {
-                Band(v, 0, 0, EqFilterType.HighPass, 100, 0.7071);
-                Band(v, 3, -3, EqFilterType.Peaking, 250, 1.0);  // mud
-                v.VoiceClarity = 4;                              // 3 kHz intelligibility
-                Band(v, 8, 1.5, EqFilterType.HighShelf, 8000, 0.7071);
-                v.Preamp = -1;
-            }),
-        };
+        using var stream = typeof(BuiltInPresets).Assembly.GetManifestResourceStream(ResourceName)
+            ?? throw new InvalidOperationException($"Embedded resource {ResourceName} is missing.");
+        using var doc = JsonDocument.Parse(stream);
+        return Parse(doc.RootElement);
     }
+
+    /// <summary>Parses the spec file (the API Preset shape). Strict: anything out of range or inconsistent throws, so a bad edit of
+    /// the spec fails every test instead of being silently clamped.</summary>
+    public static List<EqPreset> Parse(JsonElement root)
+    {
+        var list = new List<EqPreset>();
+        foreach (var p in root.GetProperty("presets").EnumerateArray())
+        {
+            var id = p.GetProperty("id").GetString()!;
+            var channel = p.GetProperty("channel").ValueKind == JsonValueKind.Null ? (ChannelId?)null : ParseChannel(p.GetProperty("channel").GetString());
+            var category = channel == ChannelId.Mic ? EqPresetCategory.Mic : EqPresetCategory.Channel;
+            var expectedCategory = category == EqPresetCategory.Mic ? "mic" : "channel";
+            if (p.GetProperty("category").GetString() != expectedCategory) throw Bad(id, "category does not follow channel");
+            if (!p.GetProperty("builtIn").GetBoolean() || p.GetProperty("origin").GetString() != "builtIn") throw Bad(id, "not marked built-in");
+            var e = p.GetProperty("eq");
+            var v = new EqValues
+            {
+                Enabled = e.GetProperty("enabled").GetBoolean(),
+                Preamp = e.GetProperty("preamp").GetDouble(),
+                BassBoost = e.GetProperty("bassBoost").GetDouble(),
+                TrebleBoost = e.GetProperty("trebleBoost").GetDouble(),
+                VoiceClarity = e.GetProperty("voiceClarity").GetDouble(),
+                Limiter = e.GetProperty("limiter").GetBoolean(),
+                Bands = e.GetProperty("bands").EnumerateArray().Select(b => new EqBandSettings
+                {
+                    Enabled = b.GetProperty("enabled").GetBoolean(),
+                    Type = ParseType(id, b.GetProperty("type").GetString()),
+                    Frequency = b.GetProperty("frequency").GetDouble(),
+                    Gain = b.GetProperty("gain").GetDouble(),
+                    Q = b.GetProperty("q").GetDouble(),
+                }).ToList(),
+            };
+            if (v.Bands.Count != EqLimits.BandCount) throw Bad(id, $"needs {EqLimits.BandCount} bands");
+            if (category == EqPresetCategory.Mic && v.Limiter) throw Bad(id, "a mic preset cannot have the EQ limiter on");
+            var normalized = v.Clone();
+            normalized.Normalize(category);
+            if (!normalized.ValueEquals(v)) throw Bad(id, "a value is out of range");
+            if (list.Any(x => x.Id == id)) throw Bad(id, "duplicate id");
+            list.Add(new EqPreset { Id = id, Name = p.GetProperty("name").GetString()!, Channel = channel, Source = PresetSource.BuiltIn, Values = v });
+        }
+        return list;
+    }
+
+    private static InvalidOperationException Bad(string id, string why) => new($"spec/presets.builtin.json, preset '{id}': {why}.");
+
+    private static ChannelId ParseChannel(string? wire) => wire switch
+    {
+        "game" => ChannelId.Game,
+        "chat" => ChannelId.Chat,
+        "media" => ChannelId.Media,
+        "aux" => ChannelId.Aux,
+        "mic" => ChannelId.Mic,
+        _ => throw new InvalidOperationException($"spec/presets.builtin.json: unknown channel '{wire}'."),
+    };
+
+    private static EqFilterType ParseType(string id, string? wire) => wire switch
+    {
+        "peaking" => EqFilterType.Peaking,
+        "lowShelf" => EqFilterType.LowShelf,
+        "highShelf" => EqFilterType.HighShelf,
+        "lowPass" => EqFilterType.LowPass,
+        "highPass" => EqFilterType.HighPass,
+        "notch" => EqFilterType.Notch,
+        _ => throw Bad(id, $"unknown band type '{wire}'"),
+    };
 
     public static EqPreset? Find(string id) => All.FirstOrDefault(p => p.Id == id);
 }

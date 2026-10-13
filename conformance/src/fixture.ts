@@ -2,7 +2,7 @@
 // are tagged [fixture] in their names; everything else asserts only the documented contract.
 
 export const FIXTURE = {
-  /** Real outputs (VAC endpoints are never listed). The mixer picks the headphones; Windows' default is the speakers. */
+  /** Real outputs (VAC endpoints are never listed). Windows' default is the speakers, so a fresh settings file selects them. */
   headphones: "{0.0.0.00000000}.{fixture-headphones}",
   speakers: "{0.0.0.00000000}.{fixture-speakers}",
   speakersName: "Speakers (Fixture Realtek)",

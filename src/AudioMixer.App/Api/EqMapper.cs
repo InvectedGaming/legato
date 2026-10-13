@@ -49,7 +49,7 @@ public static class EqMapper
         EngineEqLimits.BandCount, EngineEqLimits.FrequencyMin, EngineEqLimits.FrequencyMax, EngineEqLimits.GainMin, EngineEqLimits.GainMax,
         EngineEqLimits.QMin, EngineEqLimits.QMax, EngineEqLimits.ToneMin, EngineEqLimits.ToneMax,
         EngineEqLimits.BassFrequency, EngineEqLimits.TrebleFrequency, EngineEqLimits.VoiceClarityFrequency,
-        Math.Round(20 * Math.Log10(EngineEqLimits.LimiterCeiling), 2), EngineEqLimits.PresetNameMaxLength, ResponsePointsMax);
+        MeterScale.Round(20 * Math.Log10(EngineEqLimits.LimiterCeiling), 2), EngineEqLimits.PresetNameMaxLength, ResponsePointsMax);
 
     /// <summary>Validates an EQ update (field paths prefixed with <paramref name="prefix"/>). Mic values cannot turn the EQ limiter on.</summary>
     public static void Validate(Validator v, string prefix, EqUpdate? u, EqPresetCategory category = EqPresetCategory.Channel)
@@ -112,6 +112,6 @@ public static class EqMapper
         var db = new double[points];
         EqProcessor.Response(d.Values, freqs, db, ResponseSampleRate);
         return new EqResponse(ApiMapper.ToApi(d.Channel), d.Values.Enabled, ResponseSampleRate,
-            freqs.Select((f, i) => new EqResponsePoint(Math.Round(f, 2), Math.Round(db[i], 3))).ToList());
+            freqs.Select((f, i) => new EqResponsePoint(MeterScale.Round(f, 2), MeterScale.Round(db[i], 3))).ToList());
     }
 }

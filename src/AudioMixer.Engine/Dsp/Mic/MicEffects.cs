@@ -215,16 +215,16 @@ public sealed class NoiseGate : IAudioEffect
 public readonly record struct CompressorParams(float ThresholdDb, float Ratio, float AttackMs, float ReleaseMs, float KneeDb, float MakeupDb)
 {
     /// <summary>
-    /// The one-knob "simple" mode. amount 0..100: threshold -10 → -35 dBFS, ratio 1.5:1 → 6:1, 6 dB knee, 5 ms attack,
-    /// 150 ms release, makeup = half the gain reduction a 0 dBFS peak would get (so louder settings stay about as loud).
+    /// The one-knob "simple" mode (spec/compressor-amount.json, docs/BEHAVIOUR.md "Compressor amount"). amount 0..100:
+    /// threshold -10 to -35 dBFS, ratio 1.5:1 to 6:1 (both linear in amount), 6 dB knee, 5 ms attack, 150 ms release,
+    /// makeup = half the gain reduction a 0 dBFS peak would get at the rounded threshold and ratio (so louder settings stay about as loud).
     /// </summary>
-    public static CompressorParams FromAmount(float amount)
+    public static CompressorParams FromAmount(float amount) => FromAmount((double)amount);
+
+    public static CompressorParams FromAmount(double amount)
     {
-        var a = Math.Clamp(amount, 0, 100) / 100f;
-        var threshold = -10f - 25f * a;
-        var ratio = 1.5f + 4.5f * a;
-        var makeup = -threshold * (1 - 1 / ratio) * 0.5f;
-        return new CompressorParams(MathF.Round(threshold, 2), MathF.Round(ratio, 2), 5, 150, 6, MathF.Round(makeup, 2));
+        var e = SimpleCompressor.Effective(amount);
+        return new CompressorParams((float)e.ThresholdDb, (float)e.Ratio, (float)e.AttackMs, (float)e.ReleaseMs, (float)e.KneeDb, (float)e.MakeupDb);
     }
 
     /// <summary>The static curve: output level in dB for a steady input level in dB (soft knee, before makeup).</summary>
@@ -242,6 +242,36 @@ public readonly record struct CompressorParams(float ThresholdDb, float Ratio, f
         }
         return t + d / r;
     }
+}
+
+/// <summary>Compressor parameters in binary64, exactly as reported in micProcessing.compressor.effective.</summary>
+public readonly record struct CompressorEffective(double ThresholdDb, double Ratio, double AttackMs, double ReleaseMs, double KneeDb, double MakeupDb);
+
+/// <summary>The simple-mode mapping in binary64. The single source of the numbers is spec/compressor-amount.json; tests check this
+/// code against its table.</summary>
+public static class SimpleCompressor
+{
+    public const double ThresholdAt0 = -10, ThresholdAt100 = -35;
+    public const double RatioAt0 = 1.5, RatioAt100 = 6;
+    public const double AttackMs = 5, ReleaseMs = 150, KneeDb = 6;
+
+    /// <summary>
+    /// a = clamp(amount, 0, 100) / 100 (a non-finite amount counts as 50); T = round2(-10 - 25a); R = round2(1.5 + 4.5a);
+    /// makeup = round2(-T * (1 - 1/R) * 0.5); round2 = half away from zero to 2 decimals.
+    /// </summary>
+    public static CompressorEffective Effective(double amount)
+    {
+        var a = (double.IsFinite(amount) ? Math.Clamp(amount, 0, 100) : 50) / 100;
+        var t = MeterScale.Round(ThresholdAt0 + (ThresholdAt100 - ThresholdAt0) * a, 2);
+        var r = MeterScale.Round(RatioAt0 + (RatioAt100 - RatioAt0) * a, 2);
+        var makeup = MeterScale.Round(-t * (1 - 1 / r) * 0.5, 2);
+        return new CompressorEffective(t, r, AttackMs, ReleaseMs, KneeDb, makeup);
+    }
+
+    /// <summary>Manual mode: the stored values, each rounded to 2 decimals.</summary>
+    public static CompressorEffective Manual(double thresholdDb, double ratio, double attackMs, double releaseMs, double kneeDb, double makeupDb) =>
+        new(MeterScale.Round(thresholdDb, 2), MeterScale.Round(ratio, 2), MeterScale.Round(attackMs, 2), MeterScale.Round(releaseMs, 2),
+            MeterScale.Round(kneeDb, 2), MeterScale.Round(makeupDb, 2));
 }
 
 /// <summary>

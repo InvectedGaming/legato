@@ -203,7 +203,8 @@ public static class SonarImport
         if (!obj.TryGetProperty(key, out var e) || e.ValueKind != JsonValueKind.Number || !e.TryGetDouble(out var d) || !double.IsFinite(d)) return fallback;
         if (d < min || d > max)
         {
-            warnings.Add($"{(path is null ? key : path + "." + key)}: {d} clamped to {min}..{max}.");
+            // "<field path>: ..." (the path prefix is normative, docs/BEHAVIOUR.md "Sonar import"); numbers in invariant culture.
+            warnings.Add(FormattableString.Invariant($"{(path is null ? key : path + "." + key)}: {d} clamped to {min}..{max}."));
             d = Math.Clamp(d, min, max);
         }
         return d;

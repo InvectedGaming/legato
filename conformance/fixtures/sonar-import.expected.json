@@ -1,0 +1,187 @@
+{
+  "$comment": "Expected result of POST /api/v1/presets/import/sonar against the database built from sonar-configs.json (docs/BEHAVIOUR.md \"Sonar import\"). `imported` is in report order (Sonar role, then shipped presets after user configs, then name). Preset ids are generated and not compared. ignoredFields and warningFields compare as sets; warningFields is the part of each warning before the first ': ' (the field path), the rest is display text. skipped compares name and role in order; reason is display text. A first import has replaced = false; importing again gives the same report with replaced = true.",
+  "default": {
+    "importedRoles": [
+      1,
+      2,
+      3
+    ],
+    "builtInSkipped": 1
+  },
+  "includeBuiltIn": {
+    "builtInSkipped": 0
+  },
+  "imported": [
+    {
+      "sonarRole": 1,
+      "isPreset": false,
+      "preset": {
+        "name": "Sonar Game: Custom",
+        "builtIn": false,
+        "origin": "sonar",
+        "channel": "game",
+        "category": "channel",
+        "eq": {
+          "enabled": true,
+          "preamp": -3,
+          "bassBoost": 2.8,
+          "trebleBoost": 0,
+          "voiceClarity": 0,
+          "limiter": true,
+          "bands": [
+            { "enabled": true, "type": "highPass", "frequency": 80, "gain": 0, "q": 0.7071 },
+            { "enabled": true, "type": "lowShelf", "frequency": 120, "gain": 4, "q": 0.7071 },
+            { "enabled": true, "type": "peaking", "frequency": 1000, "gain": -2.5, "q": 1.5 },
+            { "enabled": true, "type": "highShelf", "frequency": 6000, "gain": 3, "q": 0.7071 },
+            { "enabled": true, "type": "notch", "frequency": 50, "gain": 0, "q": 8 },
+            { "enabled": false, "type": "lowPass", "frequency": 18000, "gain": 0, "q": 0.7071 },
+            { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 12, "q": 0.7071 },
+            { "enabled": false, "type": "peaking", "frequency": 4000, "gain": 1, "q": 0.7071 },
+            { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 0.7071 },
+            { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 0.7071 }
+          ]
+        }
+      },
+      "replaced": false,
+      "ignoredFields": [
+        "formFactor",
+        "parametricEQ.filter8.type (bandPass)",
+        "parametricEQ.filter9.slope",
+        "reverbGainDB",
+        "smartVolume",
+        "virtualSurroundChannels",
+        "virtualSurroundState"
+      ],
+      "warningFields": [
+        "parametricEQ.filter7.gain",
+        "parametricEQ.filter8"
+      ]
+    },
+    {
+      "sonarRole": 2,
+      "isPreset": false,
+      "preset": {
+        "name": "Sonar Chat: Custom",
+        "builtIn": false,
+        "origin": "sonar",
+        "channel": "chat",
+        "category": "channel",
+        "eq": {
+          "enabled": false,
+          "preamp": 0,
+          "bassBoost": 0,
+          "trebleBoost": 0,
+          "voiceClarity": 0,
+          "limiter": true,
+          "bands": [
+            { "enabled": false, "type": "lowShelf", "frequency": 31, "gain": 6, "q": 0.7071 },
+            { "enabled": false, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+          ]
+        }
+      },
+      "replaced": false,
+      "ignoredFields": [
+        "noiseGateState",
+        "noiseReductionState",
+        "volumeStabilizerState"
+      ],
+      "warningFields": []
+    },
+    {
+      "sonarRole": 3,
+      "isPreset": false,
+      "preset": {
+        "name": "Sonar Mic: Custom",
+        "builtIn": false,
+        "origin": "sonar",
+        "channel": "mic",
+        "category": "mic",
+        "eq": {
+          "enabled": true,
+          "preamp": 0,
+          "bassBoost": 0,
+          "trebleBoost": 0,
+          "voiceClarity": 0,
+          "limiter": false,
+          "bands": [
+            { "enabled": true, "type": "highPass", "frequency": 90, "gain": 0, "q": 0.7071 },
+            { "enabled": true, "type": "lowShelf", "frequency": 200, "gain": 2.5, "q": 0.7071 },
+            { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 350, "gain": -3, "q": 1.2 },
+            { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 3, "q": 1 },
+            { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+            { "enabled": false, "type": "highShelf", "frequency": 16000, "gain": 12, "q": 0.7071 }
+          ]
+        }
+      },
+      "replaced": false,
+      "ignoredFields": [
+        "acousticEchoCancelingState",
+        "automaticNoiseGateState",
+        "impactNoiseReductionState",
+        "noiseCancelingState",
+        "noiseGateState",
+        "noiseReductionState",
+        "volumeStabilizerState"
+      ],
+      "warningFields": [
+        "parametricEQ.filter10.gain"
+      ]
+    },
+    {
+      "sonarRole": 4,
+      "isPreset": true,
+      "preset": {
+        "name": "Sonar Media: Music: Deep Bass",
+        "builtIn": false,
+        "origin": "sonar",
+        "channel": "media",
+        "category": "channel",
+        "eq": {
+          "enabled": true,
+          "preamp": 0,
+          "bassBoost": 6,
+          "trebleBoost": 0,
+          "voiceClarity": 0,
+          "limiter": true,
+          "bands": [
+            { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+            { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+          ]
+        }
+      },
+      "replaced": false,
+      "ignoredFields": [],
+      "warningFields": []
+    }
+  ],
+  "skipped": [
+    {
+      "name": "Broken",
+      "role": 5
+    },
+    {
+      "name": "Mystery",
+      "role": 9
+    }
+  ]
+}

@@ -29,7 +29,7 @@ public sealed partial class ApiToken
         else
         {
             if (!Valid().IsMatch(overrideValue))
-                throw new ArgumentException("The API token must be 16 to 200 characters from A-Z a-z 0-9 - _ (base64url).");
+                throw new ArgumentException(OverrideRule);
             Value = overrideValue;
         }
         _hash = SHA256.HashData(Encoding.UTF8.GetBytes(Value));
@@ -37,6 +37,11 @@ public sealed partial class ApiToken
     }
 
     public string Value { get; }
+
+    /// <summary>True when <paramref name="value"/> is an acceptable --token / AUDIOMIXER_TOKEN override.</summary>
+    public static bool IsValidOverride(string value) => Valid().IsMatch(value);
+
+    public const string OverrideRule = "The API token must be 16 to 200 characters from A-Z a-z 0-9 - _ (base64url).";
 
     public bool IsOverride { get; }
 

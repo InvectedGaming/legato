@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "channels": { "Media": { "monitor": { "volume": 40, "muted": false }, "stream": { "volume": 100, "muted": false } } },
+  "mic": { "main": { "volume": 90, "muted": false } },
+  "chatMix": 0.5,
+  "eq": {
+    "Chat": { "presetId": null, "values": { "trebleBoost": 4, "preamp": -3 } },
+    "Game": { "presetId": "footsteps", "values": { "bands": [ { "type": "HighPass", "frequency": 60, "q": 0.7071 } ] } }
+  }
+}

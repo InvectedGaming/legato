@@ -10,7 +10,8 @@ public sealed class SettingsStore
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() },
+        // Enum names are written as declared ("Game", "Peaking"); reading accepts any letter case but never numbers (docs/BEHAVIOUR.md "Settings file").
+        Converters = { new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false) },
     };
 
     public SettingsStore(string path)
@@ -51,8 +52,14 @@ public sealed class SettingsStore
     {
         var dir = System.IO.Path.GetDirectoryName(Path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var json = Serialize(settings);
+        try
+        {
+            if (File.Exists(Path) && File.ReadAllText(Path) == json) return; // nothing changed: leave the file alone
+        }
+        catch (IOException) { }
         var tmp = Path + ".tmp";
-        File.WriteAllText(tmp, Serialize(settings));
+        File.WriteAllText(tmp, json);
         File.Move(tmp, Path, overwrite: true);
     }
 

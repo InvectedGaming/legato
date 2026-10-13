@@ -52,7 +52,10 @@ public static class ApiMapper
         return char.ToLowerInvariant(s[0]) + s[1..];
     }
 
-    private static Fader F(FaderDto f) => new(f.Volume, f.Muted, MeterScale.GainToDb(MixMath.FaderToGain(f.Volume)));
+    /// <summary>gainDb is the position's gain in dB (mute ignored), computed in binary64 (docs/BEHAVIOUR.md "Faders").</summary>
+    private static Fader F(FaderDto f) => new(f.Volume, f.Muted, MeterScale.GainToDb(MixMath.FaderToGainExact(f.Volume)));
+
+    private static double G(FaderDto f) => MixMath.FaderToGainExact(f.Volume, f.Muted);
 
     private static VirtualDevice V(VirtualLineDto v, bool appsRecord) =>
         new(v.Line, v.RenderEndpoint, v.CaptureEndpoint, appsRecord ? v.CaptureEndpoint : v.RenderEndpoint, v.Mapped);
@@ -62,13 +65,19 @@ public static class ApiMapper
 
     public static IReadOnlyList<Channel> Channels(MixerStateDto s)
     {
-        var g = s.Gains;
-        EffectiveGain Eff(ChannelId c) => new(MeterScale.GainToDb(g.Total(c, Bus.Monitor)), MeterScale.GainToDb(g.Total(c, Bus.Stream)));
+        // Effective gain, in binary64 and in this order (docs/BEHAVIOUR.md "Effective gain"):
+        // app channel: (fader x chatMix) x master; mic: (main x fader) x master. Muted faders count as 0.
+        var (cmLeft, cmRight) = MixMath.ChatMixExact(s.ChatMix);
+        double Cm(ChannelId c) => c == s.ChatMixLeft ? cmLeft : c == s.ChatMixRight ? cmRight : 1;
+        var masterMon = G(s.Master.Monitor);
+        var masterStr = G(s.Master.Stream);
+        EffectiveGain Eff(double mon, double str) => new(MeterScale.GainToDb(mon * masterMon), MeterScale.GainToDb(str * masterStr));
         var list = s.Channels.Select(c => new Channel(ToApi(c.Id), c.Name, c.Id.ToString(), ChannelKind.Playback, true,
-            null, F(c.Monitor), F(c.Stream), Eff(c.Id), V(c.Virtual, appsRecord: false))).ToList();
+            null, F(c.Monitor), F(c.Stream), Eff(G(c.Monitor) * Cm(c.Id), G(c.Stream)), V(c.Virtual, appsRecord: false))).ToList();
         var m = s.Mic;
+        var main = G(m.Main);
         list.Add(new Channel(ApiChannelId.Mic, m.Name, ChannelId.Mic.ToString(), ChannelKind.Microphone, false,
-            F(m.Main), F(m.Monitor), F(m.Stream), Eff(ChannelId.Mic), V(m.Virtual, appsRecord: true)));
+            F(m.Main), F(m.Monitor), F(m.Stream), Eff(main * G(m.Monitor), main * G(m.Stream)), V(m.Virtual, appsRecord: true)));
         return list;
     }
 
@@ -84,8 +93,8 @@ public static class ApiMapper
 
     public static ChatMix ChatMix(MixerStateDto s)
     {
-        var (left, right) = MixMath.ChatMix(s.ChatMix);
-        double Level(ChannelId c) => Math.Round((c == s.ChatMixLeft ? left : c == s.ChatMixRight ? right : 1f) * 100, 1);
+        var (left, right) = MixMath.ChatMixExact(s.ChatMix);
+        double Level(ChannelId c) => MeterScale.Round((c == s.ChatMixLeft ? left : c == s.ChatMixRight ? right : 1) * 100, 1);
         return new ChatMix(s.ChatMix, ToApi(s.ChatMixLeft), ToApi(s.ChatMixRight), Level(s.ChatMixLeft), Level(s.ChatMixRight),
             Level(ChannelId.Game), Level(ChannelId.Chat));
     }

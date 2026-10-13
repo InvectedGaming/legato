@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "eq": {
+    "Game": { "presetId": "footsteps", "values": { "bassBoost": 3 } },
+    "Chat": { "presetId": null, "values": { "voiceClarity": 5, "bands": [ { "enabled": false }, { "gain": -2.5, "q": 2 } ] } }
+  },
+  "mic": { "processing": { "enabled": true, "compressor": { "amount": 70 } } },
+  "chatMixLeft": "Media",
+  "chatMixRight": "Aux"
+}

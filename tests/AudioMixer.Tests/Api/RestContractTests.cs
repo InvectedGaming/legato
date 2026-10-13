@@ -381,7 +381,9 @@ public class RestContractTests
     }
 
     [Theory]
-    [InlineData("""{"document":5}""", 400, "validation_failed")]
+    [InlineData("""{"document":5}""", 400, "bad_request")]       // wrong JSON type
+    [InlineData("""{"document":[]}""", 400, "bad_request")]
+    [InlineData("""{"document":null}""", 400, "validation_failed")] // missing
     [InlineData("""{}""", 400, "validation_failed")]
     [InlineData("""{"document":{"chatMix":"left"}}""", 400, "bad_request")]
     public async Task Settings_restore_validation(string body, int status, string code)

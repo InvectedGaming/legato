@@ -23,21 +23,19 @@ public sealed class MasterSettings
 {
     public FaderSettings Monitor { get; set; } = new();
     public FaderSettings Stream { get; set; } = new();
-    /// <summary>Monitoring output (headphones). Matched by ID first, then by name.</summary>
+    /// <summary>Monitoring output (headphones). Matched by ID first, then by name. Both null in a new file: the Windows default
+    /// output is used until the user picks one (docs/BEHAVIOUR.md "Device selection").</summary>
     public string? OutputDeviceId { get; set; }
-    public string? OutputDeviceName { get; set; } = DefaultOutputName;
-
-    public const string DefaultOutputName = "Headphones (2- Arctis Nova 7 Gen 2)";
+    public string? OutputDeviceName { get; set; }
 
     public FaderSettings Get(Bus bus) => bus == Bus.Monitor ? Monitor : Stream;
 }
 
 public sealed class MicSettings
 {
+    /// <summary>Microphone. Matched like the output device; both null in a new file (the Windows default input).</summary>
     public string? InputDeviceId { get; set; }
-    public string? InputDeviceName { get; set; } = DefaultInputName;
-
-    public const string DefaultInputName = "Microphone (3- HyperX SoloCast)";
+    public string? InputDeviceName { get; set; }
     /// <summary>Mic level sent to the Mic cable (what Discord etc. hear). Mute here mutes the mic everywhere.</summary>
     public FaderSettings Main { get; set; } = new();
     /// <summary>Sidetone into the monitoring mix. Off by default.</summary>
@@ -119,6 +117,21 @@ public sealed class MixerSettings
         return c;
     }
 
+    /// <summary>Maximum display-name length (characters, after trimming). The API publishes it as limits.nameMaxLength.</summary>
+    public const int NameMaxLength = 40;
+
+    /// <summary>
+    /// A display name as stored: trimmed and cut to <see cref="NameMaxLength"/>; empty, whitespace-only, or containing a control
+    /// character = the default name (the channel id, e.g. "Game"; "Stream" for the streaming mix). Applied on load, so a
+    /// hand-edited file cannot carry a name the API would reject.
+    /// </summary>
+    public static string NormalizeDisplayName(ChannelId id, string? name)
+    {
+        var t = (name ?? "").Trim();
+        if (t.Length == 0 || t.Any(char.IsControl)) return id.ToString();
+        return t.Length > NameMaxLength ? t[..NameMaxLength].TrimEnd() : t;
+    }
+
     public string DisplayName(ChannelId id) =>
         DisplayNames.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? n : id.ToString();
 
@@ -127,7 +140,7 @@ public sealed class MixerSettings
     {
         DisplayNames ??= DefaultNames();
         foreach (var c in Model.Channels.All)
-            if (!DisplayNames.ContainsKey(c)) DisplayNames[c] = c.ToString();
+            DisplayNames[c] = NormalizeDisplayName(c, DisplayNames.TryGetValue(c, out var n) ? n : null);
         Channels ??= DefaultChannels();
         foreach (var c in Model.Channels.AppChannels) Channel(c);
         foreach (var k in Channels.Keys.Where(k => !Model.Channels.IsAppChannel(k)).ToList()) Channels.Remove(k);
@@ -140,7 +153,11 @@ public sealed class MixerSettings
         Mic.Stream ??= new FaderSettings();
         Mic.Processing ??= new MicProcessingSettings();
         Mic.Processing.Normalize();
-        AppAssignments = new Dictionary<string, ChannelId>(AppAssignments ?? new(), StringComparer.OrdinalIgnoreCase);
+        // Keys are process names, compared case-insensitively (the last of two keys that differ only in case wins); only app channels.
+        var assignments = new Dictionary<string, ChannelId>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in AppAssignments ?? new())
+            if (!string.IsNullOrWhiteSpace(kv.Key) && Model.Channels.IsAppChannel(kv.Value)) assignments[kv.Key] = kv.Value;
+        AppAssignments = assignments;
         ChatMix = double.IsFinite(ChatMix) ? Math.Clamp(ChatMix, -1, 1) : 0;
         if (!IsValidChatMixPair(ChatMixLeft, ChatMixRight)) { ChatMixLeft = ChannelId.Game; ChatMixRight = ChannelId.Chat; }
         foreach (var f in AllFaders()) f.Volume = double.IsFinite(f.Volume) ? Math.Clamp(f.Volume, 0, 100) : 100;

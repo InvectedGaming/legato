@@ -19,6 +19,25 @@ public static class MixMath
 
     public static float FaderToGain(FaderSettings f) => f.Muted ? 0f : FaderToGain(f.Volume);
 
+    /// <summary><see cref="FaderToGain(double)"/> in binary64, for reported values (gainDb, effective dB): the spec computes those in
+    /// double precision so every implementation rounds them identically.</summary>
+    public static double FaderToGainExact(double volume)
+    {
+        if (!double.IsFinite(volume) || volume <= 0) return 0;
+        var x = Math.Min(volume, 100) / 100.0;
+        return x * x;
+    }
+
+    public static double FaderToGainExact(double volume, bool muted) => muted ? 0 : FaderToGainExact(volume);
+
+    /// <summary><see cref="ChatMix"/> in binary64, for reported values.</summary>
+    public static (double left, double right) ChatMixExact(double balance)
+    {
+        if (!double.IsFinite(balance)) balance = 0;
+        balance = Math.Clamp(balance, -1, 1);
+        return (balance > 0 ? 1 - balance : 1, balance < 0 ? 1 + balance : 1);
+    }
+
     public static double GainToDb(float gain) => gain <= 0 ? double.NegativeInfinity : 20 * Math.Log10(gain);
 
     /// <summary>

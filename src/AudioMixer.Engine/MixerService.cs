@@ -96,6 +96,9 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
 
     public void Start()
     {
+        // Write the loaded settings back at once, so an older or hand-edited file is stored in the current (version 4) format
+        // before the API answers (docs/BEHAVIOUR.md "Settings file"). Unchanged content is not rewritten.
+        SaveNow();
         RefreshDevices();
         _engine.Start();
     }
@@ -265,7 +268,7 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         if (change.Muted is { } m) f.Muted = m;
     }
 
-    public const int MaxNameLength = 40;
+    public const int MaxNameLength = MixerSettings.NameMaxLength;
 
     private static void SetName(MixerSettings s, ChannelId channel, string name)
     {

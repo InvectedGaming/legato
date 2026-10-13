@@ -164,9 +164,12 @@ public static class ApiEndpoints
             .WithName("getSettings").WithTags("Settings").WithSummary("Export the settings document");
         api.MapPut("/settings", (SettingsRestore body, MixerService svc, StateTracker t) =>
             {
-                if (body.Document is not { ValueKind: JsonValueKind.Object } doc)
+                // Missing or null: a missing field (validation_failed). Any other non-object: a wrong JSON type (bad_request).
+                if (body.Document is not { } d || d.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                     throw new ApiException(400, ProblemCodes.ValidationFailed, "One or more fields are invalid.",
-                        new Dictionary<string, string[]> { ["document"] = ["Required; must be an object."] });
+                        new Dictionary<string, string[]> { ["document"] = ["Required."] });
+                if (d.ValueKind != JsonValueKind.Object) throw ApiException.BadRequest("document must be a JSON object.");
+                var doc = d;
                 MixerSettings parsed;
                 try { parsed = SettingsStore.Deserialize(doc.GetRawText()); }
                 catch (JsonException ex) { throw ApiException.BadRequest("Invalid settings document: " + ex.Message); }
