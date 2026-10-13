@@ -958,7 +958,7 @@ main {
 }
 .mixer-row {
   display: flex;
-  gap: 10px;
+  gap: 12px;
 }
 .mixer-row > .strip {
   flex: 1 1 184px;
@@ -2040,7 +2040,7 @@ main {
   gap: 4px;
 }
 .numcell-unit {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-2);
 }
 .eq-foot {
@@ -3161,8 +3161,10 @@ main {
 
 /* bus heads: each mix bus says which mix it is; the stream bus is a double rail, so the two read as two by shape */
 .bus-tag {
+  /* hangs off the top of its bus line (the line runs through the pill's left end), so at narrow widths it never
+     covers the channels' send jacks to its left */
   position: absolute;
-  transform: translateX(-50%);
+  transform: translateX(-12px);
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
@@ -3195,7 +3197,8 @@ main {
   stroke: var(--chrome);
   stroke-width: 3;
   transition: d var(--dur-move) var(--ease-in-out);
-}.strip-icon {
+}
+.strip-icon {
   flex: none;
   color: var(--ink);
 }

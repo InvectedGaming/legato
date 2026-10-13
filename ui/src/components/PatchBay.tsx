@@ -90,7 +90,10 @@ function useSignalLoop(svg: { current: SVGSVGElement | null }, deps: unknown[]) 
   }, deps);
 }
 
-type Drag = { pid: number; id: number; from: Point; start: Point; moved: boolean; over: DropTarget };
+/** `held`: released on a target; the live cable stays plugged there until the API reports the new route (or fails). */
+type Drag = { pid: number; id: number; from: Point; start: Point; moved: boolean; over: DropTarget; held?: boolean };
+const HOLD_MAX_MS = 1500; // a held cable gives up and lets the API state show after this long
+const LEAVE_MS = 70; // pointer moving between neighbouring nodes: keep the highlight instead of flashing everything back
 
 export function PatchBay() {
   const wrap = useRef<HTMLDivElement>(null);
@@ -101,6 +104,7 @@ export function PatchBay() {
   const [focus, setFocus] = useState<Focus>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
+  const heldRef = useRef<Drag | null>(null);
   const [said, setSaid] = useState("");
 
   const list = sessions.value;
@@ -137,6 +141,21 @@ export function PatchBay() {
   }, [l, byPid, byCh, m]);
   const signalKey = [...groups.keys()].join(",") + l.cables.length;
   useSignalLoop(svg, [signalKey]);
+
+  // Hover highlight. Leaving a node clears it after a beat, so sliding from one node or cable to the next does not
+  // flash every cable back to full strength in between. Keyboard focus sets and clears it at once.
+  const leaveTimer = useRef(0);
+  const hoverOn = (e: PointerEvent, f: Focus) => {
+    if (e.pointerType === "touch" || dragRef.current) return;
+    clearTimeout(leaveTimer.current);
+    setFocus(f);
+  };
+  const hoverOff = () => {
+    if (dragRef.current) return;
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => setFocus(null), LEAVE_MS);
+  };
+  useEffect(() => () => clearTimeout(leaveTimer.current), []);
 
   const lit = related(l, focus ?? (drag ? { kind: "app", pid: drag.pid } : null));
   const anyFocus = lit.size > 0;
@@ -182,16 +201,45 @@ export function PatchBay() {
       retract(d);
       return;
     }
-    setDrag(null);
-    if (d.over.kind === "channel") {
-      if (s.route === "channel" && s.channel === d.over.id) return;
-      setSaid(`Routing ${s.displayName} to ${channelName(d.over.id)}.`);
-      routeApp(d.pid, d.over.id);
-    } else if (s.route !== "default") {
-      setSaid(`Sending ${s.displayName} back to the Windows default.`);
-      resetApp(d.pid);
+    const already = d.over.kind === "channel" ? s.route === "channel" && s.channel === d.over.id : s.route === "default";
+    if (already) {
+      setDrag(null);
+      return;
     }
+    // Keep the cable plugged into the target until the API answers, so release, request and the real cable gliding
+    // into place read as one motion. A failed request retracts it to where it was.
+    const held: Drag = { ...d, held: true };
+    heldRef.current = held;
+    setDrag(held);
+    let req: Promise<unknown>;
+    if (d.over.kind === "channel") {
+      setSaid(`Routing ${s.displayName} to ${channelName(d.over.id)}.`);
+      req = routeApp(d.pid, d.over.id);
+    } else {
+      setSaid(`Sending ${s.displayName} back to the Windows default.`);
+      req = resetApp(d.pid);
+    }
+    req.then((ok) => {
+      if (ok === undefined && heldRef.current === held) {
+        heldRef.current = null;
+        retract(held);
+      }
+    });
+    setTimeout(() => {
+      if (heldRef.current === held) heldRef.current = null;
+      setDrag((x) => (x === held ? null : x));
+    }, HOLD_MAX_MS);
   };
+  // A held cable lets go as soon as the session reports the route it was dropped on.
+  useEffect(() => {
+    if (!drag?.held || !drag.over) return;
+    const s = byPid.get(drag.pid);
+    const done = !s || (drag.over.kind === "channel" ? s.route === "channel" && s.channel === drag.over.id : s.route !== "channel");
+    if (done) {
+      heldRef.current = null;
+      setDrag(null);
+    }
+  }, [drag, byPid]);
   const retract = (d: Drag) => {
     const a = l.cables.find((c) => c.pid === d.pid);
     const p = dragPath.current;
@@ -215,6 +263,7 @@ export function PatchBay() {
     return () => removeEventListener("keydown", esc);
   }, [!!drag]);
 
+  const dragging = !!drag?.moved && !drag.held; // a cable is in the hand (not held on a target waiting for the API)
   const overKey = drag?.over ? (drag.over.kind === "channel" ? drag.over.id : "default") : null;
   const inDevice = devices.value?.inputs.find((x) => x.id === devices.value?.selectedInputId)?.name;
   const micCh = chs.find((c) => c.kind === "microphone");
@@ -243,8 +292,8 @@ export function PatchBay() {
         key={`hit-${c.key}`}
         class={`cable-hit ${c.kind === "app" && can ? "is-grab" : ""}`}
         d={c.d}
-        onPointerEnter={(e) => (e as PointerEvent).pointerType !== "touch" && !dragRef.current && setFocus(f)}
-        onPointerLeave={() => !dragRef.current && setFocus(null)}
+        onPointerEnter={(e) => hoverOn(e as PointerEvent, f)}
+        onPointerLeave={hoverOff}
         onPointerDown={c.kind === "app" ? (e) => begin(e as unknown as PointerEvent, c.pid!) : undefined}
       />
     );
@@ -299,7 +348,7 @@ export function PatchBay() {
         <div
           ref={canvas}
           class="patch-canvas"
-          data-dragging={drag?.moved ? "" : undefined}
+          data-dragging={dragging ? "" : undefined}
           style={{ width: `${l.width}px`, height: `${l.height + COL_HEAD}px` }}
           onPointerMove={(e) => move(e as unknown as PointerEvent)}
           onPointerUp={(e) => end(e as unknown as PointerEvent)}
@@ -354,8 +403,8 @@ export function PatchBay() {
                   data-drag={drag?.pid === a.pid ? "" : undefined}
                   style={{ "--ink": s.route === "channel" ? inkOf(s.channel) : "var(--text-3)", transform: `translate(${a.x}px, ${a.y}px)`, width: `${a.w}px`, height: `${a.h}px` }}
                   title={`${s.displayName} (${s.processName}, pid ${s.pid}): ${where}`}
-                  onPointerEnter={(e) => (e as PointerEvent).pointerType !== "touch" && !dragRef.current && setFocus({ kind: "app", pid: a.pid })}
-                  onPointerLeave={() => !dragRef.current && setFocus(null)}
+                  onPointerEnter={(e) => hoverOn(e as PointerEvent, { kind: "app", pid: a.pid })}
+                  onPointerLeave={hoverOff}
                   onPointerDown={(e) => (e as PointerEvent).pointerType !== "touch" && !(e.target as HTMLElement).closest("button") && begin(e as unknown as PointerEvent, a.pid)}
                 >
                   <span class="pnode-text">
@@ -366,7 +415,13 @@ export function PatchBay() {
                     <span class="pnode-sub"><span class="ell">{where}</span></span>
                   </span>
                   {can ? (
-                    <span onFocusIn={() => setFocus({ kind: "app", pid: a.pid })} onFocusOut={() => setFocus(null)}>
+                    <span
+                      onFocusIn={() => {
+                        clearTimeout(leaveTimer.current);
+                        setFocus({ kind: "app", pid: a.pid });
+                      }}
+                      onFocusOut={() => setFocus(null)}
+                    >
                       <Menu class="icon-btn pnode-menu" label={`Route ${s.displayName}`} trigger={<IconDots size={16} stroke={2} aria-hidden="true" />} items={routeMenuItems(s)} align="end" />
                     </span>
                   ) : null}
@@ -401,11 +456,11 @@ export function PatchBay() {
                   key={c.id}
                   class="pnode pnode-ch"
                   data-hl={state(`ch-${c.id}`)}
-                  data-target={drag?.moved ? (c.routable ? "valid" : "invalid") : undefined}
+                  data-target={dragging ? (c.routable ? "valid" : "invalid") : undefined}
                   data-over={overKey === c.id ? "" : undefined}
                   style={{ "--ink": inkOf(c.id), transform: `translate(${c.x}px, ${c.y}px)`, width: `${c.w}px`, height: `${c.h}px` }}
-                  onPointerEnter={(e) => (e as PointerEvent).pointerType !== "touch" && !dragRef.current && setFocus({ kind: "channel", id: c.id })}
-                  onPointerLeave={() => !dragRef.current && setFocus(null)}
+                  onPointerEnter={(e) => hoverOn(e as PointerEvent, { kind: "channel", id: c.id })}
+                  onPointerLeave={hoverOff}
                 >
                   <span class="jack jack-in" data-on={c.routable ? (n > 0 ? "" : undefined) : inDevice ? "" : undefined} aria-hidden="true" style={{ top: `${c.input.y - c.y}px` }} />
                   <span class="pnode-ch-head">
@@ -437,7 +492,7 @@ export function PatchBay() {
             {l.defaultNode && (
               <div
                 class="pnode pnode-default"
-                data-target={drag?.moved ? "valid" : undefined}
+                data-target={dragging ? "valid" : undefined}
                 data-over={overKey === "default" ? "" : undefined}
                 style={{ transform: `translate(${l.defaultNode.x}px, ${l.defaultNode.y}px)`, width: `${l.defaultNode.w}px`, height: `${l.defaultNode.h}px` }}
               >
@@ -446,7 +501,7 @@ export function PatchBay() {
                 <span class="pnode-sub pnode-sub-wrap">
                   {(() => {
                     const n = list.filter((s) => s.route !== "channel").length;
-                    return drag?.moved ? "Drop to send the app back" : n === 0 ? "No apps here" : `${n} ${n === 1 ? "app plays" : "apps play"} outside the mixer`;
+                    return dragging ? "Drop to send the app back" : n === 0 ? "No apps here" : `${n} ${n === 1 ? "app plays" : "apps play"} outside the mixer`;
                   })()}
                 </span>
               </div>
@@ -475,8 +530,8 @@ export function PatchBay() {
                   data-hl={state(`out-${o.id}`)}
                   data-muted={muted ? "" : undefined}
                   style={{ "--ink": o.id === "mic-out" ? "var(--ink-mic)" : "var(--ink-master)", transform: `translate(${o.x}px, ${o.y}px)`, width: `${o.w}px`, height: `${o.h}px` }}
-                  onPointerEnter={(e) => (e as PointerEvent).pointerType !== "touch" && !dragRef.current && setFocus({ kind: "output", id: o.id })}
-                  onPointerLeave={() => !dragRef.current && setFocus(null)}
+                  onPointerEnter={(e) => hoverOn(e as PointerEvent, { kind: "output", id: o.id })}
+                  onPointerLeave={hoverOff}
                 >
                   <span class="jack jack-in" data-on={muted ? undefined : ""} aria-hidden="true" style={{ top: `${o.input.y - o.y}px` }} />
                   <span class="pnode-ch-head">
