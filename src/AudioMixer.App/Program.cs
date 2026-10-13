@@ -44,7 +44,8 @@ builder.Services.AddSingleton(sp =>
         new MmEndpointProvider(),
         new VacBackend(),
         new WasapiSessionProvider(),
-        new WindowsAudioPolicyConfig(),
+        // Simulated routing (--fake-routing, implied by --no-audio) never touches the real, persistent Windows per-app setting.
+        o.CreateRoutingStore(),
         logger,
         o.Audio ? null : (_, _) => new NullAudioEngine());
 });
@@ -68,7 +69,7 @@ if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>
     switch (await SingleInstance.CheckAsync(opts.Port))
     {
         case StartupCheck.AlreadyRunning:
-            Console.WriteLine($"audiomixer is already running at {existing}" + (opts.OpenBrowser ? " — opening it" : ""));
+            Console.WriteLine($"audiomixer is already running at {existing}" + (opts.OpenBrowser ? " ï¿½ opening it" : ""));
             if (opts.OpenBrowser)
             {
                 try { Process.Start(new ProcessStartInfo(existing) { UseShellExecute = true }); }
@@ -100,6 +101,9 @@ app.Lifetime.ApplicationStarted.Register(() =>
     var url = $"http://127.0.0.1:{o.Port}/";
     var token = app.Services.GetRequiredService<ApiToken>();
     app.Logger.LogInformation("UI at {Url}, API at {Url}api/v1{Mode}", url, url, o.Audio ? "" : " (no-audio mode: no streams are opened)");
+    if (app.Services.GetRequiredService<MixerService>().RoutingSimulated)
+        app.Logger.LogWarning("App routing is SIMULATED ({Why}): routes are kept in memory for this launch only; Windows per-app devices are never changed.",
+            o.FakeRouting ? "--fake-routing" : "implied by --no-audio");
     app.Logger.LogInformation("API token {Token} ({Source}). The UI gets it automatically; other clients need --token or AUDIOMIXER_TOKEN to know it.",
         token.Masked, token.IsOverride ? "from --token/AUDIOMIXER_TOKEN" : "random for this launch");
     if (o.OpenBrowser)

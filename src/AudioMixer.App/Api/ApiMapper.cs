@@ -147,7 +147,8 @@ public static class ApiMapper
     /// <param name="meterRateHz">Meter rate.</param>
     /// <param name="deviceRename">True when the rename helper answers (capabilities.deviceRename).</param>
     /// <param name="deviceRenameError">Why it does not (deviceRenameError), ignored when it does.</param>
-    public static VersionInfo Version(int meterRateHz, bool deviceRename = false, string? deviceRenameError = null) => new(
+    /// <param name="routingSimulated">True when app routing is simulated (routingSimulated).</param>
+    public static VersionInfo Version(int meterRateHz, bool deviceRename = false, string? deviceRenameError = null, bool routingSimulated = false) => new(
         ApiVersion,
         typeof(ApiMapper).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
         new Capabilities(Channels: true, ChannelRename: true, ChatMix: true, DeviceSelection: true, AppRouting: true, Meters: true,
@@ -158,7 +159,8 @@ public static class ApiMapper
             Enum.GetValues<MixId>(),
             EqMapper.Ranges(),
             MicProcessingMapper.Limits()),
-        deviceRename ? null : deviceRenameError ?? "The rename helper has not been checked yet.");
+        deviceRename ? null : deviceRenameError ?? "The rename helper has not been checked yet.",
+        routingSimulated);
 
     public static SettingsInfo Settings(string path, MixerSettings settings) =>
         new(path, System.Text.Json.JsonSerializer.SerializeToElement(settings, SettingsStore.JsonOptions));

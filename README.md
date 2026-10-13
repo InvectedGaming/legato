@@ -30,12 +30,13 @@ Options (command line, environment variable, or the `AudioMixer` section in `app
 | `--port N` | `AUDIOMIXER_PORT` | Port (default 47800). The server always listens on 127.0.0.1 only. |
 | `--settings path.json` | `AUDIOMIXER_SETTINGS` | Use another settings file. |
 | `--no-browser` | `AUDIOMIXER_NO_BROWSER=1` | Do not open the browser. |
-| `--no-audio` | `AUDIOMIXER_NO_AUDIO=1` | Open no audio streams. Devices and sessions are still read. Use this for UI work next to a running mixer. |
+| `--no-audio` | `AUDIOMIXER_NO_AUDIO=1` | Open no audio streams. Devices and sessions are still read. Use this for UI work next to a running mixer. Implies `--fake-routing`. |
+| `--fake-routing` | `AUDIOMIXER_FAKE_ROUTING=1` | Simulate app routing: routes are kept in memory for this launch and shown in sessions and the UI, but Windows per-app devices ("App volume and device preferences") are never read or changed, and routes are not saved. The log says so at startup and `GET /api/v1/version` reports `routingSimulated: true`. Always on with `--no-audio`, so a dev instance cannot move your real browser or game. |
 | `--token T` | `AUDIOMIXER_TOKEN` | Use `T` as the API token instead of a random one (16-200 characters from `A-Z a-z 0-9 - _`). For tools and dev. The log shows only its first 4 characters. |
 
 Settings are saved in `%APPDATA%\audiomixer\settings.json`, EQ presets in `presets.json` in the same folder.
 
-To run a second instance next to a running mixer, without touching its audio or settings:
+To run a second instance next to a running mixer, without touching its audio, its settings or any app's real routing (`--no-audio` simulates routing):
 
 ```
 dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser --settings $env:TEMP\audiomixer-dev.json
@@ -48,14 +49,14 @@ Run the tests with `dotnet test`. If the app is running, its DLLs in `bin` are l
 The page the app serves is built from `ui/` (Vite + TypeScript + Preact, typed by the generated client in `clients/ts`). The built files in `src/AudioMixer.App/wwwroot` are committed, so `dotnet run --project src/AudioMixer.App` needs no Node. After changing `ui/`, rebuild them (Node 20.19+):
 
 ```
-powershell -ExecutionPolicy Bypass -File scriptsuild-ui.ps1     # npm ci, typecheck, unit tests, build
+powershell -ExecutionPolicy Bypass -File scripts\build-ui.ps1    # npm ci, typecheck, unit tests, build
 dotnet build src/AudioMixer.App -p:BuildUi=true                    # or: rebuild the UI as part of a .NET build/publish
 ```
 
 For UI work, run a second mixer and the Vite dev server against it:
 
 ```
-dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser --settings $env:TEMPudiomixer-dev.json --token dev-token-0123456789
+dotnet run --project src/AudioMixer.App -- --port 47801 --no-audio --no-browser --settings $env:TEMP\audiomixer-dev.json --token dev-token-0123456789
 cd ui; $env:AUDIOMIXER_TOKEN='dev-token-0123456789'; npm run dev      # http://localhost:5173
 ```
 

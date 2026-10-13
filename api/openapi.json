@@ -5809,7 +5809,8 @@
           "app",
           "capabilities",
           "deviceRenameError",
-          "limits"
+          "limits",
+          "routingSimulated"
         ],
         "type": "object",
         "properties": {
@@ -5841,6 +5842,10 @@
             "type": "string",
             "description": "Why capabilities.deviceRename is false (helper not installed, not reachable, not trusted, or it\r\n            refused this account), from the last helper ping; null when it is true. Show it next to the disabled rename controls.\r\n            Same as deviceNames.helperError.",
             "nullable": true
+          },
+          "routingSimulated": {
+            "type": "boolean",
+            "description": "True when app routing is simulated (the app runs with --fake-routing, or --no-audio, which implies\r\n            it): routes are kept in memory for this launch and reported in sessions, but Windows per-app devices are never changed."
           }
         },
         "additionalProperties": false,

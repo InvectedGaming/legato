@@ -66,6 +66,7 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         _backend = backend;
         _sessions = sessions;
         _router = new AppRouter(policy);
+        RoutingSimulated = policy is SimulatedAudioPolicyConfig;
         _logger = logger;
         _settings = store.Load();
         _map = ChannelEndpointMap.Empty(backend.Name, "Not enumerated yet.");
@@ -75,6 +76,12 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         PushEq();
         PushMicProcessing();
     }
+
+    /// <summary>
+    /// True when per-app routing goes to an in-memory store (<see cref="SimulatedAudioPolicyConfig"/>, used by --fake-routing
+    /// and --no-audio): Windows per-app preferences are never read or written, and assignments are not saved to settings.
+    /// </summary>
+    public bool RoutingSimulated { get; }
 
     /// <summary>Hands the current mic processing settings and the mic EQ to the engine (if it can process the mic). Call under _lock or before sharing.</summary>
     private void PushMicProcessing()
@@ -419,24 +426,26 @@ public sealed partial class MixerService : IEngineTargetProvider, IDisposable
         if (channel is { } c)
         {
             _router.Assign(pid, c, map);
-            lock (_lock) _settings.AppAssignments[app.ProcessName] = c;
-            _logger.LogInformation("Routed {App} ({Pid}) to {Channel}", app.ProcessName, pid, c);
+            if (!RoutingSimulated) lock (_lock) _settings.AppAssignments[app.ProcessName] = c;
+            _logger.LogInformation("Routed {App} ({Pid}) to {Channel}{Mode}", app.ProcessName, pid, c, SimulatedSuffix);
         }
         else
         {
             _router.Reset(pid);
-            lock (_lock) _settings.AppAssignments.Remove(app.ProcessName);
-            _logger.LogInformation("Reset {App} ({Pid}) to the default device", app.ProcessName, pid);
+            if (!RoutingSimulated) lock (_lock) _settings.AppAssignments.Remove(app.ProcessName);
+            _logger.LogInformation("Reset {App} ({Pid}) to the default device{Mode}", app.ProcessName, pid, SimulatedSuffix);
         }
         AfterChange();
     }
+
+    private string SimulatedSuffix => RoutingSimulated ? " (simulated, Windows unchanged)" : "";
 
     /// <summary>Clears every per-app device preference in Windows.</summary>
     public void ResetAllApps()
     {
         _router.ResetAll();
-        lock (_lock) _settings.AppAssignments.Clear();
-        _logger.LogInformation("Cleared all per-app default endpoints");
+        if (!RoutingSimulated) lock (_lock) _settings.AppAssignments.Clear();
+        _logger.LogInformation("Cleared all per-app default endpoints{Mode}", SimulatedSuffix);
         AfterChange();
     }
 

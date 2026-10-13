@@ -2016,6 +2016,11 @@ export interface components {
              *                 Same as deviceNames.helperError.
              */
             deviceRenameError: string | null;
+            /**
+             * @description True when app routing is simulated (the app runs with --fake-routing, or --no-audio, which implies
+             *                 it): routes are kept in memory for this launch and reported in sessions, but Windows per-app devices are never changed.
+             */
+            routingSimulated: boolean;
         };
         /** @description The virtual cable (driver line) behind a channel or mix. */
         VirtualDevice: {

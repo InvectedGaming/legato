@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 
 namespace AudioMixer.App;
 
-/// <summary>Host options, section "AudioMixer". Sources: appsettings.json, AUDIOMIXER_PORT / AUDIOMIXER_SETTINGS / AUDIOMIXER_NO_BROWSER / AUDIOMIXER_NO_AUDIO, command line.</summary>
+/// <summary>Host options, section "AudioMixer". Sources: appsettings.json, AUDIOMIXER_PORT / AUDIOMIXER_SETTINGS / AUDIOMIXER_NO_BROWSER / AUDIOMIXER_NO_AUDIO / AUDIOMIXER_FAKE_ROUTING, command line.</summary>
 public sealed class MixerHostOptions
 {
     public const string Section = "AudioMixer";
@@ -14,6 +14,16 @@ public sealed class MixerHostOptions
     public bool OpenBrowser { get; set; } = true;
     /// <summary>When false, no audio streams are opened (devices and sessions are still read). For UI work next to a running mixer.</summary>
     public bool Audio { get; set; } = true;
+    /// <summary>When true, per-app routing is simulated in memory and Windows per-app device preferences are never changed
+    /// (--fake-routing / AUDIOMIXER_FAKE_ROUTING). --no-audio implies it: see <see cref="RoutingSimulated"/>.</summary>
+    public bool FakeRouting { get; set; }
+    /// <summary>Effective routing mode: simulated with --fake-routing, and always without audio, so a dev instance never moves real apps.</summary>
+    public bool RoutingSimulated => FakeRouting || !Audio;
+
+    /// <summary>The per-app routing store for this launch: in memory when <see cref="RoutingSimulated"/>, else the real Windows one.</summary>
+    public AudioMixer.Engine.Routing.IAudioPolicyConfig CreateRoutingStore() => RoutingSimulated
+        ? new AudioMixer.Engine.Routing.SimulatedAudioPolicyConfig()
+        : new AudioMixer.Engine.Routing.WindowsAudioPolicyConfig();
     /// <summary>Dev override for the per-launch API token (--token / AUDIOMIXER_TOKEN). Null = generate a random one. Never logged in full.</summary>
     public string? Token { get; set; }
     /// <summary>Interval of the app-session poll while a WebSocket client is connected (ms). Default 2000.</summary>
@@ -34,6 +44,7 @@ public sealed class MixerHostOptions
         {
             "--no-browser" => "--AudioMixer:OpenBrowser=false",
             "--no-audio" => "--AudioMixer:Audio=false",
+            "--fake-routing" => "--AudioMixer:FakeRouting=true",
             _ => a,
         }).ToArray();
 
@@ -45,6 +56,7 @@ public sealed class MixerHostOptions
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_TOKEN") is { Length: > 0 } tk) d["AudioMixer:Token"] = tk;
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_BROWSER") is { Length: > 0 } nb && nb != "0") d["AudioMixer:OpenBrowser"] = "false";
         if (Environment.GetEnvironmentVariable("AUDIOMIXER_NO_AUDIO") is { Length: > 0 } na && na != "0") d["AudioMixer:Audio"] = "false";
+        if (Environment.GetEnvironmentVariable("AUDIOMIXER_FAKE_ROUTING") is { Length: > 0 } fr && fr != "0") d["AudioMixer:FakeRouting"] = "true";
         return d;
     }
 }

@@ -90,7 +90,7 @@ Authorization: Bearer <token>
 
 | Method | Path | Body | Returns | Errors |
 |---|---|---|---|---|
-| GET | `/version` | | `VersionInfo`. No token needed. | |
+| GET | `/version` | | `VersionInfo` (`capabilities`, `limits`, `deviceRenameError`, `routingSimulated`). No token needed. | |
 | GET | `/health` | | `Health` (always 200, even when the engine is down; read `status`). No token needed. | |
 | GET | `/state` | | `State` (everything) | |
 | GET | `/engine` | | `EngineStatus` | |
@@ -517,6 +517,8 @@ await api.PATCH("/api/v1/channels/{channelId}", {
 Plain JavaScript works too. The app's own UI (`ui/`, see the README) is a complete example: `ui/src/lib/store.ts` keeps the state from the event stream, `ui/src/lib/sync.ts` applies the version rules, and `ui/src/lib/commands.ts` holds every command it sends.
 
 For UI development next to a running mixer, start a second instance with `--no-audio --port 47801 --settings <scratch.json>`. It reads the real devices and sessions but opens no audio streams. It also does not write to your real settings. Pass `--token <value>` to know its token.
+
+`--no-audio` implies `--fake-routing` (which can also be passed on its own): app routing is simulated. `PUT`/`DELETE /sessions/{pid}/route` and `POST /sessions/reset-routes` work and the sessions report the route (`route`, `channel`) as usual, but routes live in memory for that launch only. Windows per-app device preferences are never read or written, so every app starts unrouted and real apps keep playing where they were. `GET /version` returns `routingSimulated: true` in this mode (the app's UI shows a "Routing simulated" note); it is `false` when routes really change Windows.
 
 ## Extension points
 

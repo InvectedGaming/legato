@@ -38,6 +38,9 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
     public FakeEndpoints Endpoints { get; } = new();
     public FakeSessions Sessions { get; } = new();
     public FakePolicy Policy { get; } = new();
+    /// <summary>Use the app's in-memory SimulatedAudioPolicyConfig (as --fake-routing / --no-audio do) instead of <see cref="Policy"/>.</summary>
+    public bool SimulatedRouting { get; init; }
+    public SimulatedAudioPolicyConfig SimulatedPolicy { get; } = new();
     public FakeEngine Engine { get; } = new();
     public FixtureSonarSource Sonar { get; } = new();
     /// <summary>The device-rename helper; not installed unless a test sets Installed (or HelperInstalled).</summary>
@@ -67,7 +70,8 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
             s.RemoveAll<IRenameHelperClient>();
             s.AddSingleton<IRenameHelperClient>(RenameHelper);
             s.RemoveAll<MixerService>();
-            s.AddSingleton(sp => new MixerService(new SettingsStore(SettingsPath), Endpoints, new VacBackend(), Sessions, Policy,
+            s.AddSingleton(sp => new MixerService(new SettingsStore(SettingsPath), Endpoints, new VacBackend(), Sessions,
+                SimulatedRouting ? SimulatedPolicy : Policy,
                 sp.GetRequiredService<ILoggerFactory>().CreateLogger("test"), (_, _) => EngineDown ? new NullAudioEngine() : Engine)
             {
                 SonarSource = Sonar, // never the real Sonar database

@@ -24,8 +24,8 @@ public static class ApiEndpoints
         });
 
         // ---------- meta ----------
-        api.MapGet("/version", (AudioMixer.Engine.DeviceNames.DeviceRenameService rename) =>
-                TypedResults.Ok(ApiMapper.Version(MixerHost.MeterRateHz, rename.Status.Available, rename.Status.Error)))
+        api.MapGet("/version", (AudioMixer.Engine.DeviceNames.DeviceRenameService rename, MixerService mixer) =>
+                TypedResults.Ok(ApiMapper.Version(MixerHost.MeterRateHz, rename.Status.Available, rename.Status.Error, mixer.RoutingSimulated)))
             .WithName("getVersion").WithTags("Meta").WithSummary("API version, capabilities and limits");
         api.MapGet("/health", (StateTracker t) => TypedResults.Ok(t.Health()))
             .WithName("getHealth").WithTags("Meta").WithSummary("Health summary (always 200, no token needed; check status, which is down when the engine is down)");
