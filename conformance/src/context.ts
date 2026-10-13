@@ -74,3 +74,8 @@ export function expectValidation(r: { status: number; contentType?: string; json
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** capabilities.effectChains of the implementation (effect chains: a legacy EQ or mic processing change also emits chain.updated). */
+export async function hasChains(api: Api): Promise<boolean> {
+  return (await api.ok("GET", "/api/v1/version")).capabilities.effectChains === true;
+}

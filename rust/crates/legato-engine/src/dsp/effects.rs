@@ -307,7 +307,8 @@ pub const SATURATION_TONE_HZ: f32 = 3000.0;
 
 impl Default for Saturation {
     fn default() -> Self {
-        let mut s = Saturation { rate: 48000, a: 0.0, h: [0.0; 2], prev: [0.0; 2], cur: (1.0, 1.0, 1.0), drive_db: 6.0, tone_db: 0.0, mix: 100.0 };
+        let mut s =
+            Saturation { rate: 48000, a: 0.0, h: [0.0; 2], prev: [0.0; 2], cur: (1.0, 1.0, 1.0), drive_db: 6.0, tone_db: 0.0, mix: 100.0 };
         s.prepare(48000);
         s.reset();
         s

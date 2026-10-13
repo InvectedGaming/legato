@@ -56,6 +56,8 @@ interface Operation {
   operationId: string;
   responses: Obj;
   hasBody: boolean;
+  /** `x-capability`: the operation exists only when GET /version reports this capability (Rust-only parts, api/openapi.overlay.json). */
+  capability: string | null;
 }
 
 const operations: Operation[] = [];
@@ -65,7 +67,7 @@ for (const [template, item] of Object.entries(openapi.paths as Obj)) {
     const regex = new RegExp("^" + template.replace(/[.]/g, "\\.").replace(/\{[^}]+\}/g, "[^/]+") + "$");
     operations.push({
       method: method.toUpperCase(), template, regex, operationId: String(o.operationId), responses: o.responses as Obj,
-      hasBody: o.requestBody != null,
+      hasBody: o.requestBody != null, capability: typeof o["x-capability"] === "string" ? (o["x-capability"] as string) : null,
     });
   }
 }

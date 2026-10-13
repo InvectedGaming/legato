@@ -1,7 +1,7 @@
 // GET/PATCH /channels/mic/processing and POST .../reset (docs/API.md "Mic processing").
 
 import { describe, expect, test } from "vitest";
-import { expectProblem, expectValidation, useInstance } from "../src/context.js";
+import { expectProblem, expectValidation, useInstance, hasChains } from "../src/context.js";
 
 const ctx = useInstance();
 const URL_ = "/api/v1/channels/mic/processing";
@@ -48,7 +48,7 @@ describe("mic processing", () => {
       enabled: true, gate: { thresholdDb: -42, holdMs: 250 }, compressor: { mode: "manual", ratio: 6 }, noiseSuppression: { strength: 70 },
     });
     expect(r.status).toBe(200);
-    expect(r.stateVersion).toBe(v0 + 1);
+    expect(r.stateVersion).toBe(v0 + 1 + ((await hasChains(ctx.api)) ? 1 : 0)); // + chain.updated with effect chains
     const p = r.json;
     expect(p.enabled).toBe(true);
     expect(p.gate).toMatchObject({ thresholdDb: -42, holdMs: 250, hysteresisDb: 6 });

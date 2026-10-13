@@ -2,7 +2,7 @@
 // fixture database (docs/API.md "EQ", "Mic EQ", "Presets", "Sonar import").
 
 import { describe, expect, test } from "vitest";
-import { expectProblem, expectValidation, useInstance } from "../src/context.js";
+import { expectProblem, expectValidation, useInstance, hasChains } from "../src/context.js";
 import { BUILTIN_CHANNEL_PRESETS, BUILTIN_MIC_PRESETS } from "../src/fixture.js";
 
 const ctx = useInstance();
@@ -38,7 +38,7 @@ describe("EQ", () => {
       bassBoost: 4, bands: [{ index: 0, type: "highPass", frequency: 80, q: 0.7071 }, { index: 5, gain: -3.5 }],
     });
     expect(r.status).toBe(200);
-    expect(r.stateVersion).toBe(v0 + 1);
+    expect(r.stateVersion).toBe(v0 + 1 + ((await hasChains(ctx.api)) ? 1 : 0)); // + chain.updated with effect chains
     const e = r.json;
     expect(e.channel).toBe("game");
     expect(e.eq.bassBoost).toBe(4);
@@ -179,7 +179,7 @@ describe("mic EQ", () => {
     const v0 = (await ctx.api.get("/api/v1/state")).json.version;
     const r = await ctx.api.patch("/api/v1/channels/mic/eq", { voiceClarity: 4, bands: [{ index: 0, type: "highPass", frequency: 100, q: 0.7071 }], limiter: false });
     expect(r.status).toBe(200);
-    expect(r.stateVersion).toBe(v0 + 1);
+    expect(r.stateVersion).toBe(v0 + 1 + ((await hasChains(ctx.api)) ? 1 : 0)); // + chain.updated with effect chains
     expect(r.json).toMatchObject({ channel: "mic", presetId: "mic-flat", modified: true });
     expect(r.json.eq.voiceClarity).toBe(4);
     expect((await ctx.api.patch("/api/v1/channels/mic/eq", { enabled: false })).json.eq.enabled).toBe(false);

@@ -208,7 +208,8 @@ fn parse_catalog(text: &str) -> Result<Catalog, String> {
                 Some("preset") => ParamType::Preset,
                 other => return Err(format!("{tys}.{key}: param type {other:?}")),
             };
-            let options: Vec<String> = p["options"].as_array().map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            let options: Vec<String> =
+                p["options"].as_array().map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect()).unwrap_or_default();
             let (min, max, default) = match pty {
                 ParamType::Number => {
                     let min = p["min"].as_f64().ok_or("min")?;
@@ -296,13 +297,7 @@ pub struct Stage {
 impl Stage {
     /// A stage with the catalog defaults, switched on.
     pub fn new(id: impl Into<String>, ty: EffectType) -> Stage {
-        Stage {
-            id: id.into(),
-            ty,
-            enabled: true,
-            nums: ty.def().default_nums(),
-            eq: (ty == EffectType::Eq).then(EqStage::flat),
-        }
+        Stage { id: id.into(), ty, enabled: true, nums: ty.def().default_nums(), eq: (ty == EffectType::Eq).then(EqStage::flat) }
     }
 
     pub fn def(&self) -> &'static EffectDef {
@@ -810,6 +805,75 @@ impl Chain {
             None => p.limiter.enabled = false,
         }
         p
+    }
+
+    /// Writes a legacy mic processing view back: the chain switch and the first stage of each legacy type that exists (the
+    /// caller has checked that every stage it changes exists).
+    pub fn set_legacy_mic(&mut self, p: &MicProcessing) {
+        self.enabled = p.enabled;
+        if let Some(s) = self.first_mut(EffectType::Gain) {
+            s.enabled = p.input_gain.enabled;
+            s.set_num("gainDb", p.input_gain.gain_db);
+        }
+        if let Some(s) = self.first_mut(EffectType::HighPass) {
+            s.enabled = p.high_pass.enabled;
+            s.set_num("frequencyHz", p.high_pass.frequency_hz);
+        }
+        if let Some(s) = self.first_mut(EffectType::Denoiser) {
+            s.enabled = p.noise_suppression.enabled;
+            s.set_num("strength", p.noise_suppression.strength);
+        }
+        if let Some(s) = self.first_mut(EffectType::Gate) {
+            let g = &p.gate;
+            s.enabled = g.enabled;
+            for (k, v) in [
+                ("thresholdDb", g.threshold_db),
+                ("hysteresisDb", g.hysteresis_db),
+                ("attackMs", g.attack_ms),
+                ("holdMs", g.hold_ms),
+                ("releaseMs", g.release_ms),
+                ("rangeDb", g.range_db),
+            ] {
+                s.set_num(k, v);
+            }
+        }
+        if let Some(s) = self.first_mut(EffectType::Compressor) {
+            let c = &p.compressor;
+            s.enabled = c.enabled;
+            s.set_num("mode", if c.mode == CompressorMode::Manual { 1.0 } else { 0.0 });
+            for (k, v) in [
+                ("amount", c.amount),
+                ("thresholdDb", c.threshold_db),
+                ("ratio", c.ratio),
+                ("attackMs", c.attack_ms),
+                ("releaseMs", c.release_ms),
+                ("kneeDb", c.knee_db),
+                ("makeupDb", c.makeup_db),
+            ] {
+                s.set_num(k, v);
+            }
+        }
+        if let Some(s) = self.first_mut(EffectType::Limiter) {
+            s.enabled = p.limiter.enabled;
+            s.set_num("ceilingDb", p.limiter.ceiling_db);
+            s.set_num("releaseMs", p.limiter.release_ms);
+        }
+    }
+
+    /// Writes a legacy EQ view back into the first eq stage (values, switch, preset link) and, for an app channel, the
+    /// first limiter stage's switch. Returns false (and changes nothing) without an eq stage.
+    pub fn set_legacy_eq(&mut self, c: ChannelId, e: &ChannelEq) -> bool {
+        let Some(s) = self.first_mut(EffectType::Eq) else { return false };
+        s.enabled = e.values.enabled;
+        let st = s.eq.as_mut().expect("eq");
+        st.preset_id = e.preset_id.clone();
+        st.set_values(&e.values);
+        if c != ChannelId::Mic {
+            if let Some(l) = self.first_mut(EffectType::Limiter) {
+                l.enabled = e.values.limiter;
+            }
+        }
+        true
     }
 
     /// The legacy stage ids (`micProcessing.order`) in the order their first stages appear, then the missing ones.

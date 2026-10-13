@@ -10,9 +10,10 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, Method};
 use axum::response::Response;
+use legato_core::chain::{self as cchain, Chain, EffectType, Stage};
 use legato_core::eq::{self, EqValues, FilterType};
 use legato_core::json::tidy_numbers;
-use legato_core::mic::{self, CompressorMode, MicProcessing};
+use legato_core::mic::{self, CompressorMode};
 use legato_core::model::{Category, ChannelId};
 use legato_core::names;
 use legato_core::presets;
@@ -67,6 +68,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "device-names"),
     ("POST", "channels/{c}/rename-device"),
     ("POST", "master/streaming/rename-device"),
+    ("GET", "effects"),
+    ("GET", "channels/{c}/chain"),
+    ("PUT", "channels/{c}/chain"),
+    ("PATCH", "channels/{c}/chain/stages/{s}"),
     ("GET", "openapi.json"),
     ("GET", "events.schema.json"),
     ("*", "events"),
@@ -270,14 +275,19 @@ fn handle(app: &App, m: &mut Mixer, method: &str, pattern: &str, p: &[String], p
         ("GET", "channels/mic/processing") => Ok(m.current().mic_processing.clone()),
         ("PATCH", "channels/mic/processing") => patch_mic_processing(m, body),
         ("POST", "channels/mic/processing/reset") => {
-            m.apply_preset(ChannelId::Mic, presets::MIC_FLAT_ID)?;
-            m.update_mic_processing(|p| {
-                let enabled = p.enabled;
-                *p = MicProcessing::default();
-                p.enabled = enabled;
-            });
+            // The whole mic chain back to the default stages and values; the chain switch is kept.
+            let mut chain = Chain::default_for(ChannelId::Mic);
+            chain.enabled = m.settings.chain(ChannelId::Mic).enabled;
+            m.set_chain(ChannelId::Mic, chain);
             Ok(m.publish().mic_processing.clone())
         }
+        ("GET", "effects") => Ok(legato_core::chain::catalog().effects_json.clone()),
+        ("GET", "channels/{c}/chain") => {
+            let c = channel_param(&p[0])?;
+            Ok(m.current().chains[c.index()].clone())
+        }
+        ("PUT", "channels/{c}/chain") => put_chain(m, &p[0], body),
+        ("PATCH", "channels/{c}/chain/stages/{s}") => patch_stage(m, &p[0], &p[1], body),
         ("GET", "master") => Ok(m.current().master.clone()),
         ("PATCH", "master") => patch_master(m, body),
         ("GET", "chatmix") => Ok(m.current().chat_mix.clone()),
@@ -360,7 +370,7 @@ fn handle(app: &App, m: &mut Mixer, method: &str, pattern: &str, p: &[String], p
             let mut val = Validator::default();
             upd.validate(&mut val, "", c.category());
             val.check()?;
-            m.update_eq(c, |values| upd.apply(values));
+            m.update_eq(c, |values| upd.apply(values))?;
             Ok(m.publish().eq[c.index()].clone())
         }
         ("PUT", "channels/{c}/eq/preset") => {
@@ -461,7 +471,7 @@ fn version_json(app: &App, m: &Mixer) -> Value {
         "capabilities": {
             "channels": true, "channelRename": true, "chatMix": true, "deviceSelection": true, "appRouting": true, "meters": true,
             "settingsBackup": true, "eq": true, "presets": true, "micProcessing": true, "deviceRename": h.available, "appIcons": false,
-            "micEq": true,
+            "micEq": true, "effectChains": true,
         },
         "limits": {
             "volumeMin": 0, "volumeMax": 100, "nameMaxLength": names::NAME_MAX, "chatMixMin": -1, "chatMixMax": 1,
@@ -643,6 +653,20 @@ fn patch_mic_processing(m: &mut Mixer, body: &Body_) -> ApiResult<Value> {
         val.add("enabled", "Send enabled or at least one stage.");
     }
     val.check()?;
+    // Effect chains: every stage the request changes must exist in the mic chain (API.md "Legacy endpoints on chains").
+    let chain = m.settings.chain(ChannelId::Mic);
+    for (obj, ty, name) in [
+        (&ig, EffectType::Gain, "gain"),
+        (&hp, EffectType::HighPass, "highPass"),
+        (&ns, EffectType::Denoiser, "denoiser"),
+        (&gate, EffectType::Gate, "gate"),
+        (&comp, EffectType::Compressor, "compressor"),
+        (&lim, EffectType::Limiter, "limiter"),
+    ] {
+        if obj.is_some() && chain.first(ty).is_none() {
+            return Err(ApiError::new(409, "stage_missing", format!("The mic chain has no {name} stage; add one or use the chain API.")));
+        }
+    }
     let get = |name: &str| vals.iter().find(|(f, _, _)| *f == name).and_then(|(_, x, _)| *x);
     m.update_mic_processing(|p| {
         if let Some(e) = enabled {
@@ -687,6 +711,161 @@ fn patch_mic_processing(m: &mut Mixer, body: &Body_) -> ApiResult<Value> {
         set(&mut p.limiter.release_ms, "limiter.releaseMs");
     });
     Ok(m.publish().mic_processing.clone())
+}
+
+// ---------- effect chains ----------
+
+/// One stage of a PUT body, read and validated.
+struct StageIn {
+    id: Option<String>,
+    ty: Option<EffectType>,
+    enabled: Option<bool>,
+    edit: cchain::StageEdit,
+}
+
+fn add_errors(val: &mut Validator, errs: cchain::Errors) {
+    for (f, msg) in errs {
+        val.add(&f, msg);
+    }
+}
+
+/// Applies a stage edit: the preset first (values and link), then the other params on top.
+fn apply_stage_edit(m: &Mixer, c: ChannelId, s: &mut Stage, edit: &cchain::StageEdit) -> ApiResult<()> {
+    if let (Some(link), Some(e)) = (&edit.preset, s.eq.as_mut()) {
+        match link {
+            Some(id) => {
+                let values = m.preset_for_stage(c, id)?;
+                e.set_values(&values);
+                e.preset_id = Some(id.clone());
+            }
+            None => e.preset_id = None,
+        }
+    }
+    s.apply_edit(edit);
+    Ok(())
+}
+
+/// PUT /channels/{c}/chain: the whole stage list, atomically (API.md "Changing the structure: PUT").
+fn put_chain(m: &mut Mixer, cid: &str, body: &Body_) -> ApiResult<Value> {
+    let v = body.required()?;
+    let o = Obj::new(&v, "", &["enabled", "stages"])?;
+    let enabled = o.bool("enabled")?;
+    let list = o.array("stages")?;
+    // Shape first (bad_request): every stage an object with known properties of the right JSON types.
+    let mut raw = Vec::new();
+    for (i, s) in list.into_iter().flatten().enumerate() {
+        let so = Obj::new(s, &format!("stages[{i}]"), &["id", "type", "enabled", "params"])?;
+        raw.push((so.str("id")?.map(str::to_string), so.str("type")?.map(str::to_string), so.bool("enabled")?, so.raw("params").cloned()));
+    }
+    let c = channel_param(cid)?;
+    let current = m.settings.chain(c).clone();
+    let mut val = Validator::default();
+    let Some(_) = list else {
+        val.add("stages", "Required.");
+        return Err(val.into_error());
+    };
+    if raw.len() > cchain::max_stages() {
+        val.add("stages", format!("At most {} stages.", cchain::max_stages()));
+    }
+    let mut stages: Vec<StageIn> = Vec::new();
+    for (i, (id, ty, en, params)) in raw.into_iter().enumerate() {
+        let p = format!("stages[{i}]");
+        let ty = match ty.as_deref() {
+            None => {
+                val.add(&format!("{p}.type"), "Required.");
+                None
+            }
+            Some(t) => match EffectType::parse_api(t) {
+                Some(t) => Some(t),
+                None => {
+                    val.add(&format!("{p}.type"), format!("Unknown effect type '{t}' (see GET /api/v1/effects)."));
+                    None
+                }
+            },
+        };
+        if en.is_none() {
+            val.add(&format!("{p}.enabled"), "Required.");
+        }
+        if let Some(id) = &id {
+            match current.stage(id) {
+                None => val.add(&format!("{p}.id"), "No stage with this id in the chain; leave id out for a new stage."),
+                Some(old) if ty.is_some_and(|t| t != old.ty) => {
+                    val.add(&format!("{p}.type"), format!("Stage '{id}' is a {}; a stage's type cannot change.", old.ty.wire()))
+                }
+                Some(_) => {}
+            }
+            if stages.iter().any(|s| s.id.as_deref() == Some(id.as_str())) {
+                val.add(&format!("{p}.id"), "Each stage id may appear only once.");
+            }
+        }
+        let mut errs = cchain::Errors::new();
+        let edit = match (ty, params.filter(|x| !x.is_null())) {
+            (Some(t), Some(pv)) => cchain::parse_edit(t, &pv, &format!("{p}.params"), &mut errs),
+            _ => cchain::StageEdit::default(),
+        };
+        add_errors(&mut val, errs);
+        stages.push(StageIn { id, ty, enabled: en, edit });
+    }
+    val.check()?;
+    for (i, s) in stages.iter().enumerate() {
+        let ty = s.ty.expect("validated");
+        let def = ty.def();
+        if !def.allowed_on(c) {
+            return Err(ApiError::new(409, "stage_not_allowed", format!("stages[{i}]: {} is not allowed on {}.", ty.wire(), c.wire())));
+        }
+        if def.singleton && stages[..i].iter().any(|o| o.ty == Some(ty)) {
+            return Err(ApiError::new(409, "stage_not_allowed", format!("stages[{i}]: a chain holds at most one {}.", ty.wire())));
+        }
+    }
+    let mut next = Chain { enabled: enabled.unwrap_or(current.enabled), stages: Vec::new() };
+    for s in &stages {
+        let ty = s.ty.expect("validated");
+        let mut st = match &s.id {
+            Some(id) => current.stage(id).cloned().expect("validated"),
+            None => {
+                // A new id, unique among the old and the new stages.
+                let mut probe = current.clone();
+                probe.stages.extend(next.stages.iter().cloned());
+                Stage::new(probe.new_id(c, ty), ty)
+            }
+        };
+        st.enabled = s.enabled.expect("validated");
+        apply_stage_edit(m, c, &mut st, &s.edit)?;
+        next.stages.push(st);
+    }
+    m.set_chain(c, next);
+    Ok(m.publish().chains[c.index()].clone())
+}
+
+/// PATCH /channels/{c}/chain/stages/{s}: one stage's switch and/or some params.
+fn patch_stage(m: &mut Mixer, cid: &str, sid: &str, body: &Body_) -> ApiResult<Value> {
+    let v = body.required()?;
+    let o = Obj::new(&v, "", &["enabled", "params"])?;
+    let enabled = o.bool("enabled")?;
+    let params = o.raw("params").filter(|x| !x.is_null()).cloned();
+    let c = channel_param(cid)?;
+    let Some(stage) = m.settings.chain(c).stage(sid).cloned() else {
+        return Err(ApiError::not_found(format!("No stage '{sid}' in the {} chain.", c.wire())));
+    };
+    let mut val = Validator::default();
+    if enabled.is_none() && params.is_none() {
+        val.add("enabled", "Send enabled, params or both.");
+    }
+    let mut errs = cchain::Errors::new();
+    let edit = params.map(|p| cchain::parse_edit(stage.ty, &p, "params", &mut errs)).unwrap_or_default();
+    add_errors(&mut val, errs);
+    val.check()?;
+    let mut st = stage;
+    if let Some(e) = enabled {
+        st.enabled = e;
+    }
+    apply_stage_edit(m, c, &mut st, &edit)?;
+    let mut next = m.settings.chain(c).clone();
+    if let Some(slot) = next.stage_mut(sid) {
+        *slot = st;
+    }
+    m.set_chain(c, next);
+    Ok(m.publish().chains[c.index()].clone())
 }
 
 // ---------- EQ ----------

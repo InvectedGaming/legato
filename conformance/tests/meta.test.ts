@@ -75,17 +75,43 @@ describe("health and engine", () => {
   });
 });
 
+/**
+ * The committed documents are the .NET-generated contract merged with api/openapi.overlay.json (the Rust-only effect chains).
+ * An implementation with capabilities.effectChains serves them exactly; one without serves the part it implements: every
+ * value of its document is in the committed one (objects by key, arrays by item).
+ */
+function containedIn(a: unknown, b: unknown, path = "$"): string | null {
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b)) return `${path}: not an array`;
+    for (const [i, x] of a.entries()) if (!b.some((y) => containedIn(x, y) === null)) return `${path}[${i}] missing`;
+    return null;
+  }
+  if (a && typeof a === "object") {
+    if (!b || typeof b !== "object" || Array.isArray(b)) return `${path}: not an object`;
+    for (const [k, v] of Object.entries(a)) {
+      const e = containedIn(v, (b as Record<string, unknown>)[k], `${path}.${k}`);
+      if (e) return e;
+    }
+    return null;
+  }
+  return a === b ? null : `${path}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`;
+}
+
+async function checkServed(url: string, file: string) {
+  const r = await ctx.api.get(url);
+  expect(r.status).toBe(200);
+  const committed = JSON.parse(readFileSync(file, "utf8"));
+  if ((await ctx.api.ok("GET", "/api/v1/version")).capabilities.effectChains === true) expect(r.json).toEqual(committed);
+  else expect(containedIn(r.json, committed)).toBeNull();
+}
+
 describe("spec files", () => {
-  test("GET /openapi.json serves the committed api/openapi.json", async () => {
-    const r = await ctx.api.get("/api/v1/openapi.json");
-    expect(r.status).toBe(200);
-    expect(r.json).toEqual(JSON.parse(readFileSync(openapiPath, "utf8")));
+  test("GET /openapi.json serves the committed api/openapi.json (or its non-chain part without effectChains)", async () => {
+    await checkServed("/api/v1/openapi.json", openapiPath);
   });
 
-  test("GET /events.schema.json serves the committed api/events.schema.json", async () => {
-    const r = await ctx.api.get("/api/v1/events.schema.json");
-    expect(r.status).toBe(200);
-    expect(r.json).toEqual(JSON.parse(readFileSync(eventsSchemaPath, "utf8")));
+  test("GET /events.schema.json serves the committed api/events.schema.json (or its non-chain part without effectChains)", async () => {
+    await checkServed("/api/v1/events.schema.json", eventsSchemaPath);
   });
 });
 

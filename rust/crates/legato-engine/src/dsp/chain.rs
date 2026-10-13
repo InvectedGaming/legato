@@ -8,11 +8,11 @@
 //! chain goes back through the slot to be freed on the control thread. Nothing on the audio path allocates, locks or frees.
 
 use super::cells::PeakCell;
-use super::mic::{Compressor, CompressorParams, InputGain, Limiter, NoiseGate};
 use super::denoise::{self, NoiseSuppressor};
 use super::effects::{DeEsser, Expander, PassFilter, Saturation};
 use super::eq::{EqParams, EqProcessor};
 use super::mailbox::{mailbox, Reader, Writer};
+use super::mic::{Compressor, CompressorParams, InputGain, Limiter, NoiseGate};
 use super::{lin_to_db, CHANNELS, MAX_BLOCK};
 use legato_core::chain::{self as cchain, EffectType};
 use legato_core::eq::FilterType;
@@ -30,6 +30,8 @@ pub const SWAP_FADE_MS: f32 = 15.0;
 pub const SWAP_WARMUP_MS: f32 = 5.0;
 
 /// One stage's parameters as a `Copy` value (the audio thread receives it without allocating).
+// The EQ variant is large on purpose: boxing it would allocate on every parameter change.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StageParams {
     Gain { gain_db: f32 },
@@ -257,7 +259,7 @@ impl StageDsp {
             StageParams::Denoiser { .. } => StageDsp::Denoiser(Box::new(Denoise::new(stereo))),
             StageParams::Gate { .. } => StageDsp::Gate(NoiseGate::default()),
             StageParams::Expander { .. } => StageDsp::Expander(Expander::default()),
-            StageParams::Eq(_) => StageDsp::Eq(Box::new(EqProcessor::new()), None),
+            StageParams::Eq(_) => StageDsp::Eq(Box::default(), None),
             StageParams::Compressor(_) => StageDsp::Compressor(Compressor::default()),
             StageParams::Limiter { .. } => StageDsp::Limiter(Limiter::default()),
             StageParams::DeEsser { .. } => StageDsp::DeEsser(DeEsser::default()),
@@ -291,12 +293,10 @@ impl StageDsp {
                 e.release_ms = *release_ms;
                 e.range_db = *range_db;
             }
-            (StageDsp::Eq(e, last), StageParams::Eq(v)) => {
-                // Same values: no needless crossfade; new values crossfade across one buffer.
-                if *last != Some(*v) {
-                    e.set(Some(*v));
-                    *last = Some(*v);
-                }
+            // Same values: no needless crossfade; new values crossfade across one buffer.
+            (StageDsp::Eq(e, last), StageParams::Eq(v)) if *last != Some(*v) => {
+                e.set(Some(*v));
+                *last = Some(*v);
             }
             (StageDsp::Compressor(c), StageParams::Compressor(v)) => c.params = *v,
             (StageDsp::Limiter(l), StageParams::Limiter { ceiling_db, release_ms }) => {
@@ -365,7 +365,9 @@ impl StageDsp {
     /// Delay in frames at `rate` (only the denoiser has any).
     fn latency_frames(&self, rate: u32) -> usize {
         match self {
-            StageDsp::Denoiser(_) if denoise::supports_rate(rate) => (denoise::latency_ms_at(rate) * f64::from(rate) / 1000.0).ceil() as usize,
+            StageDsp::Denoiser(_) if denoise::supports_rate(rate) => {
+                (denoise::latency_ms_at(rate) * f64::from(rate) / 1000.0).ceil() as usize
+            }
             _ => 0,
         }
     }
