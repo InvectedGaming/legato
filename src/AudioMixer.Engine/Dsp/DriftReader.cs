@@ -46,6 +46,9 @@ public sealed class DriftReader
 
     public bool IsStarved => _starved;
 
+    /// <summary>Smoothed ring fill (ms of source audio) the controller works on; null before the first measurement.</summary>
+    public double? FillMs { get; private set; }
+
     public void Reset()
     {
         _workFrames = 0;
@@ -53,6 +56,7 @@ public sealed class DriftReader
         _integral = 0;
         _smoothedFill = -1;
         Correction = 1.0;
+        FillMs = null;
         _starved = true;
     }
 
@@ -95,6 +99,7 @@ public sealed class DriftReader
         // PI controller on the smoothed fill left *after* this read. Above target => read slightly faster.
         var after = available - readFrames;
         _smoothedFill = _smoothedFill < 0 ? after : _smoothedFill * 0.98 + after * 0.02;
+        FillMs = _smoothedFill * 1000.0 / inRate;
         var err = (_smoothedFill - targetFrames) / targetFrames;
         _integral = Math.Clamp(_integral + err, -IntegralLimit, IntegralLimit);
         Correction = 1 + Math.Clamp(Kp * err + Ki * _integral, -MaxCorrection, MaxCorrection);

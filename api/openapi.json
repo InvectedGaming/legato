@@ -3218,8 +3218,10 @@
           "deviceName",
           "direction",
           "driftPpm",
+          "driftSettled",
           "droppedFrames",
           "error",
+          "fillMs",
           "id",
           "sampleRate",
           "state",
@@ -3287,6 +3289,17 @@
             "type": "integer",
             "description": "Largest clock-drift correction in parts per million (render streams), else null.",
             "format": "int32",
+            "nullable": true
+          },
+          "fillMs": {
+            "type": "number",
+            "description": "Lowest smoothed buffer fill in ms among the sources a render stream plays (target 20), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.",
+            "format": "double",
+            "nullable": true
+          },
+          "driftSettled": {
+            "type": "boolean",
+            "description": "Whether the drift controllers of every source a render stream plays have locked; null for capture streams, when nothing plays, or when the engine does not track it.",
             "nullable": true
           }
         },

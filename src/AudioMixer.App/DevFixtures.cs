@@ -67,9 +67,9 @@ public sealed class FixtureSessions : Engine.Routing.ISessionProvider
 /// <summary>
 /// An engine that opens nothing but reports every stream running at 48 kHz and a steady signal on Game (pre-fader peak 0.5,
 /// about -6 dBFS) and on the monitoring output, so meter frames flow at the meter rate. Mic processing settings are accepted;
-/// its meters stay idle.
+/// its meters stay idle. With <paramref name="silent"/> (--fixture-silent) every level is 0.
 /// </summary>
-public sealed class FixtureEngine : NullAudioEngine, IMicProcessingEngine
+public sealed class FixtureEngine(bool silent = false) : NullAudioEngine, IMicProcessingEngine
 {
     public void SetMicProcessing(MicChainConfig config) { }
 
@@ -79,14 +79,16 @@ public sealed class FixtureEngine : NullAudioEngine, IMicProcessingEngine
 
     public override (float[] sources, float monitor, float stream, float micOut) TakeMeters()
     {
+        var level = silent ? 0f : 0.5f;
         var sources = new float[5];
-        sources[0] = 0.5f;
-        return (sources, 0.5f, 0, 0);
+        sources[0] = level;
+        return (sources, level, 0, 0);
     }
 
     public override IReadOnlyList<SlotStatus> GetStatus() =>
         Enum.GetValues<EngineSlot>().Select(s => new SlotStatus(s, "{fixture-" + s + "}", "Fixture " + s, "Running", null, 48000, 0, 0,
-            s >= EngineSlot.OutputMonitor ? 1.00002 : 1)).ToList();
+            s >= EngineSlot.OutputMonitor ? 1.00002 : 1, s >= EngineSlot.OutputMonitor ? 20.0 : null,
+            s >= EngineSlot.OutputMonitor ? true : null)).ToList();
 }
 
 /// <summary>The rename helper is never contacted for a dev/test instance (--no-rename-helper, --fixture-devices, --no-audio, --fake-routing), so no Windows endpoint can be renamed.</summary>

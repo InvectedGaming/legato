@@ -687,6 +687,8 @@ impl Mixer {
             "sampleRate": if st.sample_rate > 0 { Some(st.sample_rate) } else { None },
             "underruns": st.underruns, "droppedFrames": st.dropped_frames,
             "driftPpm": if render && st.sample_rate > 0 { Some(n::correction_to_ppm(st.correction)) } else { None },
+            "fillMs": if render && st.sample_rate > 0 { st.fill_ms.map(|f| n::round(f, 1)) } else { None },
+            "driftSettled": if render && st.sample_rate > 0 { st.drift_settled } else { None },
         })
     }
 
@@ -931,6 +933,17 @@ impl Mixer {
         });
     }
 
+    /// One meter tick (BEHAVIOUR.md 3): while any client wants meters, takes the levels and sends a frame, silence
+    /// included (the UI decays its bars and checks liveness on it). Returns whether a frame went out.
+    pub fn pump_meters(&mut self) -> bool {
+        if !self.has_meter_subscribers() {
+            return false;
+        }
+        let meters = self.take_meters();
+        self.broadcast_meters(&meters);
+        true
+    }
+
     /// Sends one meter frame (version = the current state version) to clients that want meters and keep up.
     pub fn broadcast_meters(&mut self, meters: &Value) {
         if self.subscribers.is_empty() {
@@ -1040,7 +1053,7 @@ mod platform_change_tests {
         let platform = Platform {
             endpoints: Box::new(Endpoints(c.clone())),
             sessions: Box::new(Sessions(c.clone())),
-            engine: Box::new(FixtureEngine),
+            engine: Box::new(FixtureEngine::default()),
             routing: Box::new(SimulatedRouting::default()),
             helper: Box::new(DisabledHelper::new("--no-rename-helper")),
         };
@@ -1057,5 +1070,37 @@ mod platform_change_tests {
         assert_eq!(reads(&c), (base.0 + 1, base.1), "endpoints re-read; sessions not without a subscriber");
         m.apply_platform_changes();
         assert_eq!(reads(&c), (base.0 + 1, base.1), "a change is acted on once");
+    }
+
+    #[test]
+    fn meter_frames_go_out_every_tick_in_silence_and_stop_without_subscribers() {
+        let dir = std::env::temp_dir().join(format!("legato-meter-pump-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let platform = Platform {
+            endpoints: Box::new(FixtureEndpoints),
+            sessions: Box::new(FixtureSessions),
+            engine: Box::new(FixtureEngine { silent: true }),
+            routing: Box::new(SimulatedRouting::default()),
+            helper: Box::new(DisabledHelper::new("--no-rename-helper")),
+        };
+        let presets = legato_core::presets::PresetStore::load(legato_core::presets::path_for(&path));
+        let mut m = Mixer::new(Settings::default(), path, presets, platform, dir.join("none.db"));
+        assert!(!m.pump_meters(), "no subscriber, no frame");
+        let (_, mut events_only, _) = m.subscribe(false);
+        assert!(!m.pump_meters(), "a client without meters does not count");
+        let (id, mut rx, _) = m.subscribe(true);
+        let _ = rx.try_recv(); // the snapshot
+        let _ = events_only.try_recv();
+        for _ in 0..3 {
+            assert!(m.pump_meters());
+            let frame: Value = serde_json::from_str(&rx.try_recv().expect("a meter frame per tick")).unwrap();
+            assert_eq!(frame["type"], "meters");
+            for k in ["game", "chat", "media", "aux", "mic", "micOut", "monitoring", "streaming"] {
+                assert_eq!(frame["data"][k], 0, "{k}");
+            }
+        }
+        assert!(events_only.try_recv().is_err(), "?meters=false gets none");
+        m.unsubscribe(id);
+        assert!(!m.pump_meters(), "stops once the last meter subscriber leaves");
     }
 }

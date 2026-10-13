@@ -3,7 +3,9 @@
 // against api/events.schema.json by src/ws.ts.
 
 import { describe, expect, test } from "vitest";
-import { useInstance } from "../src/context.js";
+import { describeLaunch, useInstance } from "../src/context.js";
+import { Api } from "../src/http.js";
+import { launch } from "../src/launch.js";
 import { connect, subscribe, type EventStream, type Frame } from "../src/ws.js";
 import { FIXTURE } from "../src/fixture.js";
 
@@ -243,4 +245,37 @@ describe("meters", () => {
       await stream.close();
     }
   });
+});
+
+describeLaunch("meters in silence", () => {
+  test("[fixture] --fixture-silent: all-zero meter frames keep coming at the meter rate while subscribed", async () => {
+    // The UI decays its bars and checks liveness on meter frames, so silence is not a reason to stop sending them.
+    const inst = await launch({ extraArgs: ["--fixture-silent"] });
+    try {
+      const limits = (await new Api(inst).ok("GET", "/api/v1/version")).limits;
+      const s = await connect(inst);
+      try {
+        expect((await s.next()).type).toBe("snapshot");
+        await s.collect(300); // settle past connection setup
+        const frames = (await s.collect(1000)).filter((f) => f.type === "meters");
+        // 25 Hz nominal: at least 60 % of it in one second, whatever the timer jitter.
+        expect(frames.length).toBeGreaterThanOrEqual(Math.floor(limits.meterRateHz * 0.6));
+        expect(frames.length).toBeLessThanOrEqual(limits.meterRateHz + 1);
+        for (const f of frames) {
+          for (const k of ["game", "chat", "media", "aux", "mic", "micOut", "monitoring", "streaming"]) expect(f.data[k], k).toBe(0);
+        }
+      } finally {
+        await s.close();
+      }
+      // A client without meters gets none, silence or not.
+      const { stream } = await subscribe(inst, { query: "?meters=false" });
+      try {
+        expect((await stream.collect(400)).filter((f) => f.type === "meters")).toEqual([]);
+      } finally {
+        await stream.close();
+      }
+    } finally {
+      await inst.stop();
+    }
+  }, 60000);
 });

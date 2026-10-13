@@ -8,7 +8,15 @@
 
 use super::CHANNELS;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
+
+/// Microseconds on the engine's monotonic clock (QPC-based `Instant` since the first call). Producers stamp their writes
+/// with it and the drift reader compares those stamps with its own wake-up time.
+pub fn clock_us() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
 
 struct Shared {
     buf: Box<[AtomicU32]>,
@@ -18,6 +26,8 @@ struct Shared {
     read: AtomicUsize,
     rate: AtomicU32,
     overflow: AtomicU64,
+    /// Last write: high 32 bits the write counter after it (wrapping), low 32 bits its [`clock_us`] time (wrapping).
+    stamp: AtomicU64,
 }
 
 /// Write side (one capture thread at a time).
@@ -42,6 +52,7 @@ pub fn ring(capacity_frames: usize) -> (Producer, Consumer) {
         read: AtomicUsize::new(0),
         rate: AtomicU32::new(48000),
         overflow: AtomicU64::new(0),
+        stamp: AtomicU64::new(0),
     });
     (Producer { s: s.clone() }, Consumer { s })
 }
@@ -58,6 +69,11 @@ impl Producer {
 
     /// Appends whole frames; frames that do not fit are dropped (and counted). Returns the frames written.
     pub fn write(&self, interleaved: &[f32]) -> usize {
+        self.write_at(interleaved, clock_us())
+    }
+
+    /// [`Producer::write`] with an explicit wake-up time in [`clock_us`] microseconds (the offline clock simulation).
+    pub fn write_at(&self, interleaved: &[f32], now_us: u64) -> usize {
         let s = &*self.s;
         let frames = interleaved.len() / CHANNELS;
         if frames == 0 {
@@ -75,7 +91,9 @@ impl Producer {
             s.buf[at].store(interleaved[f * CHANNELS].to_bits(), Ordering::Relaxed);
             s.buf[at + 1].store(interleaved[f * CHANNELS + 1].to_bits(), Ordering::Relaxed);
         }
-        s.write.store(w.wrapping_add(n), Ordering::Release);
+        let w = w.wrapping_add(n);
+        s.write.store(w, Ordering::Release);
+        s.stamp.store(((w as u32 as u64) << 32) | (now_us as u32 as u64), Ordering::Release);
         n
     }
 
@@ -98,6 +116,17 @@ impl Consumer {
         let w = self.s.write.load(Ordering::Acquire);
         let r = self.s.read.load(Ordering::Relaxed);
         w.wrapping_sub(r).min(self.s.cap)
+    }
+
+    /// The producer's last write: (write counter after it, its time in [`clock_us`] microseconds), both wrapping at 2^32.
+    pub fn stamp(&self) -> (u32, u32) {
+        let v = self.s.stamp.load(Ordering::Acquire);
+        ((v >> 32) as u32, v as u32)
+    }
+
+    /// The read counter (wrapping at 2^32), comparable with the counter in [`Consumer::stamp`].
+    pub fn read_counter(&self) -> u32 {
+        self.s.read.load(Ordering::Relaxed) as u32
     }
 
     /// Reads up to `dest.len() / 2` frames; returns the frames read.

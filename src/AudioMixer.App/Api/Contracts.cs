@@ -169,8 +169,11 @@ public sealed record AppSession(uint Pid, string ProcessName, string DisplayName
 /// <param name="Underruns">Resampler underrun events (render streams).</param>
 /// <param name="DroppedFrames">Frames dropped to keep latency bounded (render streams).</param>
 /// <param name="DriftPpm">Largest clock-drift correction in parts per million (render streams), else null.</param>
+/// <param name="FillMs">Lowest smoothed buffer fill in ms among the sources a render stream plays (target 20), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.</param>
+/// <param name="DriftSettled">Whether the drift controllers of every source a render stream plays have locked; null for capture streams, when nothing plays, or when the engine does not track it.</param>
 public sealed record EngineStream(string Id, StreamDirection Direction, string Target, StreamState State, string? DeviceId,
-    string? DeviceName, string? Error, int? SampleRate, long Underruns, long DroppedFrames, int? DriftPpm);
+    string? DeviceName, string? Error, int? SampleRate, long Underruns, long DroppedFrames, int? DriftPpm, double? FillMs,
+    bool? DriftSettled);
 
 /// <summary>Engine status.</summary>
 /// <param name="Backend">Virtual driver backend name.</param>

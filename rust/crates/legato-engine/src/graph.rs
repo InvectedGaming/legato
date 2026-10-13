@@ -17,7 +17,7 @@ use crate::dsp::drift::{DriftReader, ReaderStats};
 use crate::dsp::eq::{EqParams, EqProcessor};
 use crate::dsp::mailbox::{mailbox, Reader, Writer};
 use crate::dsp::mic::{MicChain, MicChainConfig, MicMeterCells};
-use crate::dsp::ring::{ring, Producer};
+use crate::dsp::ring::{clock_us, ring, Producer};
 use crate::dsp::{CHANNELS, MAX_BLOCK};
 use legato_core::eq::EqValues;
 use legato_core::mic::MicProcessing;
@@ -120,12 +120,18 @@ pub struct SourceProc {
 impl SourceProc {
     /// Handles one captured buffer (interleaved stereo at `rate`). Never allocates.
     pub fn on_captured(&mut self, stereo: &[f32], rate: u32) {
+        self.on_captured_at(stereo, rate, clock_us());
+    }
+
+    /// [`SourceProc::on_captured`] at an explicit time in [`clock_us`] microseconds (offline renders run on a virtual
+    /// clock, so the drift readers do not see the test's own processing time as capture timing).
+    pub fn on_captured_at(&mut self, stereo: &[f32], rate: u32, now_us: u64) {
         for block in stereo.chunks(MAX_BLOCK * CHANNELS) {
-            self.block(block, rate);
+            self.block(block, rate, now_us);
         }
     }
 
-    fn block(&mut self, input: &[f32], rate: u32) {
+    fn block(&mut self, input: &[f32], rate: u32, now_us: u64) {
         let n = input.len() - input.len() % CHANNELS;
         if n == 0 {
             return;
@@ -151,7 +157,7 @@ impl SourceProc {
         }
         for p in &self.producers {
             p.set_rate(rate);
-            p.write(buf);
+            p.write_at(buf, now_us);
         }
     }
 
@@ -181,15 +187,20 @@ impl OutputProc {
 
     /// Fills `buf` (interleaved stereo at `rate`) completely. Never allocates.
     pub fn fill(&mut self, buf: &mut [f32], rate: u32) {
+        self.fill_at(buf, rate, clock_us());
+    }
+
+    /// [`OutputProc::fill`] at an explicit time in [`clock_us`] microseconds (see [`SourceProc::on_captured_at`]).
+    pub fn fill_at(&mut self, buf: &mut [f32], rate: u32, now_us: u64) {
         for block in buf.chunks_mut(MAX_BLOCK * CHANNELS) {
-            self.block(block, rate);
+            self.block(block, rate, now_us);
         }
     }
 
-    fn block(&mut self, buf: &mut [f32], rate: u32) {
+    fn block(&mut self, buf: &mut [f32], rate: u32, now_us: u64) {
         let g = &self.shared.gains;
         if self.bus == Bus::MicOut {
-            self.readers[0].read(buf, rate);
+            self.readers[0].read_at(buf, rate, now_us);
             let master = g.master(Bus::MicOut);
             ramp_and_clip(buf, self.prev_master, master);
             self.prev_master = master;
@@ -198,7 +209,7 @@ impl OutputProc {
             let tmp = &mut self.tmp[..buf.len()];
             for (i, reader) in self.readers.iter_mut().enumerate() {
                 // Always read, even at zero gain, so the ring stays drained and in sync.
-                reader.read(tmp, rate);
+                reader.read_at(tmp, rate, now_us);
                 let target = g.source(i, self.bus);
                 mix_ramp(tmp, buf, self.prev_gain[i], target);
                 self.prev_gain[i] = target;
@@ -357,13 +368,26 @@ impl Graph {
         (u, d, if c.is_finite() { c } else { 1.0 })
     }
 
-    /// Per-source drift figures of an output for the log: (source index, ppm, underruns, dropped) of the readers that play.
-    pub fn drift_report(&self, bus: Bus) -> Vec<(usize, f64, i64, i64)> {
+    /// (lowest fill in ms, all settled) over the readers of an output that are playing; `None` when none is.
+    pub fn reader_lock(&self, bus: Bus) -> Option<(f64, bool)> {
+        self.shared.reader_stats[bus.index()].iter().filter(|r| !r.starved()).fold(None, |acc, r| {
+            let (fill, settled) = acc.unwrap_or((f64::INFINITY, true));
+            Some((fill.min(r.fill_ms()), settled && r.settled()))
+        })
+    }
+
+    /// Per-source drift figures of an output for the log: (source index, ppm, underruns, dropped, fill ms, settled) of the
+    /// readers that play.
+    #[allow(clippy::type_complexity)]
+    pub fn drift_report(&self, bus: Bus) -> Vec<(usize, f64, i64, i64, f64, bool)> {
         self.shared.reader_stats[bus.index()]
             .iter()
             .enumerate()
             .filter(|(_, r)| !r.starved())
-            .map(|(i, r)| (if bus == Bus::MicOut { MIC } else { i }, (r.correction() - 1.0) * 1e6, r.underruns(), r.dropped()))
+            .map(|(i, r)| {
+                let source = if bus == Bus::MicOut { MIC } else { i };
+                (source, (r.correction() - 1.0) * 1e6, r.underruns(), r.dropped(), r.fill_ms(), r.settled())
+            })
             .collect()
     }
 }

@@ -33,8 +33,10 @@ public enum EngineSlot
     OutputMic,
 }
 
+/// <param name="FillMs">Render streams: the lowest smoothed ring fill (ms) among the playing sources; null when none plays.</param>
+/// <param name="DriftSettled">Render streams: every playing source's drift controller has locked; null when not tracked.</param>
 public sealed record SlotStatus(EngineSlot Slot, string? DeviceId, string? DeviceName, string State, string? Error, int SampleRate,
-    long Underruns, long DroppedFrames, double Correction);
+    long Underruns, long DroppedFrames, double Correction, double? FillMs = null, bool? DriftSettled = null);
 
 /// <summary>
 /// The audio engine. Five capture sources feed three render outputs:
@@ -139,13 +141,13 @@ public sealed class AudioEngine : IAudioEngine, IMicProcessingEngine
                 var reader = ReaderStats(slot);
                 list.Add(new SlotStatus(slot, st?.DeviceId ?? last.id, st?.DeviceName,
                     st?.State.ToString() ?? (last.error is not null ? "Failed" : "Stopped"),
-                    st?.Error ?? last.error, st?.SampleRate ?? 0, reader.underruns, reader.dropped, reader.correction));
+                    st?.Error ?? last.error, st?.SampleRate ?? 0, reader.underruns, reader.dropped, reader.correction, reader.fillMs));
             }
         }
         return list;
     }
 
-    private (long underruns, long dropped, double correction) ReaderStats(EngineSlot slot)
+    private (long underruns, long dropped, double correction, double? fillMs) ReaderStats(EngineSlot slot)
     {
         var o = slot switch
         {
@@ -154,9 +156,10 @@ public sealed class AudioEngine : IAudioEngine, IMicProcessingEngine
             EngineSlot.OutputMic => _micOut,
             _ => null,
         };
-        if (o is null) return (0, 0, 1);
+        if (o is null) return (0, 0, 1, null);
+        var fills = o.Readers.Where(r => !r.IsStarved && r.FillMs is not null).Select(r => r.FillMs!.Value).ToList();
         return (o.Readers.Sum(r => r.UnderrunEvents), o.Readers.Sum(r => r.DroppedFrames),
-            o.Readers.Select(r => r.Correction).DefaultIfEmpty(1).Max());
+            o.Readers.Select(r => r.Correction).DefaultIfEmpty(1).Max(), fills.Count > 0 ? fills.Min() : null);
     }
 
     private void SupervisorMain()

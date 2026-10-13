@@ -893,6 +893,13 @@ export interface components {
              * @description Largest clock-drift correction in parts per million (render streams), else null.
              */
             driftPpm: number | null;
+            /**
+             * Format: double
+             * @description Lowest smoothed buffer fill in ms among the sources a render stream plays (target 20), 1 decimal; null for capture streams, when nothing plays, or when the engine does not track it.
+             */
+            fillMs: number | null;
+            /** @description Whether the drift controllers of every source a render stream plays have locked; null for capture streams, when nothing plays, or when the engine does not track it. */
+            driftSettled: boolean | null;
         };
         /** @description One parametric EQ band. */
         EqBand: {

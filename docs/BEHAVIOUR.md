@@ -66,6 +66,7 @@ rounding (.NET's default), so `round(0.125, 2) = 0.13` and `round(2.5, 0) = 3`. 
 | `EqResponse.points[].frequency` / `gainDb` | [5.4](#54-response-curve) | 2 / 3 decimals |
 | `limits.eq.limiterCeilingDb` | `20 log10(1) = 0` | 2 decimals |
 | `EngineStream.driftPpm` | `(correction - 1) * 1e6` | whole number |
+| `EngineStream.fillMs` | lowest smoothed ring fill among the playing sources, [4.1](#41-drift-correction) | 1 decimal |
 
 Values the client sent (fader `volume`, EQ values, mic processing parameters, ChatMix `balance`) are stored and returned as
 sent, unrounded, after range validation. Settings files are clamped on load (section 10), never rounded.
@@ -99,9 +100,10 @@ names and names with control characters are rejected by the API (400 `validation
   `limits.meterFloorDb` (-60). There is no smoothing, peak hold or decay on the server: each frame is the peak of its own
   period, and a UI that wants ballistics draws them itself.
 - Frames go out at `limits.meterRateHz` (25 Hz, every 40 ms) to subscribers that asked for meters, only while at least one
-  exists. When every level (`game` .. `streaming`) is 0, one all-zero frame is sent, then none until a level is non-zero
-  again (the `micProcessing` block does not count for this rule). A meter frame carries the current state version and never
-  changes it.
+  exists, and also when every level is 0: a UI decays its bars to zero and checks that the engine is alive on these
+  frames, so silence is not a reason to stop. A meter frame carries the current state version and never changes it.
+  (Before: one all-zero frame, then none until audio returned; a client that connected during silence got no frame at
+  all.)
 - Measuring points: `game`, `chat`, `media`, `aux` = the captured input before EQ and faders; `mic` = the raw mic before
   processing; `monitoring`, `streaming` = the mix output after the master fader and the final clip; `micOut` = the Mic cable
   output after processing and the main fader. `micProcessing.input` = after the input gain stage, `output` = end of the chain.
@@ -114,9 +116,43 @@ names and names with control characters are rejected by the API (400 `validation
   the new gain across one audio buffer (the render period, about 10 ms), per frame. The final output is hard-clipped to
   [-1, 1] after the master ramp.
 - Render streams pull from per-source rings through a drift-correcting reader: target fill 20 ms, maximum 80 ms, rate
-  correction limited to +-0.5 % (PI controller, Kp 0.0026, Ki 8.8e-7). `driftPpm` reports that correction.
+  correction limited to +-0.5 % ([4.1](#41-drift-correction)). `driftPpm` reports that correction, `fillMs` the smoothed
+  fill and `driftSettled` whether the controller has locked.
 - None of this is observable over HTTP with the fixture devices; it is SHOULD-level guidance for a second engine. The
   observable contract is the state (gains, levels), not the sample-exact ramp.
+
+### 4.1 Drift correction
+
+Each capture source runs on its own clock (a VAC cable on the system timer, a USB mic on its crystal) and each render
+device on another, so every (source, output) pair has a ring whose fill drifts by the clock offset, typically 10 to 1000
+ppm. The reader resamples by `nominal ratio * correction` and steers `correction` so the fill stays at the target. The
+Rust engine's controller (`rust/crates/legato-engine/src/dsp/drift.rs`, tuned against the clock simulation in
+`tests/drift_sim.rs`):
+
+- **Fill measurement.** The raw ring fill jumps by a whole capture packet (10 ms) depending on whether the packet arrived
+  just before or just after the render wake-up, and that phase walks slowly with the drift itself, so no low-pass removes
+  it: a controller fed the raw fill wanders by hundreds of ppm. The producer stamps each write with its wake-up time; the
+  reader measures `fill = written_at_stamp - read + (now - stamp_time) * rate` (the extrapolation clamped to 1.5
+  packets) and primes the ring so that this measured fill starts at the target. A running median of 7 measurements then
+  removes late wake-ups.
+- **Controller.** The plant is an integrator (`d fill/dt = rate * (drift - correction)`), so a PI controller makes it a
+  second-order loop with natural frequency `w` and damping 0.7: `kp = 2 * 0.7 * w / rate`, `ki = w^2 / rate` per frame of
+  fill error, on the fill low-passed with a pole at `3 w`. The bandwidth is scheduled: `w = 1.5 rad/s` for the first second
+  after (re)priming, then `1.5 / t` (a growing averaging window, the shape of recursive least squares) down to `0.05 rad/s`
+  for tracking. A filtered fill error above half the target re-enters acquisition. The integral term (the drift estimate,
+  limited to +-0.3 %) is kept when an idle source re-primes and cleared when the output stream restarts.
+- **No wow.** The correction moves at most 2000 ppm per second (3.5 cents per second); while that limit holds it, the
+  integral is frozen (anti-windup).
+- **Settled** (`driftSettled`): 5 s after (re)entering acquisition, with the filtered fill error under 10 % of the target.
+- **Simulated results** (60 s runs; producer packets of 3 ms and 10 ms; wake-up jitter half-normal 0.15 ms on both sides
+  plus 1 % late wake-ups of up to 2 ms; 20 seeds per case): for +-50, +-200 and +-1000 ppm the correction stays within
+  +-20 ppm of the true offset after a median 2.2 to 4.2 s (worst case 3.7 to 9.5 s; the slow cases are jitter excursions
+  just past 20 ppm at +-50 ppm), the steady-state error over the last 10 s is at most 14 ppm, the fill never falls below
+  8 ms and there are no underruns. The assertions in `tests/drift_sim.rs` hold every case to 5 s on three seeds.
+
+The .NET engine still uses the older loop (raw fill, a 0.98 one-pole smoother, fixed Kp 0.0026, Ki 8.8e-7): its loop
+time constant is about 15 s, it needs about 60 s to settle and it wanders with the packet phase. It reports `fillMs` and
+`driftSettled: null`.
 
 ## 5. EQ
 
@@ -429,7 +465,7 @@ The full list of codes is in [API.md "Errors"](API.md#errors).
 
 Options (precedence low to high: `appsettings.json`, `AUDIOMIXER_*` environment variables, command line): `--port`
 (default 47800), `--settings`, `--token`, `--no-browser`, `--no-audio`, `--fake-routing`, and the dev/test flags
-`--fixture-devices`, `--no-rename-helper`, `--sonar-db` (conformance/README.md) and `--allow-rename-helper` (lets a `--no-audio`
+`--fixture-devices`, `--fixture-silent`, `--no-rename-helper`, `--sonar-db` (conformance/README.md) and `--allow-rename-helper` (lets a `--no-audio`
 or `--fake-routing` instance use the rename helper, which those flags otherwise disable). Environment booleans are on for any
 non-empty value except `0`.
 
@@ -463,6 +499,7 @@ Behaviour that was accidental and was changed so the spec could pick the right b
 | Built-in presets loaded from `spec/presets.builtin.json`. | One source of truth for the UI, the conformance suite and every engine. |
 | Request bodies are matched exactly: case-sensitive property names and enum values, no numbers in strings, no repeated properties. Before: ASP.NET's web defaults accepted `"Monitoring"`, `"Peaking"`, `"50"` and silently kept the last duplicate. | Typos must fail loudly (API.md promises it), and serde-style parsers reject these anyway. |
 | `PUT /settings` with `document` of a wrong JSON type is `bad_request` (was `validation_failed`); `GET /presets?channel=<unknown>` is `bad_request` (was `validation_failed`); a rename whose derived name is invalid, or a name the helper rejects, is `validation_failed` with `errors.name` (was `bad_request`). | One rule for the two 400 codes (section 13). |
+| Meter frames keep coming at 25 Hz during silence. Before: one all-zero frame, then none until audio returned (and none at all for a client that subscribed during silence). | The UI decays its bars and checks liveness on meter frames. |
 | Invalid `--port` / `--token` exit with code 2 and one line on stderr. Before: an unhandled exception and a crash code. The "already running" line no longer contains a mojibake character. | Exit codes were unspecified and the crash dumped a stack trace. |
 | The settings file is rewritten at start (when its normalised form differs). Before: only after the first change. | A migrated file is persisted in the current format at once. |
 | A new settings file has no preferred devices (was the author's "Headphones (2- Arctis Nova 7 Gen 2)" and "Microphone (3- HyperX SoloCast)"). | Hardware-specific defaults; existing files keep their saved devices. |

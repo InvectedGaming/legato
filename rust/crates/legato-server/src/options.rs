@@ -15,6 +15,8 @@ pub struct Options {
     pub fake_routing: bool,
     pub token: Option<String>,
     pub fixture_devices: bool,
+    /// With `fixture_devices`: the fake engine reports silence (every meter level 0).
+    pub fixture_silent: bool,
     pub no_rename_helper: bool,
     pub allow_rename_helper: bool,
     pub sonar_db: Option<PathBuf>,
@@ -57,6 +59,7 @@ fn bare_flag(a: &str) -> Option<(&'static str, &'static str)> {
         "--no-audio" => ("audio", "false"),
         "--fake-routing" => ("fakerouting", "true"),
         "--fixture-devices" => ("fixturedevices", "true"),
+        "--fixture-silent" => ("fixturesilent", "true"),
         "--no-rename-helper" => ("norenamehelper", "true"),
         "--allow-rename-helper" => ("allowrenamehelper", "true"),
         _ => return None,
@@ -117,6 +120,9 @@ pub fn collect(args: &[String]) -> HashMap<String, String> {
     }
     if on("AUDIOMIXER_FIXTURE_DEVICES") {
         kv.insert("fixturedevices".into(), "true".into());
+    }
+    if on("AUDIOMIXER_FIXTURE_SILENT") {
+        kv.insert("fixturesilent".into(), "true".into());
     }
     if on("AUDIOMIXER_NO_RENAME_HELPER") {
         kv.insert("norenamehelper".into(), "true".into());
@@ -182,6 +188,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         fake_routing: parse_bool(&kv, "fakerouting", false)?,
         token,
         fixture_devices: parse_bool(&kv, "fixturedevices", false)?,
+        fixture_silent: parse_bool(&kv, "fixturesilent", false)?,
         no_rename_helper: parse_bool(&kv, "norenamehelper", false)?,
         allow_rename_helper: parse_bool(&kv, "allowrenamehelper", false)?,
         sonar_db: kv.get("sonardbpath").filter(|s| !s.is_empty()).map(PathBuf::from),
