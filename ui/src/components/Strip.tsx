@@ -6,6 +6,7 @@ import { db } from "../lib/format";
 import { caps, renameState, deviceNames, engine, eqs, interactive, limits, micProcessing, sessions } from "../lib/store";
 import { windowsNameEntries } from "../lib/rename";
 import { openPanel } from "../lib/view";
+import { chainsEnabled } from "../lib/chainstore";
 import { AppChip, dropTarget, routableIds } from "./Apps";
 import { ChannelIcon } from "./ChannelIcon";
 import { InlineName, useRenameTrigger } from "./Controls";
@@ -89,7 +90,9 @@ export function ChannelStrip({ c }: { c: Channel }) {
   const canRename = (caps.value?.channelRename ?? false) && live;
   const mp = micProcessing.value;
 
+  const fx = chainsEnabled.value;
   const items: MenuItem[] = [
+    ...(fx ? [{ label: "Effects…", onSelect: () => openPanel("fx", c.id) }, { kind: "separator" } as MenuItem] : []),
     { label: "Rename", onSelect: rename, disabled: !canRename },
     { label: "Reset name", hint: c.defaultName, disabled: !canRename || c.name === c.defaultName, onSelect: () => cmd.renameChannel(c.id, "") },
     ...windowsNameItems(c.id, c.name),
@@ -139,7 +142,7 @@ export function ChannelStrip({ c }: { c: Channel }) {
         </div>
       )}
       {isMic && mp && caps.value?.micProcessing && (
-        <button type="button" class="strip-chain" data-on={mp.enabled ? "" : undefined} onClick={() => openPanel("mic")}>
+        <button type="button" class="strip-chain" data-on={mp.enabled ? "" : undefined} onClick={() => (fx ? openPanel("fx", "mic") : openPanel("mic"))}>
           <IconWaveSine size={15} stroke={1.75} aria-hidden="true" />
           <span>{mp.enabled ? "Processing on" : "Processing off"}</span>
           {mp.enabled && mp.latencyMs > 0 && <span class="num strip-chain-ms">{Math.round(mp.latencyMs)} ms</span>}

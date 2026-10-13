@@ -29,7 +29,14 @@ const reduceMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: red
 
 const frameListeners = new Set<(m: Meters | null) => void>();
 
-export function pushMeters(m: Meters): void {
+let decorate: ((m: Meters) => Meters) | null = null;
+/** Dev only: lets a mock add fields (per-stage meters) to every frame. */
+export function setMeterDecorator(fn: ((m: Meters) => Meters) | null): void {
+  decorate = fn;
+}
+
+export function pushMeters(raw: Meters): void {
+  const m = decorate ? decorate(raw) : raw;
   latest = m;
   for (const l of micListeners) l(m.micProcessing);
   for (const l of frameListeners) l(m);

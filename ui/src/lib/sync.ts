@@ -20,7 +20,9 @@ const KNOWN_DELTAS = new Set<string>([
   "eq.updated",
   "presets.changed",
   "devices.renamed",
+  "chain.updated",
 ]);
+
 
 /** Decide what one event frame does to the current state. Never mutates `state`. */
 export function ingest(state: State | null, raw: unknown): Ingest {

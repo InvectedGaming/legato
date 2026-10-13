@@ -143,6 +143,10 @@ function open(): void {
 export async function start(): Promise<void> {
   if (import.meta.env.DEV) {
     const q = new URLSearchParams(location.search);
+    if (q.get("chains") === "mock") {
+      const { installChainMock } = await import("../dev/chainmock");
+      installChainMock(q);
+    }
     const data = q.get("data");
     if (data) {
       const { bootFixture } = await import("../dev/fixtures");

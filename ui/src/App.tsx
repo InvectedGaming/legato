@@ -3,6 +3,7 @@ import type { ComponentChildren } from "preact";
 import { AppChip, dropTarget } from "./components/Apps";
 import { AppsPanel } from "./components/AppsPanel";
 import { ChatMix } from "./components/ChatMix";
+import { EffectsPanel } from "./components/EffectsPanel";
 import { EqPanel } from "./components/EqPanel";
 import { Logo } from "./components/Logo";
 import { MicPanel } from "./components/MicPanel";
@@ -164,7 +165,7 @@ function Mixer() {
   );
 }
 
-const TAB_LABEL: Record<PanelTab, string> = { eq: "EQ", mic: "Mic chain", apps: "Apps", system: "System" };
+const TAB_LABEL: Record<PanelTab, string> = { eq: "EQ", mic: "Mic chain", fx: "Effects", apps: "Apps", system: "System" };
 
 function WorkPanel() {
   const tabs = visibleTabs(caps.value).map((id) => ({ id, label: TAB_LABEL[id] }));
@@ -207,6 +208,7 @@ function WorkPanel() {
       <div id="work-tabpanel" class="work-body" role="tabpanel" aria-labelledby={`tab-${active}`}>
         {active === "eq" && <EqPanel />}
         {active === "mic" && <MicPanel />}
+        {active === "fx" && <EffectsPanel />}
         {active === "apps" && <AppsPanel />}
         {active === "system" && <SystemPanel />}
       </div>
@@ -223,6 +225,18 @@ function Notices() {
             <b>{n.title}</b>
             {n.body && <span>{n.body}</span>}
           </div>
+          {n.action && (
+            <button
+              type="button"
+              class="btn btn-sm notice-action"
+              onClick={() => {
+                dismiss(n.id);
+                n.action!.run();
+              }}
+            >
+              {n.action.label}
+            </button>
+          )}
           <button type="button" class="icon-btn" aria-label="Dismiss" onClick={() => dismiss(n.id)}>
             <IconX size={16} stroke={2} aria-hidden="true" />
           </button>
