@@ -4,6 +4,7 @@ using AudioMixer.Engine.Settings;
 namespace AudioMixer.Tests;
 
 /// <summary>Biquad design, the per-channel EQ processor and its safety limiter.</summary>
+[Collection(AllocationCollection.Name)]
 public class EqDspTests
 {
     private const int Rate = 48000;
@@ -284,15 +285,16 @@ public class EqDspTests
         var p = Processor(a);
         var buf = Noise(480, 0.5f);
         p.Process(buf); // first design
-        p.SetValues(b);
-        p.Process(buf); // warm the swap path once
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 100; i++)
+        void Sequence()
         {
-            p.SetValues(i % 2 == 0 ? a : b);
-            p.Process(buf);
+            for (var i = 0; i < 100; i++)
+            {
+                p.SetValues(i % 2 == 0 ? a : b);
+                p.Process(buf);
+            }
         }
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        // Warm-up run (the swap path compiled and run once), then the measured run, on one dedicated thread.
+        Assert.Equal(0, Allocation.Measure(Sequence));
     }
 
     [Fact]

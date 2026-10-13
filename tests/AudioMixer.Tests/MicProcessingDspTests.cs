@@ -13,6 +13,7 @@ public sealed class RnNoiseFactAttribute : FactAttribute
 }
 
 /// <summary>Mic processing DSP: gate, compressor, limiter, high-pass, RNNoise framing, the chain (bypass, glitches, NaN, allocations).</summary>
+[Collection(AllocationCollection.Name)]
 public class MicProcessingDspTests
 {
     private const int Rate = 48000;
@@ -423,16 +424,19 @@ public class MicProcessingDspTests
         using var chain = new MicChain();
         chain.Configure(MicChainConfig.From(s));
         var buf = TestSignal(480);
-        for (var i = 0; i < 50; i++) chain.Process(buf, Rate); // warm up (JIT, first-time setup)
+        var cfg1 = MicChainConfig.From(s);
         var cfg2 = MicChainConfig.From(new MicProcessingSettings { Enabled = true, Compressor = { Amount = 10 } });
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 500; i++)
+        void Sequence()
         {
-            if (i == 250) chain.Configure(cfg2); // a live parameter change is allocation-free on the audio thread too
-            chain.Process(buf, Rate);
+            chain.Configure(cfg1);
+            for (var i = 0; i < 500; i++)
+            {
+                if (i == 250) chain.Configure(cfg2); // a live parameter change is allocation-free on the audio thread too
+                chain.Process(buf, Rate);
+            }
         }
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        // cfg2 was created before measuring; Process itself must not allocate.
-        Assert.Equal(0, allocated);
+        // Both configs were created before measuring; Configure and Process must not allocate. Warm-up run (JIT, first-time
+        // setup), then the measured run, on one dedicated thread.
+        Assert.Equal(0, Allocation.Measure(Sequence));
     }
 }
