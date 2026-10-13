@@ -3,13 +3,15 @@
 import type { components } from "@client";
 import type { PanelTab } from "./view";
 
-type Caps = Partial<components["schemas"]["Capabilities"]> | null | undefined;
+type Caps = (Partial<components["schemas"]["Capabilities"]> & { effectChains?: boolean }) | null | undefined;
 
 /** Work-panel tabs, in order. System is always there (it explains what is missing). */
 export function visibleTabs(caps: Caps): PanelTab[] {
   const tabs: PanelTab[] = [];
   if (caps?.eq || caps?.micEq) tabs.push("eq");
-  if (caps?.micProcessing) tabs.push("mic");
+  // Editable chains replace the fixed mic chain view with one Effects tab for every channel.
+  if (caps?.effectChains) tabs.push("fx");
+  else if (caps?.micProcessing) tabs.push("mic");
   if (caps?.appRouting) tabs.push("apps");
   tabs.push("system");
   return tabs;

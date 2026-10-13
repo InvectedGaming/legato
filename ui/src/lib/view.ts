@@ -2,7 +2,7 @@
 import { effect, signal } from "@preact/signals";
 import type { ChannelId } from "@client";
 
-export type PanelTab = "eq" | "mic" | "apps" | "system";
+export type PanelTab = "eq" | "mic" | "fx" | "apps" | "system";
 export type View = "mixer" | "routing";
 
 function load<T>(key: string, fallback: T, ok: (v: unknown) => boolean): T {
@@ -21,14 +21,17 @@ function persist(key: string, v: unknown) {
   }
 }
 
-const TABS = ["eq", "mic", "apps", "system"];
+const TABS = ["eq", "mic", "fx", "apps", "system"];
 export const panelTab = signal<PanelTab>(load("tab", "eq", (v) => TABS.includes(v as string)));
 export const eqChannel = signal<ChannelId>(load("eqChannel", "game", (v) => typeof v === "string"));
+/** The channel whose effect chain the Effects tab edits. */
+export const fxChannel = signal<ChannelId>(load("fxChannel", "mic", (v) => typeof v === "string"));
 /** Top-level view: the mixer (strips + work panel) or the routing patch bay. */
 export const view = signal<View>(load("view", "mixer", (v) => v === "mixer" || v === "routing"));
 
 effect(() => persist("tab", panelTab.value));
 effect(() => persist("eqChannel", eqChannel.value));
+effect(() => persist("fxChannel", fxChannel.value));
 effect(() => persist("view", view.value));
 
 /** Opens a panel tab and brings the panel into view (it sits below the mixer on narrow windows). */
@@ -36,7 +39,8 @@ export function openPanel(tab: PanelTab, channel?: ChannelId): void {
   const switching = view.value !== "mixer";
   view.value = "mixer"; // the work panel lives in the mixer view
   panelTab.value = tab;
-  if (channel) eqChannel.value = channel;
+  if (channel && tab === "fx") fxChannel.value = channel;
+  else if (channel) eqChannel.value = channel;
   // Two frames when the view changes: the panel has to render before it can be scrolled to and focused.
   (switching ? (fn: FrameRequestCallback) => requestAnimationFrame(() => requestAnimationFrame(fn)) : requestAnimationFrame)(() => {
     const el = document.getElementById("work-panel");

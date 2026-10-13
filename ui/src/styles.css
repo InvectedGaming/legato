@@ -2209,7 +2209,7 @@ main {
 .clevel-fill {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to right, var(--ink-mic) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
+  background: linear-gradient(to right, var(--ink, var(--ink-mic)) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
 }
 .cterm-meter::after,
 .clevel::after {
@@ -2235,8 +2235,8 @@ main {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--ink-mic);
-  box-shadow: 0 0 6px 1px rgb(45 212 191 / 0.55);
+  background: var(--ink, var(--ink-mic));
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--ink, var(--ink-mic)) 55%, transparent);
   opacity: min(1, calc(var(--level, 0) * 1.6));
 }
 .cw-flow {
@@ -2296,10 +2296,10 @@ main {
     color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
 }
 .cgate-pill[data-state="open"] {
-  background: var(--ink-mic);
-  border-color: var(--ink-mic);
+  background: var(--ink, var(--ink-mic));
+  border-color: var(--ink, var(--ink-mic));
   color: #04120f;
-  box-shadow: 0 0 10px rgb(45 212 191 / 0.45);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--ink, var(--ink-mic)) 45%, transparent);
 }
 .cgate-pill[data-state="closed"] {
   color: var(--text-2);
@@ -2328,7 +2328,7 @@ main {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--ink-mic);
+  background: var(--ink, var(--ink-mic));
   transform-origin: right;
   transform: scaleX(var(--level, 0));
   will-change: transform;
@@ -2365,7 +2365,7 @@ main {
   content: "";
   position: absolute;
   inset: 0;
-  background: color-mix(in oklab, var(--ink-mic) 70%, var(--text-2));
+  background: color-mix(in oklab, var(--ink, var(--ink-mic)) 70%, var(--text-2));
   transform-origin: left;
   transform: scaleX(var(--level, 0));
   will-change: transform;
@@ -2380,7 +2380,7 @@ main {
 }
 .cglyph-line {
   fill: none;
-  stroke: var(--ink-mic);
+  stroke: var(--ink, var(--ink-mic));
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -2434,7 +2434,7 @@ main {
     min-height: 72px;
   }
   .cterm-fill {
-    background: linear-gradient(to top, var(--ink-mic) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
+    background: linear-gradient(to top, var(--ink, var(--ink-mic)) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
     -webkit-mask: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px);
     mask: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px);
   }
@@ -2461,6 +2461,674 @@ main {
   }
   .chain[data-live] .cw-flow::after {
     animation-name: cw-flow-h;
+  }
+}
+
+/* ---------- effect chains (editable; capability effectChains) ---------- */
+
+.fx-panel,
+.fx {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.fx-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.fx-count.is-full {
+  color: var(--warn);
+}
+.fx-count-word {
+  font-family: var(--font-ui);
+  letter-spacing: 0;
+}
+.seg-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+/* The editable rail. Wires get room for a "+" between nodes; a long chain scrolls sideways inside its tray. */
+.chain-edit {
+  --wire-gap: 24px;
+}
+.chain-track {
+  position: relative;
+  min-width: min-content;
+}
+.chain-edit .cn-stage .cn-card {
+  cursor: grab;
+  transition: opacity var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard),
+    transform var(--dur-fast) var(--ease-out);
+}
+.chain-edit .cn-head {
+  gap: 4px;
+}
+.cn-grip {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 24px;
+  margin-left: -5px;
+  border-radius: 4px;
+  color: var(--text-3);
+  touch-action: none; /* touch drags start here; the rest of the card scrolls */
+}
+.cn-handle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: inherit;
+}
+.cn-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cn-foot-row .cn-foot {
+  flex: 1;
+}
+.cn-hint {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--warn);
+}
+.icon-btn.cn-menu {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -4px -6px -4px 0;
+}
+.cn[data-selected] .cn-card {
+  border-color: var(--accent);
+  box-shadow: var(--bevel), 0 0 0 1px var(--accent);
+}
+.cn[data-selected][data-off] .cn-card {
+  border-style: dashed;
+}
+
+/* entering: a new node settles in from slightly small (its neighbours make room by FLIP) */
+.cn-new .cn-card {
+  opacity: 1;
+  transform: scale(1);
+}
+@starting-style {
+  .cn-new .cn-card {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+/* dragging: the lifted node follows the pointer, the others step aside, a glowing slot shows the landing place */
+.chain-rail[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.chain-rail[data-dragging] .cn-card {
+  cursor: grabbing;
+}
+.chain-rail[data-dragging] > .cn-stage:not([data-lifted]),
+.chain-rail[data-settling] > .cn-stage {
+  transition: transform var(--dur-base) var(--ease-out);
+}
+.cn-stage[data-lifted] {
+  z-index: 3;
+  transition: none;
+}
+.cn-stage[data-lifted] .cn-card {
+  transform: scale(1.03);
+  border-color: color-mix(in srgb, var(--ink, var(--accent)) 55%, transparent);
+  box-shadow: var(--bevel-strong), var(--shadow-3);
+  background: var(--raised);
+}
+.chain-rail .cw {
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+.chain-rail[data-dragging] .cw {
+  opacity: 0;
+}
+.chain-rail[data-dragging] .cn-add-mid {
+  visibility: hidden;
+}
+.chain-drop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  border-radius: var(--r-chip);
+  border: 1.5px dashed var(--accent);
+  background: var(--accent-wash);
+  box-shadow: 0 0 14px rgb(61 123 255 / 0.3);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard), transform var(--dur-base) var(--ease-out);
+}
+.chain-drop[data-on] {
+  opacity: 1;
+}
+
+/* "+" on the wire before each node: quiet until the rail is pointed at, always there for keyboard and touch */
+.cn-add-btn {
+  font: inherit;
+  cursor: pointer;
+}
+.cn-add-mid {
+  position: absolute;
+  z-index: 2;
+  left: 12px;
+  top: calc(-0.5 * var(--wire-gap) - 10px);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--control);
+  color: var(--text-2);
+  box-shadow: var(--bevel), var(--shadow-1);
+  opacity: 0.7;
+  transition: opacity var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-out);
+}
+.cn-add-mid::before {
+  content: "";
+  position: absolute;
+  inset: -4px; /* 28px target */
+}
+@media (hover: hover) and (pointer: fine) {
+  .cn-add-mid {
+    opacity: 0;
+  }
+  .chain-rail:hover .cn-add-mid {
+    opacity: 0.75;
+  }
+  .cn-add-mid:hover {
+    opacity: 1;
+    color: var(--text);
+    border-color: var(--accent);
+  }
+}
+.cn-add-mid:focus-visible,
+.cn-add-mid[aria-expanded="true"] {
+  opacity: 1;
+  color: var(--text);
+  border-color: var(--accent);
+}
+.cn-add-mid:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.cn-add-mid:disabled {
+  display: none;
+}
+.cn-add-end {
+  min-height: 46px;
+}
+.cn-add-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: var(--r-chip);
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cn-add-card:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--text);
+    background: var(--accent-wash);
+  }
+}
+.cn-add-card[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.cn-add-card:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.cn-add-card:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+@container work (min-width: 960px) {
+  .chain-edit {
+    --wire-gap: 28px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 14px 14px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--raised-2) transparent;
+  }
+  .chain-edit .chain-rail {
+    min-width: min-content;
+  }
+  .chain-edit .cn-stage {
+    flex: 1 0 140px;
+    max-width: 220px;
+  }
+  .cn-add-end {
+    flex: 0 0 104px;
+  }
+  .cn-add-card {
+    flex-direction: column;
+    min-height: 116px;
+  }
+  .cn-add-mid {
+    left: calc(-0.5 * var(--wire-gap) - 10px);
+    top: 12px;
+  }
+}
+
+/* ordering hints: advice with a one-click fix, never a block */
+.fx-hints {
+  margin: -4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.fx-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.fx-hint > svg {
+  flex: none;
+  color: var(--warn);
+}
+.fx-hint > span {
+  min-width: 0;
+}
+
+/* the stage inspector */
+.insp {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px 16px;
+  border-radius: var(--r-chip);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--bevel);
+}
+.insp-head {
+  display: grid;
+  gap: 6px;
+}
+.insp-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.insp-title {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.insp-pos {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.insp-saving {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.insp-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  max-width: 70ch;
+}
+.insp-lat {
+  color: var(--text-3);
+}
+.insp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 2px;
+}
+.insp-actions .switch {
+  margin-right: 6px;
+}
+.insp-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-control);
+  background: rgb(251 191 36 / 0.08);
+  border: 1px solid rgb(251 191 36 / 0.22);
+  font-size: 12px;
+  color: var(--text);
+}
+.insp-hint > svg {
+  flex: none;
+  color: var(--warn);
+}
+.insp-hint > span {
+  flex: 1;
+  min-width: 180px;
+}
+.insp-body {
+  display: grid;
+  gap: 14px;
+}
+.insp[data-off] :is(.range, .knob-dial, .eq-curve) {
+  opacity: 0.55;
+}
+.insp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px 24px;
+}
+.param-r {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+}
+.param-main {
+  display: grid;
+  min-width: 0;
+}
+.param-reset {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-bottom: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard),
+    opacity var(--dur-fast) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .param-reset:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.06);
+    color: var(--text);
+  }
+}
+.param-reset:disabled {
+  opacity: 0;
+  cursor: default;
+}
+.insp-note,
+.insp-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.insp-empty {
+  padding: 14px 16px;
+  border-radius: var(--r-chip);
+  border: 1px dashed var(--line-strong);
+}
+.insp-more summary {
+  margin-top: 2px;
+}
+.insp-comp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 32px;
+}
+.insp-comp .insp-more {
+  flex: 1;
+  min-width: 240px;
+  align-self: center;
+}
+.insp-eq {
+  display: grid;
+  gap: 10px;
+}
+.insp-eq-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.insp-eq-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* gate: the threshold drawn over the level it gates */
+.gatev {
+  display: grid;
+  gap: 6px;
+}
+.gatev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gatev-bar {
+  position: relative;
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--sunken);
+  box-shadow: var(--inset);
+}
+.gatev-fill {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 5px;
+  background: linear-gradient(to right, var(--ink, var(--ink-mic)) 0 80%, var(--meter-high) 80% 93%, var(--meter-clip) 93%);
+  clip-path: inset(0 calc((1 - var(--level, 0)) * 100%) 0 0);
+}
+.gatev-thr {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--sunken);
+}
+.gatev-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.gatev-scale > span:nth-child(2) {
+  font-family: var(--font-ui);
+  letter-spacing: 0;
+}
+
+/* the add-effect picker: glass, it floats; it grows from the "+" that opened it */
+.picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(360px, calc(100vw - 16px));
+  max-height: min(560px, calc(100dvh - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border-radius: var(--r-chip);
+  border: 1px solid var(--line-strong);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  color: var(--text);
+  box-shadow: var(--bevel), var(--shadow-4);
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), overlay 150ms allow-discrete, display 150ms allow-discrete;
+}
+@starting-style {
+  .picker:popover-open {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.picker:not(:popover-open) {
+  opacity: 0;
+  transform: scale(0.96);
+  transition-duration: 100ms;
+}
+.picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.picker-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.picker-sub {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.picker-note {
+  margin: 4px 8px 6px;
+  font-size: 12px;
+  color: var(--warn);
+}
+.picker-group + .picker-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.picker-cat {
+  padding: 6px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.picker-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.picker-item:hover,
+.picker-item:focus-visible {
+  background: rgb(255 255 255 / 0.07);
+  outline: none;
+}
+.picker-item:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.picker-item[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.picker-item[aria-disabled="true"]:hover {
+  background: transparent;
+}
+.picker-item[aria-disabled="true"] .picker-name {
+  color: var(--text-3);
+}
+.picker-name {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.picker-lat {
+  align-self: start;
+  font-size: 11px;
+  color: var(--text-2);
+  padding-top: 2px;
+}
+.picker-desc {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.picker-why {
+  color: var(--warn);
+}
+
+.notice-action {
+  flex: none;
+  align-self: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chain-rail[data-dragging] > .cn-stage:not([data-lifted]),
+  .chain-rail[data-settling] > .cn-stage,
+  .chain-drop,
+  .cn-new .cn-card {
+    transition: none;
+  }
+  .cn-stage[data-lifted] .cn-card {
+    transform: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .picker {
+    background: var(--raised);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
