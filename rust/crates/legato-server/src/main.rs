@@ -180,6 +180,7 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_INVALID_ARGUMENTS);
         }
     };
+    legato_engine::dsp::drift::set_buffer_override_ms(opts.buffer_ms);
     let port = opts.port;
     let url = format!("http://127.0.0.1:{port}/");
     let listener = match check_single_instance(port) {

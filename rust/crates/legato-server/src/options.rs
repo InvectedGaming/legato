@@ -21,6 +21,8 @@ pub struct Options {
     pub allow_rename_helper: bool,
     pub sonar_db: Option<PathBuf>,
     pub session_poll_ms: u64,
+    /// `--buffer-ms`: target fill of every output's drift reader (10..=60), None for the defaults (monitor 25, cables 30).
+    pub buffer_ms: Option<f64>,
 }
 
 impl Options {
@@ -74,6 +76,7 @@ fn switch_key(k: &str) -> String {
         "settings" => "settingspath".into(),
         "token" => "token".into(),
         "sonar-db" => "sonardbpath".into(),
+        "buffer-ms" => "bufferms".into(),
         _ => lower.strip_prefix("audiomixer:").unwrap_or(&lower).to_string(),
     }
 }
@@ -180,7 +183,16 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
         }
     }
     let session_poll_ms = kv.get("sessionpollms").and_then(|v| v.parse::<u64>().ok()).unwrap_or(2000).max(10);
+    let buffer_ms = match kv.get("bufferms") {
+        None => None,
+        Some(v) => {
+            let (lo, hi) = legato_engine::dsp::drift::BUFFER_MS_RANGE;
+            let n = v.trim().parse::<f64>().ok().filter(|n| n.is_finite() && (lo..=hi).contains(n));
+            Some(n.ok_or_else(|| format!("--buffer-ms must be {lo} to {hi} (got '{v}')."))?)
+        }
+    };
     Ok(Options {
+        buffer_ms,
         port: port as u16,
         settings_path: kv.get("settingspath").filter(|s| !s.is_empty()).map(PathBuf::from),
         open_browser: parse_bool(&kv, "openbrowser", true)?,
@@ -239,5 +251,10 @@ mod tests {
         assert!(parse(&a(&["--token", &"x".repeat(201)])).is_err());
         assert!(parse(&a(&["--token", "abcDEF012-_ghijk"])).is_ok());
         assert!(parse(&a(&["--port=47900"])).is_ok_and(|o| o.port == 47900));
+        assert!(parse(&a(&["--buffer-ms", "9"])).is_err());
+        assert!(parse(&a(&["--buffer-ms", "61"])).is_err());
+        assert!(parse(&a(&["--buffer-ms", "x"])).is_err());
+        assert_eq!(parse(&a(&["--buffer-ms", "35"])).unwrap().buffer_ms, Some(35.0));
+        assert_eq!(parse(&a(&[])).unwrap().buffer_ms, None);
     }
 }

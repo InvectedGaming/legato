@@ -115,8 +115,8 @@ names and names with control characters are rejected by the API (400 `validation
 - Every gain change (faders, mute, ChatMix balance and pair, master) is applied by the engine as a linear ramp from the old to
   the new gain across one audio buffer (the render period, about 10 ms), per frame. The final output is hard-clipped to
   [-1, 1] after the master ramp.
-- Render streams pull from per-source rings through a drift-correcting reader: target fill 20 ms (30 ms for outputs into
-  a virtual cable, see [4.1](#41-drift-correction)), maximum 80 ms, rate
+- Render streams pull from per-source rings through a drift-correcting reader: target fill 25 ms on the monitor (Rust engine; the .NET engine keeps 20 ms) and 30 ms for outputs into
+  a virtual cable (see [4.1](#41-drift-correction); Rust `--buffer-ms` overrides both), maximum 80 ms, rate
   correction limited to +-0.5 % ([4.1](#41-drift-correction)). `driftPpm` reports that correction, `fillMs` the smoothed
   fill and `driftSettled` whether the controller has locked.
 - None of this is observable over HTTP with the fixture devices; it is SHOULD-level guidance for a second engine. The
@@ -159,6 +159,12 @@ Rust engine's controller (`rust/crates/legato-engine/src/dsp/drift.rs`, tuned ag
   Realtek output never settles to +-20 ppm because VAC's rate itself wanders (two VAC lines measured -91 and -126 ppm over
   the same 45 s): the median distance to the long-run offset after 10 s is 23 to 71 ppm, with no underruns. VAC into
   VAC has no underruns at the 30 ms target and several at 20 ms.
+- **Monitor buffer and latency.** A 120 s live run with a 20 ms monitor target had 4 monitor underruns (3 in one stall):
+  VAC's clock wanders by +-100 to 500 ppm and its capture arrives in bursts. The Rust monitor target is now 25 ms. The target fill
+  is the latency a source adds on that output, so every ms of buffer is one more ms between a sound and the headphones; the
+  trade is fewer dropouts against a longer delay (25 ms is 5 ms more than before; the cable outputs stay at 30 ms).
+  `--buffer-ms <10..60>` (Rust only, process option, not a setting) sets the target of every output reader: raise it if the
+  monitor still underruns, lower it for less delay. The maximum fill stays 80 ms. Settings schema and API are unchanged.
 
 The .NET engine still uses the older loop (raw fill, a 0.98 one-pole smoother, fixed Kp 0.0026, Ki 8.8e-7): its loop
 time constant is about 15 s, it needs about 60 s to settle and it wanders with the packet phase. It reports `fillMs` and
@@ -474,7 +480,7 @@ The full list of codes is in [API.md "Errors"](API.md#errors).
 ## 14. Process: options, single instance, exit codes
 
 Options (precedence low to high: `appsettings.json`, `AUDIOMIXER_*` environment variables, command line): `--port`
-(default 47800), `--settings`, `--token`, `--no-browser`, `--no-audio`, `--fake-routing`, and the dev/test flags
+(default 47800), `--settings`, `--token`, `--no-browser`, `--no-audio`, `--fake-routing`, `--buffer-ms` (Rust engine only: drift-reader target fill in ms, 10 to 60, see 4.1; invalid values exit 2), and the dev/test flags
 `--fixture-devices`, `--fixture-silent`, `--no-rename-helper`, `--sonar-db` (conformance/README.md) and `--allow-rename-helper` (lets a `--no-audio`
 or `--fake-routing` instance use the rename helper, which those flags otherwise disable). Environment booleans are on for any
 non-empty value except `0`.
@@ -487,7 +493,7 @@ non-empty value except `0`.
 |---|---|---|
 | 0 | Normal shutdown. Or another audiomixer already serves the port: the new process hands over and exits at once, without opening any audio stream. | stdout: `audiomixer is already running at http://127.0.0.1:<port>/`, plus ` - opening it` when it opens the browser on the running instance (not with `--no-browser`). Nothing else. |
 | 1 | The port is held by a program that is not audiomixer. | stderr: `audiomixer cannot start: port <port> is in use by another program. Free it, or pick another port with --port <number>.` |
-| 2 | Invalid options: `--port` not an integer in 1..65535, or a `--token` / `AUDIOMIXER_TOKEN` override that is not 16..200 characters of `A-Z a-z 0-9 - _`. Checked first, so this wins over 0 and 1. | stderr: one line starting `audiomixer cannot start: `. The rejected token is never printed. |
+| 2 | Invalid options: `--port` not an integer in 1..65535, `--buffer-ms` outside 10..60, or a `--token` / `AUDIOMIXER_TOKEN` override that is not 16..200 characters of `A-Z a-z 0-9 - _`. Checked first, so this wins over 0 and 1. | stderr: one line starting `audiomixer cannot start: `. The rejected token is never printed. |
 
 **Single instance** (one per port): take the per-user named mutex `Local\audiomixer-<port>`; probe
 `GET http://127.0.0.1:<port>/api/v1/health` (2 s timeout): a 200 whose JSON object has `status`, `version`, `backend` and

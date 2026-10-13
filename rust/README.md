@@ -29,5 +29,5 @@ powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl rust -Exe
 ```
 
 The executable takes the same options as the .NET app (`--port`, `--settings`, `--token`, `--no-browser`, `--no-audio`,
-`--fake-routing`, `--fixture-devices`, `--no-rename-helper`, `--allow-rename-helper`, `--sonar-db`, and the `AUDIOMIXER_*`
+`--fake-routing`, `--buffer-ms` (10 to 60; drift-reader target fill of every output), `--fixture-devices`, `--no-rename-helper`, `--allow-rename-helper`, `--sonar-db`, and the `AUDIOMIXER_*`
 variables) and uses the same settings file, `presets.json` and messages.

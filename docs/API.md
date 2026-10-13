@@ -388,7 +388,7 @@ Errors:
 
 `GET /health` always returns HTTP 200 with a body, also when the status is `down`. A UI needs that body to show what is wrong, and a load balancer style check that wants a failing code can test `status` itself. It needs no token. Only an unreachable server gives a non-200 result.
 
-`EngineStream.driftPpm` is the clock-drift correction of a render stream, in parts per million. `fillMs` is the lowest smoothed buffer fill among the sources the stream plays (the target is 20 ms; a value near 0 means underruns are close) and `driftSettled` says whether every playing source's drift controller has locked (see BEHAVIOUR.md 4.1). All three are `null` for capture streams; `fillMs` and `driftSettled` are also `null` while no source plays or when the engine does not track them.
+`EngineStream.driftPpm` is the clock-drift correction of a render stream, in parts per million. `fillMs` is the lowest smoothed buffer fill among the sources the stream plays (the target is 25 ms on the Rust monitor, 30 ms on virtual-cable outputs and 20 ms on .NET; a value near 0 means underruns are close) and `driftSettled` says whether every playing source's drift controller has locked (see BEHAVIOUR.md 4.1). All three are `null` for capture streams; `fillMs` and `driftSettled` are also `null` while no source plays or when the engine does not track them.
 
 ## Events (WebSocket)
 

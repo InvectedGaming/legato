@@ -13,7 +13,7 @@
 
 use crate::dsp::cells::{AtomicF32, PeakCell};
 use crate::dsp::convert::{mix_ramp, ramp_and_clip};
-use crate::dsp::drift::{DriftReader, DriftTuning, ReaderStats, MAX_MS, VIRTUAL_TARGET_MS};
+use crate::dsp::drift::{target_ms_or_override, DriftReader, DriftTuning, ReaderStats, MAX_MS, MONITOR_TARGET_MS, VIRTUAL_TARGET_MS};
 use crate::dsp::eq::{EqParams, EqProcessor};
 use crate::dsp::mailbox::{mailbox, Reader, Writer};
 use crate::dsp::mic::{MicChain, MicChainConfig, MicMeterCells};
@@ -230,8 +230,10 @@ impl OutputProc {
 /// bursty timing needs a deeper cushion and a gentler loop (BEHAVIOUR.md 4.1).
 fn reader_for(bus: Bus, rx: Consumer) -> DriftReader {
     match bus {
-        Bus::Monitor => DriftReader::new(rx),
-        Bus::Stream | Bus::MicOut => DriftReader::with_limits(rx, VIRTUAL_TARGET_MS, MAX_MS).with_tuning(DriftTuning::VIRTUAL_OUTPUT),
+        Bus::Monitor => DriftReader::with_limits(rx, target_ms_or_override(MONITOR_TARGET_MS), MAX_MS),
+        Bus::Stream | Bus::MicOut => {
+            DriftReader::with_limits(rx, target_ms_or_override(VIRTUAL_TARGET_MS), MAX_MS).with_tuning(DriftTuning::VIRTUAL_OUTPUT)
+        }
     }
 }
 

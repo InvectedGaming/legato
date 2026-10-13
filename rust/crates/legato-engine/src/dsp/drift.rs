@@ -22,13 +22,14 @@
 //! - **Slew limit.** The correction moves at most 2000 ppm/s (3.5 cents per second), so retuning is inaudible.
 //! - **Virtual-cable outputs** ([`DriftTuning::VIRTUAL_OUTPUT`], [`VIRTUAL_TARGET_MS`]): VAC's events come in bursts, so
 //!   readers that render into a cable keep 30 ms and acquire at 0.5 rad/s (the live-trace replays in `tests/drift_sim.rs`).
+//! - The monitor target is [`MONITOR_TARGET_MS`] (25 ms); `--buffer-ms` overrides every output ([`set_buffer_override_ms`]).
 //! - The integral term is the drift estimate; it survives a re-prime after an idle source (the clocks did not change) and
 //!   is cleared only by [`DriftReader::reset`] (a stream restart, possibly on another device).
 
 use super::cells::AtomicF64;
 use super::ring::{clock_us, Consumer};
 use super::CHANNELS;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
 const MAX_CORRECTION: f64 = 0.005;
@@ -95,7 +96,28 @@ pub const TARGET_MS: f64 = 20.0;
 /// Target fill of readers that render into a virtual cable: VAC capture and render events both come in bursts (30 ms
 /// peak to peak within 200 ms in the live traces), so 20 ms underruns.
 pub const VIRTUAL_TARGET_MS: f64 = 30.0;
+/// Target fill of the monitoring output. A 120 s live run at 20 ms had 4 underruns (3 in one stall) because VAC's clock
+/// wanders by +-100 to 500 ppm; 25 ms adds 5 ms of latency to the monitor path.
+pub const MONITOR_TARGET_MS: f64 = 25.0;
 pub const MAX_MS: f64 = 80.0;
+/// Smallest and largest `--buffer-ms` (the maximum fill is [`MAX_MS`], so the target must stay clear of it).
+pub const BUFFER_MS_RANGE: (f64, f64) = (10.0, 60.0);
+
+/// Process-wide `--buffer-ms` override (0 = none), read once when the graph builds its readers.
+static BUFFER_OVERRIDE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Sets the target fill of every output reader built afterwards (`None` restores the defaults).
+pub fn set_buffer_override_ms(ms: Option<f64>) {
+    BUFFER_OVERRIDE_MS.store(ms.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+}
+
+/// The target fill for an output whose default is `default_ms`, after the `--buffer-ms` override.
+pub fn target_ms_or_override(default_ms: f64) -> f64 {
+    match f64::from_bits(BUFFER_OVERRIDE_MS.load(Ordering::Relaxed)) {
+        v if v >= BUFFER_MS_RANGE.0 => v,
+        _ => default_ms,
+    }
+}
 
 /// Health figures of one reader, readable from any thread.
 pub struct ReaderStats {
