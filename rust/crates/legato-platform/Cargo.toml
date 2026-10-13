@@ -1,6 +1,6 @@
 [package]
 name = "legato-platform"
-description = "Legato platform layer: devices, sessions, routing, engine and rename helper behind traits; fixture implementation now, Windows in stage 2b."
+description = "Legato platform layer: devices, sessions, routing, engine and rename helper behind traits; the fixture implementation (Windows: legato-win)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

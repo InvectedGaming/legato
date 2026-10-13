@@ -23,5 +23,8 @@ getrandom = "0.2"
 include_dir = "0.7"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
+[target.'cfg(windows)'.dependencies]
+legato-win = { path = "../legato-win" }
+
 [lints]
 workspace = true

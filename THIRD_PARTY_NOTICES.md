@@ -169,7 +169,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Rust server (`rust/`, the `legato` executable)
 
-The Rust implementation of the API (stage 2a, fixture mode) links the crates below from crates.io. Every one is under MIT,
+The Rust implementation of the API (stage 2a, plus the stage 2b Windows platform layer `legato-win`) links the crates below from crates.io. Every one is under MIT,
 Apache-2.0 or a BSD licence (where a crate offers a choice, the MIT or Apache-2.0 option applies; `memchr` is used under MIT,
 `tinyvec` under MIT or Apache-2.0, `zerocopy` under BSD-2-Clause, MIT or Apache-2.0). `serde_json` is pinned to 1.0.151
 because later versions add `foldhash` (Zlib only) to the `preserve_order` feature. Generated with
@@ -247,16 +247,24 @@ because later versions add `foldhash` (Zlib only) to the `preserve_order` featur
 | typenum | 1.20.1 | MIT OR Apache-2.0 |
 | unicode-general-category | 1.1.0 | Apache-2.0 |
 | unicode-normalization | 0.1.25 | MIT OR Apache-2.0 |
+| windows | 0.62.2 | MIT OR Apache-2.0 |
+| windows-collections | 0.3.2 | MIT OR Apache-2.0 |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 |
+| windows-future | 0.3.2 | MIT OR Apache-2.0 |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 |
+| windows-numerics | 0.3.1 | MIT OR Apache-2.0 |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 |
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 |
+| windows-threading | 0.2.1 | MIT OR Apache-2.0 |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 |
 | zerocopy | 0.8.62 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zmij | 1.0.23 | MIT |
 
-Build-time only (procedural macros, not part of the executable): `proc-macro2`, `quote`, `syn` (MIT OR Apache-2.0) and
-`unicode-ident` ((MIT OR Apache-2.0) AND Unicode-3.0).
+Build-time only (procedural macros, not part of the executable): `proc-macro2`, `quote`, `syn`, `windows-implement`,
+`windows-interface` (MIT OR Apache-2.0) and `unicode-ident` ((MIT OR Apache-2.0) AND Unicode-3.0).
 
 **SQLite**, compiled into the executable by `libsqlite3-sys` (`bundled` feature) for the read-only Sonar import, is in the
 public domain (https://sqlite.org/copyright.html). The .NET build ships the same library through Microsoft.Data.Sqlite.

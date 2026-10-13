@@ -95,6 +95,19 @@ Tests that depend on these exact values have `[fixture]` in their names.
   [`fixtures/sonar-configs.json`](fixtures/sonar-configs.json): user configs for game, chat and mic, one shipped preset
   (media), one unknown role and one row with broken JSON.
 
+### Real devices (opt-in smoke group)
+
+`tests/real-devices.test.ts` starts one instance **without** `--fixture-devices`, so it reads this machine's Windows endpoints
+and app sessions (still `--no-audio --fake-routing --no-rename-helper`: no stream is opened, and Windows routing and device
+names are never changed; the tests only read). It expects Virtual Audio Cable lines 1-6 and at least one real output and
+input, so it is skipped unless `AM_REAL_DEVICES=1`:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl rust -Exe rust\target\release\legato.exe -RealDevices -Filter real-devices
+```
+
+Tests in it are tagged `[real]`.
+
 ## Layout
 
 | Path | What |
