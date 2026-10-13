@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\src\AudioMixer.Engine\AudioMixer.Engine.csproj" />
     <ProjectReference Include="..\..\src\AudioMixer.App\AudioMixer.App.csproj" />
     <ProjectReference Include="..\..\src\AudioMixer.Helper\AudioMixer.Helper.csproj" />
+    <!-- Built first, run as a separate (cold) process by HelperIdentityColdProcessTests. -->
+    <ProjectReference Include="..\AudioMixer.IdentityProbe\AudioMixer.IdentityProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -142,6 +142,15 @@ public class HelperHardeningTests
         await server.StartAsync();
         var r = await server.Client().SendAsync(HelperRequest.Ping());
         Assert.True(r.Ok, r.Message);
+    }
+
+    [Fact]
+    public void Client_sid_is_the_token_user_not_the_token_owner()
+    {
+        // For an elevated admin, TokenOwner is BUILTIN\Administrators; only TokenUser identifies the account.
+        using var me = WindowsIdentity.GetCurrent();
+        Assert.Equal(Me, ImpersonationClientIdentity.TokenUserSid(me.Token));
+        Assert.Null(ImpersonationClientIdentity.TokenUserSid(IntPtr.Zero));
     }
 
     [Fact]

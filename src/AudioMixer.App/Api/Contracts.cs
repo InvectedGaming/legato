@@ -246,7 +246,10 @@ public sealed record Limits(double VolumeMin, double VolumeMax, int NameMaxLengt
 /// <param name="App">Application build version.</param>
 /// <param name="Capabilities">Feature flags.</param>
 /// <param name="Limits">Ranges and ids.</param>
-public sealed record VersionInfo(string Api, string App, Capabilities Capabilities, Limits Limits);
+/// <param name="DeviceRenameError">Why capabilities.deviceRename is false (helper not installed, not reachable, not trusted, or it
+/// refused this account), from the last helper ping; null when it is true. Show it next to the disabled rename controls.
+/// Same as deviceNames.helperError.</param>
+public sealed record VersionInfo(string Api, string App, Capabilities Capabilities, Limits Limits, string? DeviceRenameError = null);
 
 /// <summary>Level meters, 0..1 on a dB scale (see limits.meterFloorDb). Channel values are pre-fader input levels; mix values are post-fader output levels.</summary>
 /// <param name="Game">Game input level.</param>

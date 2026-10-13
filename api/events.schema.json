@@ -3800,6 +3800,7 @@
         "api",
         "app",
         "capabilities",
+        "deviceRenameError",
         "limits"
       ],
       "type": "object",
@@ -3827,6 +3828,13 @@
             }
           ],
           "description": "Ranges and ids."
+        },
+        "deviceRenameError": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why capabilities.deviceRename is false (helper not installed, not reachable, not trusted, or it\r\n            refused this account), from the last helper ping; null when it is true. Show it next to the disabled rename controls.\r\n            Same as deviceNames.helperError."
         }
       },
       "additionalProperties": false,

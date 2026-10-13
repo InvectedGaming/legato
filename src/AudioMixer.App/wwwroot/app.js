@@ -236,7 +236,7 @@ function renderDeviceNames() {
   const d = state.deviceNames;
   if (!d) return;
   const pill = $('#helper-status');
-  pill.textContent = d.helperAvailable ? `helper ${d.helperVersion} (${d.method})` : 'helper not available';
+  pill.textContent = d.helperAvailable ? `helper ${d.helperVersion} (${d.method})` : 'helper not available: ' + (d.helperError || 'unknown reason');
   pill.className = 'pill ' + (d.helperAvailable ? 'ok' : 'bad');
   pill.title = d.helperError || '';
   if (document.activeElement !== $('#reapply')) $('#reapply').checked = d.reapplyOnStart;

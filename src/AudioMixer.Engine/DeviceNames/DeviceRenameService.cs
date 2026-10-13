@@ -62,6 +62,11 @@ public sealed class DeviceRenameService
 
     public HelperStatus Status => Volatile.Read(ref _status);
 
+    /// <summary>Why a ping reply means "unavailable", in words a user can act on.</summary>
+    internal static string PingError(HelperResponse r) => r.Code == HelperErrors.Forbidden
+        ? $"The helper refused this account ({r.Code}): {r.Message} Reinstall it from this Windows account, or see Event Viewer > Application, source \"audiomixer helper\"."
+        : $"The helper answered with an error ({r.Code}): {r.Message}";
+
     /// <summary>Pings the helper and updates <see cref="Status"/>.</summary>
     public async Task<HelperStatus> CheckAsync(CancellationToken ct = default)
     {
@@ -69,7 +74,7 @@ public sealed class DeviceRenameService
         try
         {
             var r = await _client.SendAsync(HelperRequest.Ping(), ct).ConfigureAwait(false);
-            next = r.Ok ? new HelperStatus(true, r.HelperVersion, r.Method, null) : new HelperStatus(false, r.HelperVersion, r.Method, r.Message);
+            next = r.Ok ? new HelperStatus(true, r.HelperVersion, r.Method, null) : new HelperStatus(false, r.HelperVersion, r.Method, PingError(r));
         }
         catch (HelperUnavailableException ex)
         {

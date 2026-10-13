@@ -81,6 +81,8 @@ public sealed class FakeRenameHelper : IRenameHelperClient
     }
 
     public bool Installed { get; set; }
+    /// <summary>Answers every request with "forbidden", like a helper installed for another account.</summary>
+    public bool Refuses { get; set; }
     public RecordingWriter Writer { get; }
     public MemoryOriginals Originals { get; } = new();
     public ListAudit Audit { get; } = new();
@@ -91,6 +93,7 @@ public sealed class FakeRenameHelper : IRenameHelperClient
     {
         if (!Installed) throw new HelperUnavailableException("The rename helper service is not running. Install it in two steps: run scripts\\publish-helper.ps1 in a normal PowerShell, then scripts\\install-helper.ps1 -ManifestSha256 <hash> as administrator.");
         lock (Requests) Requests.Add(request);
+        if (Refuses) return Task.FromResult(HelperResponse.Error(RenameHandler.HelperVersion, "", HelperErrors.Forbidden, "This helper only serves the user who installed it."));
         var frame = HelperProtocol.Encode(request);
         return Task.FromResult(Handler.Handle(frame.AsSpan(4), new ClientInfo(1234, "TEST\\user")));
     }

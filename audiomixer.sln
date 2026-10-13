@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AudioMixer.Helper", "src\Au
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AudioMixer.Helper.Protocol", "src\AudioMixer.Helper.Protocol\AudioMixer.Helper.Protocol.csproj", "{01A8978A-A2F9-4E1B-95A9-39466300B9EA}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AudioMixer.IdentityProbe", "tests\AudioMixer.IdentityProbe\AudioMixer.IdentityProbe.csproj", "{B0451BED-027E-46A9-A2C3-30B95C4D9FA1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -46,6 +48,10 @@ Global
 		{01A8978A-A2F9-4E1B-95A9-39466300B9EA}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{01A8978A-A2F9-4E1B-95A9-39466300B9EA}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{01A8978A-A2F9-4E1B-95A9-39466300B9EA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B0451BED-027E-46A9-A2C3-30B95C4D9FA1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B0451BED-027E-46A9-A2C3-30B95C4D9FA1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B0451BED-027E-46A9-A2C3-30B95C4D9FA1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B0451BED-027E-46A9-A2C3-30B95C4D9FA1}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{43D7037C-A44B-44EA-955D-FD2003418218} = {729F62DC-BEC1-4EB0-8673-28B9CE50DBC2}
@@ -53,5 +59,6 @@ Global
 		{8F22F768-880B-443D-8D0B-43021500C379} = {DD7DE2EF-4B7A-4AC1-BB9C-C8AA89348336}
 		{A143F8EA-ABA7-4A78-9823-BB40ABC92DB3} = {729F62DC-BEC1-4EB0-8673-28B9CE50DBC2}
 		{01A8978A-A2F9-4E1B-95A9-39466300B9EA} = {729F62DC-BEC1-4EB0-8673-28B9CE50DBC2}
+		{B0451BED-027E-46A9-A2C3-30B95C4D9FA1} = {DD7DE2EF-4B7A-4AC1-BB9C-C8AA89348336}
 	EndGlobalSection
 EndGlobal

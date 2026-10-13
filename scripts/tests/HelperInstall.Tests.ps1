@@ -1,4 +1,4 @@
-﻿# Tests for scripts\HelperInstall.psm1 and the install/uninstall entry checks. Runs unelevated, needs no Pester:
+# Tests for scripts\HelperInstall.psm1 and the install/uninstall entry checks. Runs unelevated, needs no Pester:
 #   powershell -ExecutionPolicy Bypass -File scripts\tests\HelperInstall.Tests.ps1
 # Exit code = number of failed tests. Creates and removes folders under %TEMP% only; installs nothing.
 $ErrorActionPreference = 'Stop'
@@ -348,6 +348,22 @@ Test 'Clear-DotnetEnvironment removes runtime redirection variables' {
     }
 }
 
+Write-Host 'Install ping verdict'
+Test 'ping ok for the served account is a pass' {
+    Assert-True (Get-PingVerdict -ExitCode 0 -AllowedSid $me -CallerSid $me).Ok
+}
+Test 'forbidden for the served account is a failure that names the identity check (regression 2026-10-12)' {
+    $v = Get-PingVerdict -ExitCode 5 -AllowedSid $me -CallerSid $me
+    Assert-True (-not $v.Ok)
+    Assert-True ($v.Message -like '*identity check*') $v.Message
+}
+Test 'forbidden for another installing account is expected' {
+    Assert-True (Get-PingVerdict -ExitCode 5 -AllowedSid 'S-1-5-21-1-2-3-1001' -CallerSid $me).Ok
+}
+Test 'unreachable, untrusted and other errors fail with distinct messages' {
+    $m = foreach ($code in 3, 4, 1) { $v = Get-PingVerdict -ExitCode $code -AllowedSid $me -CallerSid $me; Assert-True (-not $v.Ok); $v.Message }
+    Assert-Equal 3 @($m | Select-Object -Unique).Count
+}
 # Cleanup: we own everything under $tempRoot; reset DACLs we changed, then delete.
 Get-ChildItem -LiteralPath $tempRoot -Directory -Force | ForEach-Object {
     if (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { [IO.Directory]::Delete($_.FullName); return }

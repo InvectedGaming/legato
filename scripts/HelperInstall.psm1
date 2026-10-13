@@ -471,4 +471,23 @@ function Remove-StaleInstallFolders([Parameter(Mandatory)][string]$AppRoot) {
     }
 }
 
+# Turns the exit code of "AudioMixer.Helper.exe --ping" (run by install-helper.ps1 as the installing account) into a verdict.
+# Exit codes: 0 ok, 1 refused for another reason, 3 unreachable, 4 untrusted server, 5 forbidden (not the served account).
+# Returns @{ Ok; Message }. Ok is true only when the service answered AND its identity check accepted the caller, which
+# proves the check works for the served account. When the installer is another account (-AllowedUserSid), "forbidden" is
+# the expected answer and also proves the service is up and checking.
+function Get-PingVerdict([int]$ExitCode, [Parameter(Mandatory)][string]$AllowedSid, [Parameter(Mandatory)][string]$CallerSid) {
+    $sameUser = $AllowedSid -eq $CallerSid
+    switch ($ExitCode) {
+        0 { return @{ Ok = $true; Message = 'The service answered the ping and accepted this account.' } }
+        5 {
+            if (-not $sameUser) { return @{ Ok = $true; Message = 'The service answered and, as expected, refused this account (it serves only the allowed user).' } }
+            return @{ Ok = $false; Message = 'The service answered but refused the account it is meant to serve: its client identity check is failing. See Event Viewer > Application, source "audiomixer helper".' }
+        }
+        3 { return @{ Ok = $false; Message = 'The service is running but its pipe is not reachable. See Event Viewer > Application, source "audiomixer helper".' } }
+        4 { return @{ Ok = $false; Message = 'The pipe is not served by the installed helper service as LocalSystem. Do not use it; check for another process holding the pipe name.' } }
+        default { return @{ Ok = $false; Message = "The service answered the ping with an error (exit code $ExitCode). See Event Viewer > Application, source ""audiomixer helper""." } }
+    }
+}
+
 Export-ModuleMember -Function *
