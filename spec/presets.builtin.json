@@ -1,0 +1,314 @@
+{
+  "$comment": "Built-in EQ presets (docs/BEHAVIOUR.md \"Built-in presets\"). Normative: GET /api/v1/presets lists exactly these first, in this order, with exactly these values (the Preset shape of api/openapi.json). The .NET implementation loads this file (embedded resource); other implementations may embed it or generate code from it.",
+  "version": 1,
+  "presets": [
+    {
+      "id": "flat",
+      "name": "Flat",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": null,
+      "eq": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "bass-boost",
+      "name": "Bass Boost",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": null,
+      "eq": {
+        "enabled": true,
+        "preamp": -2,
+        "bassBoost": 6,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "bright",
+      "name": "Bright",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": null,
+      "eq": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 5,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 2, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "loudness",
+      "name": "Loudness",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": null,
+      "eq": {
+        "enabled": true,
+        "preamp": -3,
+        "bassBoost": 5,
+        "trebleBoost": 4,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "footsteps",
+      "name": "Footsteps",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "game",
+      "eq": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": -4, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": -3, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 3, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 5, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 2, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "voice-clarity",
+      "name": "Voice Clarity",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "chat",
+      "eq": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 4,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "highPass", "frequency": 80, "gain": 0, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": -2, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "movie-dialog",
+      "name": "Movie Dialog",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "media",
+      "eq": {
+        "enabled": true,
+        "preamp": -2,
+        "bassBoost": 2,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": -2, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 2, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 3, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 2, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "channel"
+    },
+    {
+      "id": "mic-flat",
+      "name": "Flat",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "mic",
+      "eq": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": false,
+        "bands": [
+          { "enabled": true, "type": "peaking", "frequency": 31, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "mic"
+    },
+    {
+      "id": "mic-broadcast",
+      "name": "Broadcast",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "mic",
+      "eq": {
+        "enabled": true,
+        "preamp": -2,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": false,
+        "bands": [
+          { "enabled": true, "type": "highPass", "frequency": 90, "gain": 0, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 140, "gain": 2, "q": 1 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 350, "gain": -3, "q": 1.2 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 3, "q": 1 },
+          { "enabled": true, "type": "highShelf", "frequency": 10000, "gain": 2, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "mic"
+    },
+    {
+      "id": "mic-warm",
+      "name": "Warm",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "mic",
+      "eq": {
+        "enabled": true,
+        "preamp": -2,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": false,
+        "bands": [
+          { "enabled": true, "type": "highPass", "frequency": 70, "gain": 0, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "lowShelf", "frequency": 200, "gain": 3, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 5000, "gain": -2, "q": 1 },
+          { "enabled": true, "type": "peaking", "frequency": 8000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "mic"
+    },
+    {
+      "id": "mic-clarity",
+      "name": "Clarity",
+      "builtIn": true,
+      "origin": "builtIn",
+      "channel": "mic",
+      "eq": {
+        "enabled": true,
+        "preamp": -1,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 4,
+        "limiter": false,
+        "bands": [
+          { "enabled": true, "type": "highPass", "frequency": 100, "gain": 0, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 62, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 125, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 250, "gain": -3, "q": 1 },
+          { "enabled": true, "type": "peaking", "frequency": 500, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 1000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 2000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "peaking", "frequency": 4000, "gain": 0, "q": 1.41 },
+          { "enabled": true, "type": "highShelf", "frequency": 8000, "gain": 1.5, "q": 0.7071 },
+          { "enabled": true, "type": "peaking", "frequency": 16000, "gain": 0, "q": 1.41 }
+        ]
+      },
+      "category": "mic"
+    }
+  ]
+}

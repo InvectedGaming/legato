@@ -18,6 +18,12 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = Ar
 builder.Configuration.AddInMemoryCollection(MixerHostOptions.FromEnvironment());
 builder.Configuration.AddCommandLine(MixerHostOptions.NormalizeArgs(args), MixerHostOptions.SwitchMappings);
 builder.Services.Configure<MixerHostOptions>(builder.Configuration.GetSection(MixerHostOptions.Section));
+// Bad options stop the app before anything starts: one line on stderr, exit code 2 (docs/BEHAVIOUR.md "Process exit codes").
+if (MixerHostOptions.Validate(builder.Configuration) is { } configError)
+{
+    Console.Error.WriteLine($"audiomixer cannot start: {configError}");
+    return MixerHostOptions.ExitInvalidArguments;
+}
 
 builder.WebHost.ConfigureKestrel((ctx, k) =>
 {
@@ -84,22 +90,23 @@ if (app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>
     switch (await SingleInstance.CheckAsync(opts.Port))
     {
         case StartupCheck.AlreadyRunning:
-            Console.WriteLine($"audiomixer is already running at {existing}" + (opts.OpenBrowser ? " � opening it" : ""));
+            Console.WriteLine($"audiomixer is already running at {existing}" + (opts.OpenBrowser ? " - opening it" : ""));
             if (opts.OpenBrowser)
             {
                 try { Process.Start(new ProcessStartInfo(existing) { UseShellExecute = true }); }
                 catch (Exception ex) { Console.Error.WriteLine($"Could not open the browser: {ex.Message}"); }
             }
-            return 0;
+            return MixerHostOptions.ExitOk;
         case StartupCheck.PortBusy:
             Console.Error.WriteLine($"audiomixer cannot start: port {opts.Port} is in use by another program. Free it, or pick another port with --port <number>.");
-            return 1;
+            return MixerHostOptions.ExitPortBusy;
     }
 }
 
 app.UseMiddleware<ProblemMiddleware>();
 app.UseMiddleware<SameOriginMiddleware>();
 app.UseMiddleware<ApiTokenMiddleware>();
+app.UseMiddleware<DuplicatePropertyMiddleware>(); // a JSON body with a repeated property is 400 bad_request
 app.UseStatusCodePages(); // bodiless 404/405 under /api become problem+json
 app.UseMiddleware<IndexPageMiddleware>(); // serves index.html with the API token injected (same-origin loads only)
 app.UseStaticFiles();

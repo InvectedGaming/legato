@@ -62,8 +62,11 @@ test("restore emits deltas, so the version goes up when something changed", asyn
   expect((await ctx.api.get("/api/v1/channels/aux")).json.monitoring.volume).toBe(100);
 });
 
+test("a document of the wrong JSON type is 400 bad_request", async () => {
+  expectProblem(await ctx.api.put("/api/v1/settings", { document: 5 }), 400, "bad_request");
+});
+
 test.each([
-  [{ document: 5 }, "document"],
   [{}, "document"],
   [{ document: null }, "document"],
 ])("validation: %j is 400 validation_failed", async (body, field) => {

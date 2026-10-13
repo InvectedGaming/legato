@@ -26,9 +26,11 @@ public static class MicProcessingMapper
             : null;
         var active = status is null;
         var resampled = running && rate != NoiseSuppressor.SampleRate && NoiseSuppressor.SupportsRate(rate);
-        var nsLatency = Math.Round(NoiseSuppressor.LatencyMsAt(running ? rate : NoiseSuppressor.SampleRate), 2);
+        var nsLatency = MeterScale.Round(NoiseSuppressor.LatencyMsAt(running ? rate : NoiseSuppressor.SampleRate), 2);
         var c = p.Compressor;
-        var eff = MicChainConfig.From(p).Compressor;
+        var eff = c.Mode == CompressorMode.Manual
+            ? SimpleCompressor.Manual(c.ThresholdDb, c.Ratio, c.AttackMs, c.ReleaseMs, c.KneeDb, c.MakeupDb)
+            : SimpleCompressor.Effective(c.Amount);
         return new MicProcessing(p.Enabled, Enum.GetValues<MicStageId>(), active ? nsLatency : 0,
             new MicInputGain(p.InputGain.Enabled, p.InputGain.GainDb),
             new MicHighPass(p.HighPass.Enabled, p.HighPass.FrequencyHz),
@@ -37,17 +39,15 @@ public static class MicProcessingMapper
             new MicGate(p.Gate.Enabled, p.Gate.ThresholdDb, p.Gate.HysteresisDb, p.Gate.AttackMs, p.Gate.HoldMs, p.Gate.ReleaseMs, p.Gate.RangeDb),
             new MicCompressor(c.Enabled, c.Mode == CompressorMode.Manual ? MicCompressorMode.Manual : MicCompressorMode.Simple, c.Amount,
                 c.ThresholdDb, c.Ratio, c.AttackMs, c.ReleaseMs, c.KneeDb, c.MakeupDb,
-                new MicCompressorParams(R(eff.ThresholdDb), R(eff.Ratio), R(eff.AttackMs), R(eff.ReleaseMs), R(eff.KneeDb), R(eff.MakeupDb))),
+                new MicCompressorParams(eff.ThresholdDb, eff.Ratio, eff.AttackMs, eff.ReleaseMs, eff.KneeDb, eff.MakeupDb)),
             new MicLimiter(p.Limiter.Enabled, p.Limiter.CeilingDb, p.Limiter.ReleaseMs));
     }
 
-    private static double R(float v) => Math.Round(v, 2);
-
-    private static double Db(float v) => float.IsFinite(v) ? Math.Round(Math.Max(0, v), 1) : 0;
+    private static double Db(float v) => float.IsFinite(v) ? MeterScale.Round(Math.Max(0, v), 1) : 0;
 
     public static MicMeters Meters(MicProcessingMeters m) => new(m.Active, MeterScale.ToLevel(m.Input), MeterScale.ToLevel(m.Output), m.GateOpen,
         Db(m.GateReductionDb), Db(m.CompressorReductionDb), Db(m.LimiterReductionDb),
-        m.VoiceProbability is { } v && float.IsFinite(v) ? Math.Round(Math.Clamp(v, 0, 1), 3) : null);
+        m.VoiceProbability is { } v && float.IsFinite(v) ? MeterScale.Round(Math.Clamp(v, 0, 1), 3) : null);
 
     private static MicParamRange Rg(ParamRange r) => new(r.Min, r.Max);
 

@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "chatMix": 1,
+  "mic": {
+    "main": { "volume": 100, "muted": true },
+    "processing": {
+      "enabled": true,
+      "inputGain": { "enabled": true, "gainDb": 6 },
+      "gate": { "thresholdDb": -42, "holdMs": 250 },
+      "compressor": { "mode": "Manual", "thresholdDb": -24, "ratio": 4, "attackMs": 3, "releaseMs": 200, "kneeDb": 3, "makeupDb": 5 }
+    }
+  }
+}

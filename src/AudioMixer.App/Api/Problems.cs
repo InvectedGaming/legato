@@ -181,3 +181,59 @@ public sealed class ProblemMiddleware
         }
     }
 }
+
+/// <summary>
+/// Rejects a JSON request body that repeats a property name in any object (400 bad_request), so every implementation reads a body
+/// the same way (System.Text.Json would silently keep the last value; most other parsers reject it). Runs after the token check.
+/// docs/BEHAVIOUR.md "Request bodies".
+/// </summary>
+public sealed class DuplicatePropertyMiddleware
+{
+    private const int MaxInspectedBytes = 1 << 20;
+    private readonly RequestDelegate _next;
+
+    public DuplicatePropertyMiddleware(RequestDelegate next) => _next = next;
+
+    public async Task InvokeAsync(HttpContext ctx)
+    {
+        var req = ctx.Request;
+        if (req.Path.StartsWithSegments(ApiEndpoints.Prefix) && req.HasJsonContentType() && req.ContentLength is null or > 0 and <= MaxInspectedBytes)
+        {
+            req.EnableBuffering();
+            using var ms = new MemoryStream();
+            await req.Body.CopyToAsync(ms, ctx.RequestAborted);
+            req.Body.Position = 0;
+            if (FindDuplicate(ms.GetBuffer().AsSpan(0, (int)ms.Length)) is { } name)
+            {
+                await ProblemWriter.WriteAsync(ctx, 400, ProblemCodes.BadRequest, $"Property '{name}' appears more than once in one object.");
+                return;
+            }
+        }
+        await _next(ctx);
+    }
+
+    /// <summary>The first property name repeated within one object, or null. Malformed JSON returns null (binding reports it).</summary>
+    public static string? FindDuplicate(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Disallow });
+        var stack = new Stack<HashSet<string>?>();
+        try
+        {
+            while (reader.Read())
+            {
+                switch (reader.TokenType)
+                {
+                    case JsonTokenType.StartObject: stack.Push(new HashSet<string>(StringComparer.Ordinal)); break;
+                    case JsonTokenType.StartArray: stack.Push(null); break;
+                    case JsonTokenType.EndObject or JsonTokenType.EndArray: stack.Pop(); break;
+                    case JsonTokenType.PropertyName:
+                        var name = reader.GetString()!;
+                        if (stack.Peek() is { } seen && !seen.Add(name)) return name;
+                        break;
+                }
+            }
+        }
+        catch (JsonException) { }
+        return null;
+    }
+}

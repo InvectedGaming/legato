@@ -128,7 +128,8 @@ public class DeviceRenameApiTests
         using var host = new ApiTestHost { HelperInstalled = true };
         var c = host.Client();
         await c.PatchAsync("/api/v1/channels/aux", Body("""{"name":"A display name of thirty-six chars!!"}"""));
-        await Problem(await c.PostAsync("/api/v1/channels/aux/rename-device", Body("{}")), 400, ProblemCodes.BadRequest);
+        var p = await Problem(await c.PostAsync("/api/v1/channels/aux/rename-device", Body("{}")), 400, ProblemCodes.ValidationFailed);
+        Assert.True(p["errors"]!.AsObject().ContainsKey("name")); // the derived name is the invalid field
         await Problem(await c.PostAsync("/api/v1/channels/stream/rename-device", Body("{}")), 404, ProblemCodes.NotFound);
     }
 

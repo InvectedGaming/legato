@@ -39,7 +39,7 @@ Options (command line, environment variable, or the `AudioMixer` section in `app
 | `--fixture-devices` | `AUDIOMIXER_FIXTURE_DEVICES=1` | Dev/test: fixed fake devices, app sessions and a fake running engine instead of Windows (the conformance suite's fixture, see [conformance/README.md](conformance/README.md)). Implies `--no-rename-helper`. |
 | `--sonar-db path` | `AUDIOMIXER_SONAR_DB` | Dev/test: read "Import from Sonar" from this SQLite file instead of SteelSeries Sonar's database. |
 
-One instance per port: a second launch on a port where audiomixer already runs opens that one in the browser (unless `--no-browser`) and exits with code 0. If another program holds the port, it exits with code 1 and says so.
+One instance per port: a second launch on a port where audiomixer already runs opens that one in the browser (unless `--no-browser`) and exits with code 0. If another program holds the port, it exits with code 1 and says so. Invalid options (a bad `--port` or `--token`) exit with code 2 before anything starts (docs/BEHAVIOUR.md).
 
 Settings are saved in `%APPDATA%\audiomixer\settings.json`, EQ presets in `presets.json` in the same folder.
 
@@ -161,7 +161,7 @@ The VAC code sits behind `IVirtualDriverBackend`. A different virtual driver can
 
 ## Mixes
 
-- **Monitoring** goes to your headphones (default: Arctis Nova 7 headphones). It mixes each channel's Monitor fader, the ChatMix balance, and mic sidetone (off by default). The master Monitor fader sets the overall level.
+- **Monitoring** goes to your headphones (until you pick one, the Windows default output). It mixes each channel's Monitor fader, the ChatMix balance, and mic sidetone (off by default). The master Monitor fader sets the overall level.
 - **Streaming** goes to Line 6. It mixes each channel's Stream fader and the mic's Stream fader. The master Stream fader sets the overall level.
 - **ChatMix** affects monitoring only. You pick the two channels (the pair, Game and Chat by default; for example Chat and Media) with the two drop-downs at the ends of the slider. In the centre, both are at 100%. Left end = left channel 100% and right silent; right end = right channel 100% and left silent. The side you move away from stays at 100% and the other fades linearly (in amplitude) to zero. Channels outside the pair are not affected. Changing the pair applies at once without clicks.
 - The Mic "Mic" fader and mute control what Line 5 receives. Muting the mic also mutes it in the sidetone and streaming mixes.

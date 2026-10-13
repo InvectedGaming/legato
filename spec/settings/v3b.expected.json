@@ -1,0 +1,544 @@
+{
+  "version": 4,
+  "displayNames": {
+    "Game": "Game",
+    "Chat": "Chat",
+    "Media": "Media",
+    "Aux": "Aux",
+    "Mic": "Mic",
+    "Stream": "Stream"
+  },
+  "channels": {
+    "Game": {
+      "monitor": {
+        "volume": 100,
+        "muted": false
+      },
+      "stream": {
+        "volume": 100,
+        "muted": false
+      }
+    },
+    "Chat": {
+      "monitor": {
+        "volume": 100,
+        "muted": false
+      },
+      "stream": {
+        "volume": 100,
+        "muted": false
+      }
+    },
+    "Media": {
+      "monitor": {
+        "volume": 100,
+        "muted": false
+      },
+      "stream": {
+        "volume": 100,
+        "muted": false
+      }
+    },
+    "Aux": {
+      "monitor": {
+        "volume": 100,
+        "muted": false
+      },
+      "stream": {
+        "volume": 100,
+        "muted": false
+      }
+    }
+  },
+  "master": {
+    "monitor": {
+      "volume": 100,
+      "muted": false
+    },
+    "stream": {
+      "volume": 100,
+      "muted": false
+    },
+    "outputDeviceId": null,
+    "outputDeviceName": null
+  },
+  "mic": {
+    "inputDeviceId": null,
+    "inputDeviceName": null,
+    "main": {
+      "volume": 100,
+      "muted": false
+    },
+    "monitor": {
+      "volume": 50,
+      "muted": true
+    },
+    "stream": {
+      "volume": 100,
+      "muted": false
+    },
+    "processing": {
+      "enabled": true,
+      "inputGain": {
+        "enabled": true,
+        "gainDb": 0
+      },
+      "highPass": {
+        "enabled": true,
+        "frequencyHz": 80
+      },
+      "noiseSuppression": {
+        "enabled": true,
+        "strength": 100
+      },
+      "gate": {
+        "enabled": true,
+        "thresholdDb": -50,
+        "hysteresisDb": 6,
+        "attackMs": 1,
+        "holdMs": 100,
+        "releaseMs": 150,
+        "rangeDb": -60
+      },
+      "compressor": {
+        "enabled": true,
+        "mode": "Simple",
+        "amount": 60,
+        "thresholdDb": -18,
+        "ratio": 3,
+        "attackMs": 5,
+        "releaseMs": 120,
+        "kneeDb": 6,
+        "makeupDb": 0
+      },
+      "limiter": {
+        "enabled": true,
+        "ceilingDb": -1,
+        "releaseMs": 50
+      }
+    }
+  },
+  "chatMix": 0,
+  "chatMixLeft": "Game",
+  "chatMixRight": "Chat",
+  "appAssignments": {},
+  "windowsDeviceNames": {},
+  "reapplyDeviceNames": true,
+  "eq": {
+    "Chat": {
+      "presetId": null,
+      "values": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 2,
+        "limiter": true,
+        "bands": [
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 31,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 62,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 125,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 250,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 500,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 1000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 2000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 4000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 8000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 16000,
+            "gain": 0,
+            "q": 1.41
+          }
+        ]
+      }
+    },
+    "Mic": {
+      "presetId": "mic-broadcast",
+      "values": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 3,
+        "voiceClarity": 0,
+        "limiter": false,
+        "bands": [
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 31,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 62,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 125,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 250,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 500,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 1000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 2000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 4000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 8000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 16000,
+            "gain": 0,
+            "q": 1.41
+          }
+        ]
+      }
+    },
+    "Game": {
+      "presetId": "flat",
+      "values": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 31,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 62,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 125,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 250,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 500,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 1000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 2000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 4000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 8000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 16000,
+            "gain": 0,
+            "q": 1.41
+          }
+        ]
+      }
+    },
+    "Media": {
+      "presetId": "flat",
+      "values": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 31,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 62,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 125,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 250,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 500,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 1000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 2000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 4000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 8000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 16000,
+            "gain": 0,
+            "q": 1.41
+          }
+        ]
+      }
+    },
+    "Aux": {
+      "presetId": "flat",
+      "values": {
+        "enabled": true,
+        "preamp": 0,
+        "bassBoost": 0,
+        "trebleBoost": 0,
+        "voiceClarity": 0,
+        "limiter": true,
+        "bands": [
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 31,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 62,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 125,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 250,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 500,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 1000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 2000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 4000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 8000,
+            "gain": 0,
+            "q": 1.41
+          },
+          {
+            "enabled": true,
+            "type": "Peaking",
+            "frequency": 16000,
+            "gain": 0,
+            "q": 1.41
+          }
+        ]
+      }
+    }
+  }
+}

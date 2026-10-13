@@ -57,7 +57,15 @@ public static class DeviceRenameApi
             else if (NameRules.IsDriverLabel(n)) v.Add("name", "Driver labels such as \"Line 3\" are reserved; use restore.");
         }
         v.ThrowIfAny();
-        var r = await svc.RenameAsync(channel, body.Name, restore, ct);
+        LineRenameResultDto r;
+        try { r = await svc.RenameAsync(channel, body.Name, restore, ct); }
+        catch (Exception ex) when (ex is ArgumentException or HelperRejectedException { Code: HelperErrors.InvalidName })
+        {
+            // The name was omitted and the channel's display name is not a valid Windows name, or the helper rejected the name:
+            // still a validation problem with the name field (docs/API.md "Errors"), never bad_request (which means a malformed body).
+            throw new ApiException(400, ProblemCodes.ValidationFailed, "One or more fields are invalid.",
+                new Dictionary<string, string[]> { ["name"] = [ex.Message] });
+        }
         var names = t.Publish().DeviceNames;
         return new DeviceRenameResult(r.Line, Target(r.Channel), r.Name,
             r.Endpoints.Select(e => new RenamedEndpoint(e.EndpointId, e.Flow == EndpointFlow.Render ? StreamDirection.Render : StreamDirection.Capture,
@@ -78,7 +86,7 @@ public static class DeviceRenameApi
         {
             HelperUnavailableException => (503, ProblemCodes.HelperUnavailable),
             HelperRejectedException { Code: HelperErrors.RateLimited } => (429, ProblemCodes.RateLimited),
-            HelperRejectedException { Code: HelperErrors.InvalidName } => (400, ProblemCodes.BadRequest),
+            HelperRejectedException { Code: HelperErrors.InvalidName } => (400, ProblemCodes.ValidationFailed), // only reached outside Rename, which adds errors
             HelperRejectedException { Code: HelperErrors.Failed } => (502, ProblemCodes.HelperFailed),
             HelperRejectedException => (409, ProblemCodes.Conflict),
             _ => (0, ""),

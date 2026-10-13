@@ -56,15 +56,21 @@ public static class ApiEvents
 
 public static class ApiJson
 {
-    /// <summary>Wire format: camelCase properties, camelCase enum strings (no integers), nulls written, unknown request properties rejected.</summary>
+    /// <summary>
+    /// Wire format: camelCase properties, camelCase enum strings (no integers), nulls written, unknown request properties rejected.
+    /// Requests are matched exactly (docs/BEHAVIOUR.md "Request bodies"): property names and enum strings are case-sensitive and
+    /// numbers must be JSON numbers (the ASP.NET "web" defaults would accept "Monitoring", "Peaking" and "50").
+    /// </summary>
     public static void Configure(JsonSerializerOptions o)
     {
         o.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+        o.PropertyNameCaseInsensitive = false;
+        o.NumberHandling = JsonNumberHandling.Strict;
         o.DictionaryKeyPolicy = JsonNamingPolicy.CamelCase;
         o.DefaultIgnoreCondition = JsonIgnoreCondition.Never;
         o.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
         o.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping; // JSON is never embedded in HTML; keep names readable
-        o.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        o.Converters.Add(new ExactEnumConverter());
     }
 
     public static readonly JsonSerializerOptions Options = Create();
@@ -77,4 +83,45 @@ public static class ApiJson
     }
 
     public static string Serialize(ApiEvent e) => JsonSerializer.Serialize(e, Options);
+}
+
+/// <summary>
+/// Enums as lower-camelCase strings, read case-sensitively: <c>"peaking"</c> is a band type, <c>"Peaking"</c> and <c>3</c> are
+/// errors (400 bad_request). <see cref="JsonStringEnumConverter"/> always reads case-insensitively, so the API uses this instead.
+/// </summary>
+public sealed class ExactEnumConverter : JsonConverterFactory
+{
+    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsEnum;
+
+    public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
+        (JsonConverter)Activator.CreateInstance(typeof(Exact<>).MakeGenericType(typeToConvert))!;
+
+    private sealed class Exact<T> : JsonConverter<T> where T : struct, Enum
+    {
+        private static readonly Dictionary<string, T> ByName = Enum.GetValues<T>().ToDictionary(Name, v => v, StringComparer.Ordinal);
+        private static readonly Dictionary<T, string> ByValue = Enum.GetValues<T>().ToDictionary(v => v, Name);
+
+        private static string Name(T v)
+        {
+            var s = v.ToString();
+            return char.ToLowerInvariant(s[0]) + s[1..];
+        }
+
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType != JsonTokenType.String) throw new JsonException($"Expected a string for {typeof(T).Name}.");
+            return Parse(reader.GetString());
+        }
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(ByValue.TryGetValue(value, out var s) ? s : throw new JsonException($"Undefined {typeof(T).Name} value {value}."));
+
+        public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Parse(reader.GetString());
+
+        public override void WriteAsPropertyName(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            writer.WritePropertyName(ByValue[value]);
+
+        private static T Parse(string? s) =>
+            s is not null && ByName.TryGetValue(s, out var v) ? v : throw new JsonException($"'{s}' is not a valid {typeof(T).Name} value.");
+    }
 }

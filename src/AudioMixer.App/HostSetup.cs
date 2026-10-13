@@ -58,6 +58,28 @@ public sealed class MixerHostOptions
     /// <summary>Dev/test only (--sonar-db / AUDIOMIXER_SONAR_DB): read the Sonar import from this database file instead of Sonar's own.</summary>
     public string? SonarDbPath { get; set; }
 
+    /// <summary>
+    /// Validates the configuration before anything starts (docs/BEHAVIOUR.md "Process exit codes"). Returns null when it is usable,
+    /// else a one-line reason; the caller prints it and exits with <see cref="ExitInvalidArguments"/>.
+    /// </summary>
+    public static string? Validate(IConfiguration config)
+    {
+        MixerHostOptions? o;
+        try { o = config.GetSection(Section).Get<MixerHostOptions>(); }
+        catch (InvalidOperationException ex) { return "invalid option value: " + (ex.InnerException?.Message ?? ex.Message); }
+        o ??= new MixerHostOptions();
+        if (o.Port is < 1 or > 65535) return $"--port must be 1 to 65535 (got {o.Port}).";
+        if (!string.IsNullOrEmpty(o.Token) && !Api.ApiToken.IsValidOverride(o.Token)) return Api.ApiToken.OverrideRule;
+        return null;
+    }
+
+    /// <summary>Exit code: the app ran and stopped normally, or another audiomixer already serves the port (it hands over and exits).</summary>
+    public const int ExitOk = 0;
+    /// <summary>Exit code: the port is held by a program that is not audiomixer.</summary>
+    public const int ExitPortBusy = 1;
+    /// <summary>Exit code: invalid command line or environment (bad --port, bad --token). Nothing was started.</summary>
+    public const int ExitInvalidArguments = 2;
+
     public static readonly Dictionary<string, string> SwitchMappings = new()
     {
         ["--port"] = "AudioMixer:Port",

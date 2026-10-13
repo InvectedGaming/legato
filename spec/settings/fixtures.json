@@ -1,0 +1,32 @@
+{
+  "$comment": "Settings migration fixtures (docs/BEHAVIOUR.md \"Settings file\"). For each case: start an implementation with --settings pointing at a copy of `input`; GET /api/v1/settings `document` MUST equal `expected` (as JSON values: object key order does not matter, numbers compare by value), and within 5 s of start the file itself MUST have been rewritten to the same value. With `corrupt: true` the original bytes MUST also be kept in `<settings file>.corrupt`. Every `expected` validates against spec/settings.v4.schema.json, and loading an `expected` file gives it back unchanged.",
+  "version": 1,
+  "cases": [
+    { "name": "empty", "input": "empty.input.json", "expected": "empty.expected.json", "corrupt": false,
+      "about": "An empty object: every default. (A missing file gives the same document.)" },
+    { "name": "v1", "input": "v1.input.json", "expected": "v1.expected.json", "corrupt": false,
+      "about": "Version 1 (eq was a reserved, unused field): keeps names, faders, ChatMix, devices and assignments; gets flat EQ everywhere (mic: mic-flat), mic processing off, no device names, re-apply on." },
+    { "name": "v1-eq", "input": "v1-eq.input.json", "expected": "v1-eq.expected.json", "corrupt": false,
+      "about": "Version 1 as the pre-merge EQ build wrote it (eq present): keeps that EQ, partial values filled from flat; channels it lacks get flat." },
+    { "name": "v1-rename", "input": "v1-rename.input.json", "expected": "v1-rename.expected.json", "corrupt": false,
+      "about": "Version 1 as the rename build wrote it: device names trimmed; line 99 and the driver label 'Line 3' dropped." },
+    { "name": "v2-mic", "input": "v2-mic.input.json", "expected": "v2-mic.expected.json", "corrupt": false,
+      "about": "Version 2 as the pre-merge mic build wrote it (no eq): keeps mic processing (manual compressor), gets flat EQ." },
+    { "name": "v2", "input": "v2.input.json", "expected": "v2.expected.json", "corrupt": false,
+      "about": "Merged version 2: channel EQ (bands given by position, partially), processing and a ChatMix pair; gets the mic Flat EQ and rename defaults." },
+    { "name": "v3a", "input": "v3a.input.json", "expected": "v3a.expected.json", "corrupt": false,
+      "about": "Version 3 of the rename build: device names, no mic EQ (gets mic-flat)." },
+    { "name": "v3b", "input": "v3b.input.json", "expected": "v3b.expected.json", "corrupt": false,
+      "about": "Version 3 of the mic EQ build: mic EQ, no device names (gets none, re-apply on)." },
+    { "name": "v4", "input": "v4.input.json", "expected": "v4.input.json", "corrupt": false,
+      "about": "A complete version 4 file with non-default values everywhere: read and written back unchanged." },
+    { "name": "repair", "input": "repair.input.json", "expected": "repair.expected.json", "corrupt": false,
+      "about": "Hand-edited nonsense that is still valid JSON of the right types: values clamped, names normalized, lower-case keys and enum names matched, invalid pair reset, unknown keys and impossible entries dropped, 12 bands cut to 10, the mic EQ limiter forced off." },
+    { "name": "corrupt-syntax", "input": "corrupt-syntax.input.json", "expected": "empty.expected.json", "corrupt": true,
+      "about": "Not JSON: kept as settings.json.corrupt, defaults used." },
+    { "name": "corrupt-type", "input": "corrupt-type.input.json", "expected": "empty.expected.json", "corrupt": true,
+      "about": "A value of the wrong JSON type (a string for chatMix) makes the whole file invalid." },
+    { "name": "corrupt-enum-number", "input": "corrupt-enum-number.input.json", "expected": "empty.expected.json", "corrupt": true,
+      "about": "Enums are names, never numbers: a number is a wrong type." }
+  ]
+}

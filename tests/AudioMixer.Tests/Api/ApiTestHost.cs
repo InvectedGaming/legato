@@ -48,7 +48,11 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
     private FakeRenameHelper? _renameHelper;
     /// <summary>Start with the rename helper reachable.</summary>
     public bool HelperInstalled { get; init; }
-    /// <summary>Settings file content to start with (null = none).</summary>
+    public const string DefaultSettingsJson = """
+        { "master": { "outputDeviceName": "Headphones (2- Arctis Nova 7 Gen 2)" }, "mic": { "inputDeviceName": "Microphone (3- HyperX SoloCast)" } }
+        """;
+
+    /// <summary>Settings file content to start with (null = <see cref="DefaultSettingsJson"/>).</summary>
     public string? InitialSettingsJson { get; init; }
     public string SettingsPath { get; } = Path.Combine(Path.GetTempPath(), "audiomixer-tests", Guid.NewGuid().ToString("n"), "settings.json");
 
@@ -60,11 +64,10 @@ public sealed class ApiTestHost : WebApplicationFactory<Program>
         builder.UseSetting("AudioMixer:Token", Token);
         builder.UseSetting("AudioMixer:SessionPollMs", SessionPollMs.ToString());
         builder.UseSetting("AudioMixer:HelperPollMs", "200");
-        if (InitialSettingsJson is not null)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-            File.WriteAllText(SettingsPath, InitialSettingsJson);
-        }
+        // A new settings file selects the Windows default devices (the speakers here). Most tests were written against the
+        // headphones and the SoloCast, so start from a file that names them, unless the test brings its own settings.
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, InitialSettingsJson ?? DefaultSettingsJson);
         builder.ConfigureServices(s =>
         {
             s.RemoveAll<IRenameHelperClient>();

@@ -5,7 +5,9 @@ WebSocket, so the same tests run against the .NET app today and against any othe
 later. An implementation that passes it can replace the current backend without the UI noticing.
 
 The contract is [`docs/API.md`](../docs/API.md), [`api/openapi.json`](../api/openapi.json) and
-[`api/events.schema.json`](../api/events.schema.json). Every response the suite receives is validated against the OpenAPI
+[`api/events.schema.json`](../api/events.schema.json), plus the behaviour spec [`docs/BEHAVIOUR.md`](../docs/BEHAVIOUR.md) and
+its data files in [`spec/`](../spec) (built-in presets, the compressor amount table, the settings file schema and migration
+fixtures). Every response the suite receives is validated against the OpenAPI
 operation it belongs to (status code documented, content type, body schema), and every WebSocket frame against the events
 schema, in addition to what each test asserts.
 
@@ -47,7 +49,7 @@ impl.exe --port 47811 --no-audio --fake-routing --no-browser --settings $env:TEM
 cd conformance; $env:AM_BASE_URL='http://127.0.0.1:47811'; $env:AM_TOKEN='conf-token-0123456789'; npx vitest run
 ```
 
-The files then run one after another on that instance, and the tests that start their own instances (`startup.test.ts`)
+The files then run one after another on that instance, and the tests that start their own instances (`startup.test.ts`, `settings-file.test.ts`)
 are skipped. Useful while debugging an implementation in a debugger.
 
 ## What an implementation must support (the harness flags)
@@ -103,6 +105,10 @@ Tests that depend on these exact values have `[fixture]` in their names.
 | `src/ws.ts` | WebSocket client; checks every frame against the events schema. |
 | `src/spec.ts` | Builds the validators from `api/openapi.json` (OpenAPI 3.0 `nullable` converted to JSON Schema) and `api/events.schema.json`. |
 | `src/global-setup.ts` | Operation coverage: a full run fails if an operation in `api/openapi.json` was never called. |
+| `src/behaviour.ts` | Reference formulas written from docs/BEHAVIOUR.md (rounding, fader taper, ChatMix, RBJ biquads and the EQ response) and the spec-file loaders. |
+| `tests/behaviour.test.ts` | Compressor amount table, built-in presets, the Sonar report against `fixtures/sonar-import.expected.json`, reported numbers, EQ response vs formulas, parse-error codes. |
+| `tests/settings-file.test.ts` | One launch per `spec/settings/fixtures.json` case: the migrated document, the rewritten file, `.corrupt` copies and the resulting `/state`. |
+| `fixtures/sonar-import.expected.json` | The expected Sonar import report for `fixtures/sonar-configs.json`. |
 | `tests/*.test.ts` | The tests, one file per area. |
 
 ## Adding tests
@@ -122,5 +128,6 @@ Tests that depend on these exact values have `[fixture]` in their names.
 ## Not covered here (internal behaviour, kept in the .NET unit tests)
 
 - How often app sessions are polled (only while a WebSocket client is connected): not observable over HTTP with a static fixture.
-- Audio and DSP correctness (EQ filters, mic chain, resampling, no allocations), spec generation and drift, the helper service.
+- Audio and DSP correctness (filtering real audio, the mic chain, resampling, no allocations), spec generation and drift, the helper
+  service. The EQ *response curve* is covered: `tests/behaviour.test.ts` checks it against the RBJ formulas of docs/BEHAVIOUR.md.
 - With the rename helper present: the actual renames, 429/502 mapping and re-apply at start (the suite never offers a helper).

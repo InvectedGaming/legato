@@ -60,17 +60,23 @@ public sealed class EqBandSettings
 {
     public bool Enabled { get; set; } = true;
     public EqFilterType Type { get; set; } = EqFilterType.Peaking;
-    public double Frequency { get; set; } = 1000;
+    /// <summary>Hz. NaN until set: a band read from a file without a frequency gets its slot's default (<see cref="EqLimits.DefaultFrequencies"/>)
+    /// when normalized, not one fixed value.</summary>
+    public double Frequency { get; set; } = double.NaN;
     /// <summary>dB; used by peaking and shelf types.</summary>
     public double Gain { get; set; }
     public double Q { get; set; } = EqLimits.DefaultQ;
 
     public EqBandSettings Clone() => new() { Enabled = Enabled, Type = Type, Frequency = Frequency, Gain = Gain, Q = Q };
 
-    public void Normalize()
+    public void Normalize() => Normalize(-1);
+
+    /// <param name="index">Band slot 0..9, for the default frequency of a band without one (1000 Hz when unknown).</param>
+    public void Normalize(int index)
     {
         if (!Enum.IsDefined(Type)) Type = EqFilterType.Peaking;
-        Frequency = Clamp(Frequency, EqLimits.FrequencyMin, EqLimits.FrequencyMax, 1000);
+        Frequency = Clamp(Frequency, EqLimits.FrequencyMin, EqLimits.FrequencyMax,
+            index >= 0 && index < EqLimits.DefaultFrequencies.Length ? EqLimits.DefaultFrequencies[index] : 1000);
         Gain = Clamp(Gain, EqLimits.GainMin, EqLimits.GainMax, 0);
         Q = Clamp(Q, EqLimits.QMin, EqLimits.QMax, EqLimits.DefaultQ);
     }
@@ -134,7 +140,7 @@ public sealed class EqValues
         Bands ??= DefaultBands();
         Bands = Bands.Where(b => b is not null).Take(EqLimits.BandCount).ToList();
         for (var i = Bands.Count; i < EqLimits.BandCount; i++) Bands.Add(new EqBandSettings { Frequency = EqLimits.DefaultFrequencies[i] });
-        foreach (var b in Bands) b.Normalize();
+        for (var i = 0; i < Bands.Count; i++) Bands[i].Normalize(i);
     }
 
     public bool ValueEquals(EqValues o) =>

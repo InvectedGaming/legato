@@ -1,0 +1,8 @@
+{
+  "version": 3,
+  "eq": {
+    "Chat": { "presetId": null, "values": { "voiceClarity": 2 } },
+    "Mic": { "presetId": "mic-broadcast", "values": { "trebleBoost": 3, "limiter": false } }
+  },
+  "mic": { "processing": { "enabled": true, "compressor": { "amount": 60 } } }
+}

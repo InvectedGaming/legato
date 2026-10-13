@@ -147,11 +147,9 @@ public static class EqEndpoints
 
     private static ApiChannelId ParseEqChannelQuery(string id)
     {
+        // An unknown value of an enum-typed query parameter is a malformed request (bad_request), like an unknown enum string in a body.
         if (ApiMapper.TryParseChannel(id, out var c) && EqLimits.HasEq(ApiMapper.ToEngine(c))) return c;
-        var v = new Validator();
-        v.Add("channel", "Must be game, chat, media, aux or mic.");
-        v.ThrowIfAny();
-        return default;
+        throw ApiException.BadRequest($"Unknown channel '{id}': must be game, chat, media, aux or mic.");
     }
 
     private static void CheckEqChannel(Validator v, string field, ApiChannelId? id)
