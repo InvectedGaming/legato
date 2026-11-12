@@ -46,6 +46,11 @@ pub fn stop_channel() -> (Stop, StopSignal) {
     (Stop(tx), StopSignal(rx))
 }
 
+/// Where a host without a console keeps the log: `legato.log` next to the default settings file.
+pub fn default_log_file() -> PathBuf {
+    settings::default_path().with_file_name("legato.log")
+}
+
 /// Receives the UI address (`http://127.0.0.1:<port>/`).
 pub type UrlCallback = Box<dyn FnOnce(&str) + Send>;
 
