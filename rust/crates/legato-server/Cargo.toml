@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "legato_server"
+path = "src/lib.rs"
+
 [[bin]]
 name = "legato"
 path = "src/main.rs"
