@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/legato-core", "crates/legato-platform", "crates/legato-engine", "crates/legato-server", "crates/legato-win"]
+members = ["crates/legato-core", "crates/legato-platform", "crates/legato-engine", "crates/legato-server", "crates/legato-win", "crates/legato-app"]
 
 [workspace.package]
 version = "0.2.0"

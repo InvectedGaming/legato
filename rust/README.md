@@ -12,7 +12,23 @@ real-time WASAPI engine (`legato-engine`), which runs whenever neither `--fixtur
 | `legato-platform` | Traits for endpoints, sessions, engine, routing and the rename helper; the `--fixture-devices` implementation; the single-instance mutex (its only `unsafe`). |
 | `legato-win` | The Windows implementations: MMDevice endpoints with IMMNotificationClient, audio sessions (IAudioSessionManager2), per-app routing (IAudioPolicyConfigFactory, raw vtable), the rename-helper pipe client with the server identity check. All COM on one MTA worker thread; every `unsafe` block has a SAFETY comment. |
 | `legato-engine` | The audio engine: event-driven WASAPI shared-mode capture (VAC Lines 1-4, the mic) and render (monitor, Line 6, Line 5), one MMCSS "Pro Audio" thread per stream, lock-free SPSC rings with drift-correcting readers (PI ASRC), gain ramps, user-editable effect chains on every channel (gain, high/low-pass, `nnnoiseless` RNNoise, gate, expander, EQ, compressor, limiter, de-esser, saturation; rebuilt off the audio thread and crossfaded in), meters. The DSP and graph run anywhere; tests cover the .NET DSP suite, a no-allocation audio path and an offline render. `cargo run -p legato-engine --example targets` lists the streams it would open without opening any. |
-| `legato-server` | The `legato` executable: axum + tokio HTTP/WebSocket on 127.0.0.1, Host/Origin checks, bearer token (header or WebSocket subprotocol), the UI from `src/AudioMixer.App/wwwroot` (embedded) with the token injected, single instance and exit codes, the Sonar import (rusqlite, read-only copy). |
+| `legato-server` | The server as a library (`run(args, Host)`) and the console `legato` executable: axum + tokio HTTP/WebSocket on 127.0.0.1, Host/Origin checks, bearer token (header or WebSocket subprotocol), the UI from `src/AudioMixer.App/wwwroot` (embedded) with the token injected, single instance and exit codes, the Sonar import (rusqlite, read-only copy). |
+| `legato-app` | The desktop app (Tauri 2, WebView2): the server in-process on a worker thread, a window on its UI, a tray icon (left click opens, menu: Open, Start with Windows, Quit) and one instance per user. Closing the window destroys it and keeps the mixer running; `--minimized` starts without a window; `--quit` asks the running instance to quit; other options go to the server. Logs to `%APPDATA%udiomixer\legato.log`. Installed per user as `Legato.exe` by `scripts\install-legato.ps1`. |
+
+## Desktop app
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\install-legato.ps1             # build and install for this user
+powershell -ExecutionPolicy Bypass -File scripts\install-legato.ps1 -Uninstall  # remove (settings are kept)
+```
+
+The install copies `rust	argetelease\legato-app.exe` to `%LOCALAPPDATA%\Programs\Legato\Legato.exe` and adds a Start
+Menu shortcut. No administrator rights, no code signing, no updater: it is a build for this machine. The app needs the
+WebView2 runtime (part of Windows 11). The icon is `crates\legato-app\icons\icon.ico`, made from `ui\publicavicon.svg`
+by `scripts\make-icon.py`. The Tauri crates and their dependencies are not yet listed in `THIRD_PARTY_NOTICES.md`; do
+that before giving the app to anyone else.
+
+## Development
 
 ```
 cd rust

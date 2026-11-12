@@ -1,0 +1,26 @@
+[package]
+name = "legato-app"
+description = "Legato desktop shell: the server in-process, a window on its UI, a tray icon and start with Windows."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Installed as Legato.exe (scripts\install-legato.ps1). The build output keeps another name because the console server
+# is already target\release\legato.exe and Windows file names are case-insensitive.
+[[bin]]
+name = "legato-app"
+path = "src/main.rs"
+
+[dependencies]
+legato-server = { path = "../legato-server" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+
+[build-dependencies]
+tauri-build = "2"
+
+[lints]
+workspace = true
