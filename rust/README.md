@@ -47,3 +47,16 @@ powershell -ExecutionPolicy Bypass -File scripts\conformance.ps1 -Impl rust -Exe
 The executable takes the same options as the .NET app (`--port`, `--settings`, `--token`, `--no-browser`, `--no-audio`,
 `--fake-routing`, `--buffer-ms` (10 to 60; drift-reader target fill of every output), `--fixture-devices`, `--no-rename-helper`, `--allow-rename-helper`, `--sonar-db`, and the `AUDIOMIXER_*`
 variables) and uses the same settings file, `presets.json` and messages.
+
+## Build the Windows installer
+
+From the repository root, use a Windows x64 Rust toolchain and Node.js:
+
+~~~powershell
+Set-Location rust
+cargo build --locked --release -p legato-app
+Set-Location crates/legato-app
+npx --yes --package @tauri-apps/cli@2.13.0 tauri bundle --ci --no-sign --bundles nsis --config tauri.release.conf.json
+~~~
+
+The setup EXE is written to `rust/target/release/bundle/nsis/`. This package installs for the current Windows user. VAC is installed separately.

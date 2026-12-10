@@ -1,0 +1,20 @@
+{
+    "bundle":  {
+                   "active":  true,
+                   "targets":  [
+                                   "nsis"
+                               ],
+                   "resources":  {
+                                     "../../../THIRD_PARTY_NOTICES.md":  "THIRD_PARTY_NOTICES.md"
+                                 },
+                   "windows":  {
+                                   "webviewInstallMode":  {
+                                                              "type":  "downloadBootstrapper",
+                                                              "silent":  true
+                                                          },
+                                   "nsis":  {
+                                                "installMode":  "currentUser"
+                                            }
+                               }
+               }
+}

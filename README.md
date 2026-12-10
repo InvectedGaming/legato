@@ -1,6 +1,13 @@
-# audiomixer
+# Legato
 
-A Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) lines as virtual devices. Working title.
+A lightweight Sonar-style audio mixer for Windows 11. It uses Virtual Audio Cable (VAC) lines as virtual devices.
+
+## Install on Windows
+
+[Download the Windows x64 setup EXE](https://github.com/InvectedGaming/legato/releases/latest). The installer runs per user and uses Microsoft Edge WebView2. For virtual audio routing, install Virtual Audio Cable (VAC) 4.x separately and configure six lines.
+
+Build instructions for the desktop app are in [the Rust workspace README](rust/README.md).
+
 
 - **Engine** (`src/AudioMixer.Engine`): WASAPI shared-mode, event-driven capture and render, float32 mixing, drift-compensated resampling, device mapping, per-app routing, settings.
 - **App** (`src/AudioMixer.App`): the host. It serves the versioned **v1 API** (REST + WebSocket) and the web UI, on `127.0.0.1` only. Any frontend can use the API without backend changes. See [docs/API.md](docs/API.md).
